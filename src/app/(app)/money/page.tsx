@@ -1,0 +1,59 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, inputCls } from "@/components/ui";
+import { Filters } from "@/components/filters";
+import { fmtMoney, D } from "@/lib/num";
+import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
+import { partyOpts } from "@/lib/options";
+
+export default async function MoneyList({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams;
+  const from = isDateStr(sp.from) ? sp.from : monthStart(todayStr());
+  const to = isDateStr(sp.to) ? sp.to : todayStr();
+  const partyId = sp.party ? Number(sp.party) : undefined;
+  const dir = sp.dir === "in" ? ["RECEIPT"] : sp.dir === "out" ? ["PAYMENT"] : ["RECEIPT", "PAYMENT"];
+  const q = sp.q?.trim();
+  const [rows, parties] = await Promise.all([
+    db.voucher.findMany({
+      where: {
+        type: { in: dir as never },
+        date: { gte: toDate(from), lte: toDate(to) },
+        ...(partyId ? { partyId } : {}),
+        ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { note: { contains: q, mode: "insensitive" } }, { party: { name: { contains: q, mode: "insensitive" } } }] } : {}),
+      },
+      include: { party: true, account: true },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      take: 500,
+    }),
+    partyOpts("ANY"),
+  ]);
+  const act = rows.filter((r) => r.status === "ACTIVE");
+  const tin = act.filter((r) => r.type === "RECEIPT").reduce((a, r) => a.plus(D(r.amount)), D(0));
+  const tout = act.filter((r) => r.type === "PAYMENT").reduce((a, r) => a.plus(D(r.amount)), D(0));
+  return (
+    <>
+      <PageHead
+        title="Payments & Receipts"
+        sub={<>Received <span className="text-good">{fmtMoney(tin)}</span> · Paid <span className="text-bad">{fmtMoney(tout)}</span></>}
+        actions={<><LinkButton href="/money/new?type=RECEIPT">+ Receipt</LinkButton><LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Payment</LinkButton></>}
+      />
+      <Filters from={from} to={to} q={q} parties={parties} partyId={partyId}
+        extra={<label className="flex flex-col text-[13px] text-mute">Direction<select name="dir" defaultValue={sp.dir ?? ""} className={`${inputCls} mt-1 w-36!`}><option value="">Both</option><option value="in">Received</option><option value="out">Paid</option></select></label>} />
+      {rows.length === 0 ? <Empty>No payments or receipts in this period.</Empty> : (
+        <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th></tr>}>
+          {rows.map((r) => (
+            <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
+              <td className="num">{fmtDate(r.date)}</td>
+              <td><Link className="font-medium text-navy" href={`/money/${r.id}`}>{r.number}</Link></td>
+              <td>{r.party?.name}</td>
+              <td className="max-w-[220px] truncate">{r.note}{/advance/i.test(r.note ?? "") && <> <Tag tone="brand">Advance</Tag></>}</td>
+              <td>{r.account?.name}</td>
+              <td className="num text-right text-good">{r.type === "RECEIPT" ? fmtMoney(r.amount) : ""}</td>
+              <td className="num text-right text-bad">{r.type === "PAYMENT" ? fmtMoney(r.amount) : ""}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </>
+  );
+}

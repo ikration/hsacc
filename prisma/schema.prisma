@@ -1,0 +1,244 @@
+// Husaini Shop portal database.
+// Balances, stock and profit are never stored: they are calculated from these entries.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  STAFF
+}
+
+enum PartyType {
+  CUSTOMER
+  SUPPLIER
+  BOTH
+}
+
+enum AccountType {
+  CASH
+  BANK
+  UPI
+}
+
+enum VoucherType {
+  PURCHASE
+  RECEIPT
+  PAYMENT
+  EXPENSE
+  TRANSFER
+  ADJUSTMENT
+  OPENING_STOCK
+}
+
+enum Status {
+  ACTIVE
+  CANCELLED
+}
+
+enum DayStatus {
+  OPEN
+  CLOSED
+}
+
+enum Channel {
+  RETAIL
+  WHOLESALE
+}
+
+enum InputMode {
+  SALES
+  PROFIT
+  MARGIN_PCT
+  MARKUP_PCT
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  name         String
+  username     String    @unique
+  passwordHash String
+  role         Role      @default(STAFF)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  sessions     Session[]
+}
+
+model Session {
+  id        String   @id // sha256 of the cookie token
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model ProductGroup {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  products Product[]
+}
+
+model Product {
+  id          Int           @id @default(autoincrement())
+  name        String        @unique
+  groupId     Int?
+  group       ProductGroup? @relation(fields: [groupId], references: [id])
+  unit        String        @default("pcs")
+  lowStockQty Decimal       @default(0) @db.Decimal(12, 3)
+  active      Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  lines       VoucherLine[]
+  saleLines   SaleLine[]
+}
+
+model Party {
+  id             Int          @id @default(autoincrement())
+  name           String       @unique
+  type           PartyType
+  phone          String?
+  town           String?
+  // + means they owe us, - means we owe them, as on the opening date
+  openingBalance Decimal      @default(0) @db.Decimal(14, 2)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  vouchers       Voucher[]
+  dayCredits     DayCredit[]
+}
+
+model Account {
+  id             Int          @id @default(autoincrement())
+  name           String       @unique
+  type           AccountType
+  openingBalance Decimal      @default(0) @db.Decimal(14, 2)
+  active         Boolean      @default(true)
+  vouchers       Voucher[]    @relation("fromAccount")
+  transfersIn    Voucher[]    @relation("toAccount")
+  dayReceipts    DayReceipt[]
+}
+
+model ExpenseCategory {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  vouchers Voucher[]
+}
+
+// One document the user enters. Money effects come from amount/paidAmount and accounts,
+// stock effects from lines.
+model Voucher {
+  id                Int              @id @default(autoincrement())
+  number            String           @unique
+  type              VoucherType
+  date              DateTime         @db.Date
+  partyId           Int?
+  party             Party?           @relation(fields: [partyId], references: [id])
+  accountId         Int?
+  account           Account?         @relation("fromAccount", fields: [accountId], references: [id])
+  toAccountId       Int?
+  toAccount         Account?         @relation("toAccount", fields: [toAccountId], references: [id])
+  expenseCategoryId Int?
+  expenseCategory   ExpenseCategory? @relation(fields: [expenseCategoryId], references: [id])
+  amount            Decimal          @default(0) @db.Decimal(14, 2)
+  paidAmount        Decimal          @default(0) @db.Decimal(14, 2)
+  billNo            String?
+  note              String?
+  status            Status           @default(ACTIVE)
+  cancelReason      String?
+  clientKey         String?          @unique
+  createdById       Int
+  updatedById       Int?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  lines             VoucherLine[]
+
+  @@index([type, date])
+  @@index([partyId])
+}
+
+model VoucherLine {
+  id        Int     @id @default(autoincrement())
+  voucherId Int
+  voucher   Voucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  // Purchases and opening stock: qty and value in. Adjustments: qty +/- (valued at average cost).
+  qty       Decimal @db.Decimal(12, 3)
+  amount    Decimal @default(0) @db.Decimal(14, 2)
+  reason    String?
+
+  @@index([productId])
+}
+
+model DayClosing {
+  id         Int          @id @default(autoincrement())
+  date       DateTime     @unique @db.Date
+  status     DayStatus    @default(OPEN)
+  holiday    Boolean      @default(false)
+  note       String?
+  // Totals and per-product closing stock at the moment of closing, used to show what changed later
+  snapshot   Json?
+  closedById Int?
+  closedAt   DateTime?
+  updatedAt  DateTime     @updatedAt
+  saleLines  SaleLine[]
+  receipts   DayReceipt[]
+  credits    DayCredit[]
+}
+
+model SaleLine {
+  id           Int        @id @default(autoincrement())
+  dayClosingId Int
+  dayClosing   DayClosing @relation(fields: [dayClosingId], references: [id], onDelete: Cascade)
+  productId    Int
+  product      Product    @relation(fields: [productId], references: [id])
+  channel      Channel    @default(RETAIL)
+  qty          Decimal    @db.Decimal(12, 3)
+  inputMode    InputMode  @default(SALES)
+  // What the user typed: an amount for SALES/PROFIT, a percentage for MARGIN_PCT/MARKUP_PCT
+  inputValue   Decimal    @db.Decimal(14, 4)
+
+  @@index([productId])
+}
+
+model DayReceipt {
+  id           Int        @id @default(autoincrement())
+  dayClosingId Int
+  dayClosing   DayClosing @relation(fields: [dayClosingId], references: [id], onDelete: Cascade)
+  accountId    Int
+  account      Account    @relation(fields: [accountId], references: [id])
+  amount       Decimal    @db.Decimal(14, 2)
+}
+
+model DayCredit {
+  id           Int        @id @default(autoincrement())
+  dayClosingId Int
+  dayClosing   DayClosing @relation(fields: [dayClosingId], references: [id], onDelete: Cascade)
+  partyId      Int
+  party        Party      @relation(fields: [partyId], references: [id])
+  amount       Decimal    @db.Decimal(14, 2)
+}
+
+model AuditLog {
+  id       Int      @id @default(autoincrement())
+  entity   String
+  entityId Int
+  action   String
+  summary  String
+  before   Json?
+  after    Json?
+  userId   Int
+  userName String
+  at       DateTime @default(now())
+
+  @@index([entity, entityId])
+}

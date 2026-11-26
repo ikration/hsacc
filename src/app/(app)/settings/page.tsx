@@ -1,0 +1,47 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { getUser } from "@/lib/auth";
+import { getSettings } from "@/lib/settings";
+import { PageHead, Card } from "@/components/ui";
+import { ShopForm, AccountForm, CategoryForm, UserForm } from "@/components/settings-forms";
+import { D } from "@/lib/num";
+
+export default async function Settings() {
+  const me = await getUser();
+  if (me?.role !== "OWNER") redirect("/");
+  const [s, accounts, cats, users] = await Promise.all([getSettings(), db.account.findMany({ orderBy: { id: "asc" } }), db.expenseCategory.findMany({ orderBy: { name: "asc" } }), db.user.findMany({ orderBy: { id: "asc" } })]);
+  return (
+    <>
+      <PageHead title="Settings" />
+      <div className="space-y-4">
+        <Card><h2 className="mb-3 font-semibold">Shop</h2><ShopForm s={s} /></Card>
+        <Card>
+          <h2 className="mb-1 font-semibold">Cash, bank and UPI accounts</h2>
+          <p className="mb-3 text-sm text-mute">Opening balance = money in that account on your go-live date.</p>
+          <div className="space-y-3">{accounts.map((a) => <AccountForm key={a.id} a={{ id: a.id, name: a.name, type: a.type, opening: D(a.openingBalance).toString(), active: a.active }} />)}<AccountForm /></div>
+        </Card>
+        <Card>
+          <h2 className="mb-1 font-semibold">Users</h2>
+          <p className="mb-3 text-sm text-mute">Staff can enter purchases, payments, expenses and close days. Only owners can cancel entries, reopen days, enter opening stock and change settings.</p>
+          <div className="space-y-3">{users.map((u) => <UserForm key={u.id} u={{ id: u.id, name: u.name, username: u.username, role: u.role, active: u.active }} />)}<UserForm /></div>
+        </Card>
+        <Card>
+          <h2 className="mb-2 font-semibold">Expense categories</h2>
+          <p className="mb-3 text-sm">{cats.map((c) => c.name).join(" · ") || "None yet"}</p>
+          <CategoryForm />
+        </Card>
+        <Card>
+          <h2 className="mb-2 font-semibold">Go-live checklist</h2>
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            <li>Add accounts above with their opening balances.</li>
+            <li>Add <Link className="text-navy underline" href="/stock/products/new">products</Link> (with groups like Khaad, Net, Bags).</li>
+            <li>Add <Link className="text-navy underline" href="/parties/new">customers and suppliers</Link> with what they owe / you owe.</li>
+            <li>Enter <Link className="text-navy underline" href="/stock/adjust/new?type=OPENING_STOCK">opening stock</Link> (qty and value) dated the day before go-live.</li>
+            <li>From go-live day: purchases during the day, daily closing every evening.</li>
+          </ol>
+        </Card>
+      </div>
+    </>
+  );
+}

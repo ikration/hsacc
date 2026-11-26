@@ -1,0 +1,45 @@
+import Link from "next/link";
+import { partyBalances } from "@/lib/ledger";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost } from "@/components/ui";
+import { fmtMoney, D } from "@/lib/num";
+import { fmtDate } from "@/lib/dates";
+
+export default async function Parties({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams;
+  const all = await partyBalances();
+  const q = sp.q?.toLowerCase().trim();
+  const type = sp.type ?? "";
+  const rows = all.filter((r) => (!q || r.party.name.toLowerCase().includes(q) || (r.party.town ?? "").toLowerCase().includes(q)) && (!type || r.party.type === type || r.party.type === "BOTH") && (sp.due !== "1" || !r.balance.isZero()));
+  const receivable = all.filter((r) => r.balance.gt(0) && r.party.type !== "SUPPLIER").reduce((a, r) => a.plus(r.balance), D(0));
+  const payable = all.filter((r) => r.balance.lt(0)).reduce((a, r) => a.plus(r.balance.neg()), D(0));
+  const advances = all.filter((r) => r.balance.gt(0) && r.party.type === "SUPPLIER").reduce((a, r) => a.plus(r.balance), D(0));
+  return (
+    <>
+      <PageHead title="Customers & Suppliers" actions={<LinkButton href="/parties/new" kind="brand">+ Party</LinkButton>} />
+      <div className="mb-3 grid grid-cols-3 gap-2">
+        <Stat label="To receive" value={fmtMoney(receivable)} tone="good" />
+        <Stat label="To pay" value={fmtMoney(payable)} tone="bad" />
+        <Stat label="Advances given to suppliers" value={fmtMoney(advances)} />
+      </div>
+      <form className="no-print mb-3 flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-[13px] text-mute">Show<select name="type" defaultValue={type} className={`${inputCls} mt-1 w-40!`}><option value="">All</option><option value="CUSTOMER">Customers</option><option value="SUPPLIER">Suppliers</option></select></label>
+        <label className="flex flex-col text-[13px] text-mute">Balance<select name="due" defaultValue={sp.due ?? ""} className={`${inputCls} mt-1 w-40!`}><option value="">Any</option><option value="1">Not zero</option></select></label>
+        <label className="flex flex-col text-[13px] text-mute">Search<input name="q" defaultValue={sp.q} placeholder="Name or town" className={`${inputCls} mt-1 w-48!`} /></label>
+        <button className={btnGhost}>Show</button>
+      </form>
+      {rows.length === 0 ? <Empty>No parties yet.</Empty> : (
+        <Table head={<tr><th className={th}>Name</th><th className={th}>Type</th><th className={th}>Town</th><th className={th}>Last activity</th><th className={thR}>Balance</th></tr>}>
+          {rows.map((r) => (
+            <tr key={r.party.id}>
+              <td><Link className="font-medium text-navy" href={`/parties/${r.party.id}`}>{r.party.name}</Link>{!r.party.active && <> <Tag tone="mute">Inactive</Tag></>}</td>
+              <td>{r.party.type === "CUSTOMER" ? "Customer" : r.party.type === "SUPPLIER" ? "Supplier" : "Both"}</td>
+              <td>{r.party.town}</td>
+              <td className="num">{r.lastActivity ? fmtDate(r.lastActivity) : "–"}</td>
+              <td className="num text-right">{r.balance.isZero() ? <Tag tone="good">All clear</Tag> : r.balance.gt(0) ? <span className="text-good">{r.party.type === "SUPPLIER" ? "Advance " : "Owes "}{fmtMoney(r.balance)}</span> : <span className="text-bad">We owe {fmtMoney(r.balance.neg())}</span>}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,40 @@
+import ExcelJS from "exceljs";
+import { getUser } from "@/lib/auth";
+import { buildReport } from "@/lib/reports";
+import { isDateStr, todayStr, monthStart } from "@/lib/dates";
+import { Decimal } from "@/lib/num";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  if (!(await getUser())) return new Response("Not logged in", { status: 401 });
+  const u = new URL(req.url).searchParams;
+  const from = isDateStr(u.get("from")) ? u.get("from")! : monthStart(todayStr());
+  const to = isDateStr(u.get("to")) ? u.get("to")! : todayStr();
+  let rep;
+  try {
+    rep = await buildReport(u.get("report") ?? "", { from, to, party: Number(u.get("party")) || undefined, account: Number(u.get("account")) || undefined });
+  } catch {
+    return new Response("Report not found", { status: 404 });
+  }
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Report");
+  ws.addRow([rep.title]).font = { bold: true, size: 14 };
+  ws.addRow([]);
+  const head = ws.addRow(rep.columns.map((c) => c.label));
+  head.font = { bold: true };
+  const val = (v: unknown) => (v instanceof Decimal ? v.toNumber() : v ?? "");
+  for (const r of [...rep.rows, ...(rep.total ? [rep.total] : [])]) ws.addRow(rep.columns.map((c) => val(r[c.key])));
+  if (rep.total) ws.lastRow!.font = { bold: true };
+  rep.columns.forEach((c, i) => {
+    const col = ws.getColumn(i + 1);
+    col.width = c.kind === "money" ? 15 : c.kind === "text" || !c.kind ? 26 : 12;
+    if (c.kind === "money") col.numFmt = "#,##,##0.00";
+    if (c.kind === "pct") col.numFmt = "0.0";
+  });
+  const buf = await wb.xlsx.writeBuffer();
+  const name = rep.title.replace(/[^\w\- ]+/g, "").replace(/\s+/g, "_");
+  return new Response(buf, {
+    headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${name}.xlsx"` },
+  });
+}

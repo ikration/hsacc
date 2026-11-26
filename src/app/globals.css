@@ -1,26 +1,26 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --color-navy: #09467d;
+  --color-navy-dark: #063259;
+  --color-brand: #ce6c1b;
+  --color-ink: #111a24;
+  --color-mute: #5b6878;
+  --color-line: #e3e8ee;
+  --color-tint: #eef4fa;
+  --color-bg: #f4f6f9;
+  --color-good: #127a3e;
+  --color-bad: #b42318;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+html, body { background: var(--color-bg); color: var(--color-ink); }
+body { font-size: 15px; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+input, select, textarea { font-size: 16px; }
+@media (min-width: 768px) { input, select, textarea { font-size: 15px; } }
+table th { font-weight: 500; }
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
 }
