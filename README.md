@@ -53,7 +53,14 @@ Create a managed PostgreSQL database (Neon, Supabase, or any Postgres host). Cop
 
 ### 2. Hosting (pick one)
 
-**Vercel** (simplest): import this repo, set the env var `DATABASE_URL`, deploy. Build command is already `prisma generate && next build`. Note that Vercel's free Hobby plan is for non-commercial use; a shop should use the Pro plan or a VPS.
+**Vercel with a Vercel database** (no terminal needed):
+
+1. In Vercel, click **Add New → Project**, pick the `hsacc` GitHub repo, click **Deploy**. (The first deploy may fail because there is no database yet. That is fine.)
+2. Open the project, go to **Storage → Create Database → Neon (Postgres)**, accept, choose a region near you (e.g. Mumbai/Singapore), and **Connect** it to this project for all environments.
+3. Go to **Deployments**, open the menu on the latest one and click **Redeploy**.
+4. Open your site address and go to `/setup` to create the owner login.
+
+The build applies database migrations automatically (`scripts/build.mjs`, production deploys only). It reads `DATABASE_URL` (or `POSTGRES_PRISMA_URL` / `POSTGRES_URL`) and uses `DATABASE_URL_UNPOOLED` for migrations when present. Vercel's free Hobby plan is for non-commercial use; a shop should use the Pro plan or a VPS.
 
 **VPS** (e.g. a small Ubuntu server):
 
@@ -61,14 +68,13 @@ Create a managed PostgreSQL database (Neon, Supabase, or any Postgres host). Cop
 git clone https://github.com/ikration/hsacc && cd hsacc
 echo 'DATABASE_URL=postgresql://...' > .env
 npm ci
-npm run db:migrate
-npm run build
+npm run build                 # also applies migrations
 npm start                     # port 3000; put nginx/Caddy with HTTPS in front, run with pm2 or systemd
 ```
 
 ### 3. Migrations on every update
 
-Run `npm run db:migrate` before starting a new version. It only applies new migrations and never drops data. Do not use `prisma migrate reset` or `db push --force-reset` on the live database.
+On Vercel this happens on every production deploy. Elsewhere `npm run build` (or `npm run db:migrate`) does it. It only applies new migrations and never drops data. Do not use `prisma migrate reset` or `db push --force-reset` on the live database.
 
 ### 4. First run
 
@@ -87,7 +93,8 @@ DATABASE_URL=postgresql://... BACKUP_DIR=/var/backups/hs ./scripts/backup.sh
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | PostgreSQL connection string |
+| `DATABASE_URL` | yes | PostgreSQL connection string (Vercel's Neon integration sets it; `POSTGRES_PRISMA_URL` / `POSTGRES_URL` also work) |
+| `DATABASE_URL_UNPOOLED` | no | Direct connection used for migrations (set by Neon) |
 
 ## Go-live checklist
 
