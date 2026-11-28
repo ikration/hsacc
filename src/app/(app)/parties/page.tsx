@@ -15,19 +15,22 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
   const advances = all.filter((r) => r.balance.gt(0) && r.party.type === "SUPPLIER").reduce((a, r) => a.plus(r.balance), D(0));
   return (
     <>
-      <PageHead title="Customers & Suppliers" actions={<LinkButton href="/parties/new" kind="brand">+ Party</LinkButton>} />
-      <div className="mb-3 grid grid-cols-3 gap-2">
-        <Stat label="To receive" value={fmtMoney(receivable)} tone="good" />
-        <Stat label="To pay" value={fmtMoney(payable)} tone="bad" />
-        <Stat label="Advances given to suppliers" value={fmtMoney(advances)} />
+      <PageHead
+        title={type === "CUSTOMER" ? "Customer accounts" : type === "SUPPLIER" ? "Supplier accounts" : "Customers & Suppliers"}
+        actions={<LinkButton href={`/parties/new${type ? `?type=${type}` : ""}`} kind="brand">{type === "CUSTOMER" ? "+ Customer" : type === "SUPPLIER" ? "+ Supplier" : "+ Party"}</LinkButton>}
+      />
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {type !== "SUPPLIER" && <Stat label="Customers owe us" value={fmtMoney(receivable)} tone="good" />}
+        {type !== "CUSTOMER" && <Stat label="We owe suppliers" value={fmtMoney(payable)} tone="bad" />}
+        {type !== "CUSTOMER" && <Stat label="Advances given to suppliers" value={fmtMoney(advances)} />}
       </div>
       <form className="no-print mb-3 flex flex-wrap items-end gap-2">
-        <label className="flex flex-col text-[13px] text-mute">Show<select name="type" defaultValue={type} className={`${inputCls} mt-1 w-40!`}><option value="">All</option><option value="CUSTOMER">Customers</option><option value="SUPPLIER">Suppliers</option></select></label>
+        {sp.fixed ? <input type="hidden" name="type" value={type} /> : <label className="flex flex-col text-[13px] text-mute">Show<select name="type" defaultValue={type} className={`${inputCls} mt-1 w-40!`}><option value="">All</option><option value="CUSTOMER">Customers</option><option value="SUPPLIER">Suppliers</option></select></label>}
         <label className="flex flex-col text-[13px] text-mute">Balance<select name="due" defaultValue={sp.due ?? ""} className={`${inputCls} mt-1 w-40!`}><option value="">Any</option><option value="1">Not zero</option></select></label>
         <label className="flex flex-col text-[13px] text-mute">Search<input name="q" defaultValue={sp.q} placeholder="Name or town" className={`${inputCls} mt-1 w-48!`} /></label>
         <button className={btnGhost}>Show</button>
       </form>
-      {rows.length === 0 ? <Empty>No parties yet.</Empty> : (
+      {rows.length === 0 ? <Empty>No records available yet. <Link className="text-navy underline" href={`/parties/new${type ? `?type=${type}` : ""}`}>Add your first {type === "SUPPLIER" ? "supplier" : type === "CUSTOMER" ? "customer" : "customer or supplier"}</Link>.</Empty> : (
         <Table head={<tr><th className={th}>Name</th><th className={th}>Type</th><th className={th}>Town</th><th className={th}>Last activity</th><th className={thR}>Balance</th></tr>}>
           {rows.map((r) => (
             <tr key={r.party.id}>

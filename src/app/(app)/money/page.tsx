@@ -25,7 +25,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
       orderBy: [{ date: "desc" }, { id: "desc" }],
       take: 500,
     }),
-    partyOpts("ANY"),
+    partyOpts(sp.dir === "in" ? "CUSTOMER" : sp.dir === "out" ? "SUPPLIER" : "ANY"),
   ]);
   const act = rows.filter((r) => r.status === "ACTIVE");
   const tin = act.filter((r) => r.type === "RECEIPT").reduce((a, r) => a.plus(D(r.amount)), D(0));
@@ -33,13 +33,17 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
   return (
     <>
       <PageHead
-        title="Payments & Receipts"
-        sub={<>Received <span className="text-good">{fmtMoney(tin)}</span> · Paid <span className="text-bad">{fmtMoney(tout)}</span></>}
-        actions={<><LinkButton href="/money/new?type=RECEIPT">+ Receipt</LinkButton><LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Payment</LinkButton></>}
+        title={sp.dir === "in" ? "Payment receipts" : sp.dir === "out" ? "Supplier payments" : "Payments & Receipts"}
+        sub={
+          sp.dir === "in" ? <>Money collected from customers against their balance (not sales): <span className="text-good">{fmtMoney(tin)}</span></>
+          : sp.dir === "out" ? <>Paid to suppliers, including advances: <span className="text-bad">{fmtMoney(tout)}</span></>
+          : <>Received <span className="text-good">{fmtMoney(tin)}</span> · Paid <span className="text-bad">{fmtMoney(tout)}</span></>
+        }
+        actions={<>{sp.dir !== "out" && <LinkButton href="/money/new?type=RECEIPT" kind={sp.dir === "in" ? "brand" : "ghost"}>+ Receive payment</LinkButton>}{sp.dir !== "in" && <LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Supplier payment</LinkButton>}</>}
       />
-      <Filters from={from} to={to} q={q} parties={parties} partyId={partyId}
-        extra={<label className="flex flex-col text-[13px] text-mute">Direction<select name="dir" defaultValue={sp.dir ?? ""} className={`${inputCls} mt-1 w-36!`}><option value="">Both</option><option value="in">Received</option><option value="out">Paid</option></select></label>} />
-      {rows.length === 0 ? <Empty>No payments or receipts in this period.</Empty> : (
+      <Filters from={from} to={to} q={q} parties={parties} partyId={partyId} partyLabel={sp.dir === "in" ? "Customer" : sp.dir === "out" ? "Supplier" : "Party"}
+        extra={sp.fixed ? <input type="hidden" name="dir" value={sp.dir} /> : <label className="flex flex-col text-[13px] text-mute">Direction<select name="dir" defaultValue={sp.dir ?? ""} className={`${inputCls} mt-1 w-36!`}><option value="">Both</option><option value="in">Received</option><option value="out">Paid</option></select></label>} />
+      {rows.length === 0 ? <Empty>No records in this period. <Link className="text-navy underline" href={`/money/new?type=${sp.dir === "out" ? "PAYMENT" : "RECEIPT"}`}>Add your first record</Link>, or choose earlier dates.</Empty> : (
         <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th></tr>}>
           {rows.map((r) => (
             <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>

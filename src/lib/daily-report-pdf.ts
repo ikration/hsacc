@@ -1,0 +1,243 @@
+// Draws the daily report as exactly 4 A4 pages with pdf-lib.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import type { DailyReport, FlowSide } from "./daily-report";
+import { fmtMoney, fmtQty, type Decimal } from "./num";
+
+const W = 595.28, H = 841.89, M = 40;
+const NAVY = rgb(9 / 255, 70 / 255, 125 / 255), INK = rgb(0.12, 0.14, 0.18), MUTE = rgb(0.42, 0.45, 0.5), LINE = rgb(0.85, 0.87, 0.9), TINT = rgb(0.93, 0.95, 0.98), BAD = rgb(0.75, 0.1, 0.1);
+
+let fontCache: Promise<[Uint8Array, Uint8Array]> | null = null;
+function fonts() {
+  const dir = path.join(process.cwd(), "src/lib/fonts");
+  fontCache ??= Promise.all([readFile(path.join(dir, "DejaVuSans.ttf")), readFile(path.join(dir, "DejaVuSans-Bold.ttf"))]);
+  return fontCache;
+}
+
+type Col = { title: string; w: number; right?: boolean };
+type Cell = string;
+
+class Pg {
+  y = 0;
+  constructor(public page: PDFPage, public f: PDFFont, public b: PDFFont) {}
+  text(s: string, x: number, y: number, size: number, opts: { bold?: boolean; color?: ReturnType<typeof rgb>; right?: number } = {}) {
+    const font = opts.bold ? this.b : this.f;
+    const tx = opts.right !== undefined ? opts.right - font.widthOfTextAtSize(s, size) : x;
+    this.page.drawText(s, { x: tx, y, size, font, color: opts.color ?? INK });
+  }
+  fit(s: string, w: number, size: number, bold = false) {
+    const font = bold ? this.b : this.f;
+    if (font.widthOfTextAtSize(s, size) <= w) return s;
+    let t = s;
+    while (t.length > 1 && font.widthOfTextAtSize(t + "…", size) > w) t = t.slice(0, -1);
+    return t + "…";
+  }
+  hr(y: number, color = LINE, thick = 0.6) {
+    this.page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: thick, color });
+  }
+}
+
+function wrap(font: PDFFont, s: string, size: number, w: number) {
+  const out: string[] = [];
+  let cur = "";
+  for (const word of s.split(" ")) {
+    const t = cur ? cur + " " + word : word;
+    if (font.widthOfTextAtSize(t, size) > w && cur) {
+      out.push(cur);
+      cur = word;
+    } else cur = t;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function header(p: Pg, date: string, n: number, title: string, sub?: string) {
+  const [y, m, d] = date.split("-");
+  p.text("HUSAINI SHOP", M, H - M - 14, 18, { bold: true, color: NAVY });
+  p.text("DAILY REPORT", M, H - M - 32, 11, { bold: true });
+  p.text(`Selected Date: ${d}-${m}-${y}`, M, H - M - 47, 10, { color: MUTE });
+  p.text(`Page ${n} of 4`, 0, H - M - 14, 10, { right: W - M, color: MUTE });
+  p.hr(H - M - 56, NAVY, 1.2);
+  p.text(title, M, H - M - 80, 14, { bold: true, color: NAVY });
+  let ty = H - M - 95;
+  if (sub)
+    for (const line of wrap(p.f, sub, 9, W - 2 * M)) {
+      p.text(line, M, ty, 9, { color: MUTE });
+      ty -= 12;
+    }
+  p.y = ty - 6;
+}
+
+function footer(p: Pg, generated: string) {
+  p.hr(M + 12);
+  p.text(`All amounts in INR (₹). Generated ${generated}.`, M, M, 8, { color: MUTE });
+}
+
+/** Table that always fits the space left on the page: rows get smaller, then the rest are summarised. */
+function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: string, bottom = M + 30) {
+  const totalW = cols.reduce((a, c) => a + c.w, 0);
+  const scale = (W - 2 * M) / totalW;
+  const xs: number[] = [];
+  let x = M;
+  for (const c of cols) {
+    xs.push(x);
+    x += c.w * scale;
+  }
+  const colW = (i: number) => cols[i].w * scale - 8;
+  const rowsAvail = (h: number) => Math.floor((p.y - bottom - 22 - (total ? h + 4 : 0)) / h);
+  let rh = 18, size = 9;
+  while (rows.length > rowsAvail(rh) && rh > 11) {
+    rh -= 1;
+    size = Math.max(6.5, size - 0.4);
+  }
+  const cap = rowsAvail(rh);
+  let shown = rows;
+  let more = 0;
+  if (rows.length > cap) {
+    shown = rows.slice(0, cap - 1);
+    more = rows.length - shown.length;
+  }
+  // head
+  p.page.drawRectangle({ x: M, y: p.y - 16, width: W - 2 * M, height: 18, color: TINT });
+  cols.forEach((c, i) => p.text(p.fit(c.title, colW(i), 8.5, true), xs[i] + 4, p.y - 11, 8.5, { bold: true, color: MUTE, right: c.right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+  p.y -= 18;
+  if (!rows.length) {
+    p.text(empty, M + 4, p.y - 14, 9.5, { color: MUTE });
+    p.y -= 24;
+  }
+  for (const r of shown) {
+    r.forEach((s, i) => p.text(p.fit(s, colW(i), size), xs[i] + 4, p.y - rh + (rh - size) / 2 + 1.5, size, { right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+    p.y -= rh;
+    p.hr(p.y);
+  }
+  if (more) {
+    p.text(`… and ${more} more (see the portal for the full list)`, M + 4, p.y - rh + 4, size, { color: MUTE });
+    p.y -= rh;
+  }
+  if (total) {
+    p.hr(p.y, INK, 1);
+    p.y -= 2;
+    total.forEach((s, i) => p.text(p.fit(s, colW(i), 9.5, true), xs[i] + 4, p.y - 14, 9.5, { bold: true, right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+    p.y -= 20;
+  }
+}
+
+const r = (v: Decimal) => fmtMoney(v);
+
+function salesPage(p: Pg, d: DailyReport["retail"]) {
+  table(
+    p,
+    [{ title: "Inventory group", w: 200 }, { title: "Items sold", w: 70, right: true }, { title: "Quantity", w: 80, right: true }, { title: "Sales amount", w: 110, right: true }, { title: "Gross profit", w: 110, right: true }],
+    d.rows.map((x) => [x.group, x.items ? String(x.items) : "–", x.qty.isZero() ? "–" : fmtQty(x.qty), r(x.sales), x.profit === null ? "not known" : r(x.profit)]),
+    d.rows.length ? ["Total", String(d.total.items), fmtQty(d.total.qty), r(d.total.sales), d.total.profit === null ? "–" : r(d.total.profit)] : null,
+    "No sales recorded for this date.",
+  );
+}
+
+function summaryBox(p: Pg, rows: [string, string][], title?: string) {
+  const h = rows.length * 17 + (title ? 22 : 8);
+  p.page.drawRectangle({ x: M, y: p.y - h, width: (W - 2 * M) / 2, height: h, borderColor: LINE, borderWidth: 0.8 });
+  let y = p.y;
+  if (title) {
+    p.text(title, M + 8, y - 15, 10, { bold: true, color: NAVY });
+    y -= 20;
+  } else y -= 6;
+  for (const [k, v] of rows) {
+    p.text(k, M + 8, y - 12, 9.5);
+    p.text(v, 0, y - 12, 9.5, { bold: true, right: M + (W - 2 * M) / 2 - 8 });
+    y -= 17;
+  }
+  p.y -= h + 12;
+}
+
+function flowTable(p: Pg, title: string, s: FlowSide, closingLabel: string) {
+  const L = M, R = W / 2 + 6, half = W / 2 - M - 10;
+  const block = (x: number, head: string, lines: [string, Decimal][], totalLabel: string, total: Decimal) => {
+    let y = p.y;
+    p.page.drawRectangle({ x, y: y - 16, width: half, height: 18, color: TINT });
+    p.text(head, x + 6, y - 11, 9, { bold: true, color: NAVY });
+    y -= 18;
+    for (const [k, v] of lines) {
+      p.text(k, x + 6, y - 12, 9);
+      p.text(r(v), 0, y - 12, 9, { right: x + half - 6 });
+      y -= 16;
+      p.page.drawLine({ start: { x, y }, end: { x: x + half, y }, thickness: 0.5, color: LINE });
+    }
+    p.text(totalLabel, x + 6, y - 13, 9.5, { bold: true });
+    p.text(r(total), 0, y - 13, 9.5, { bold: true, right: x + half - 6 });
+    return y - 20;
+  };
+  p.text(title, M, p.y - 2, 11.5, { bold: true });
+  p.y -= 12;
+  const ins: [string, Decimal][] = [["Retail sales received", s.inRetail], ["Wholesale sales received", s.inWholesale]];
+  if (!s.inClosing.isZero()) ins.push(["Sales received (daily closing)", s.inClosing]);
+  ins.push(["Customer receipts", s.inCustomer], ["Other receipts", s.inOther]);
+  const outs: [string, Decimal][] = [["Supplier payments", s.outSupplier], ["Expenses", s.outExpense], ["Other payments", s.outOther]];
+  const inTotal = s.totalIn.minus(s.transferIn), outTotal = s.totalOut.minus(s.transferOut);
+  const word = title.split(" ")[0];
+  const y1 = block(L, `${word} In`, ins, "Total in", inTotal);
+  const y2 = block(R, `${word} Out`, outs, "Total out", outTotal);
+  p.y = Math.min(y1, y2) - 4;
+  const lines: [string, string][] = [
+    ["Opening balance", r(s.opening)],
+    ["+ Total in", r(inTotal)],
+    ["− Total out", r(outTotal)],
+  ];
+  if (!s.transferIn.isZero() || !s.transferOut.isZero()) lines.push(["Transfers in / out (not income or expense)", `${r(s.transferIn)} / ${r(s.transferOut)}`]);
+  lines.push([closingLabel, r(s.closing)]);
+  summaryBox(p, lines);
+  if (!s.expected.eq(s.closing)) {
+    p.text(`Check: opening + in − out = ${r(s.expected)}, which does not match the closing balance. Difference ${r(s.closing.minus(s.expected))}.`, M, p.y + 2, 8.5, { color: BAD });
+    p.y -= 12;
+  }
+}
+
+export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const [fr, fb] = await fonts();
+  const f = await doc.embedFont(fr, { subset: true });
+  const b = await doc.embedFont(fb, { subset: true });
+  const [y, m, dd] = d.date.split("-");
+  doc.setTitle(`Husaini Shop Daily Report ${dd}-${m}-${y}`);
+  doc.setAuthor("Husaini Shop");
+  const pages = [0, 1, 2, 3].map(() => new Pg(doc.addPage([W, H]), f, b));
+
+  // 1. Retail
+  header(pages[0], d.date, 1, "Retail Sales — Group-wise", "Sales and gross profit by inventory group for retail (counter) sales.");
+  salesPage(pages[0], d.retail);
+
+  // 2. Wholesale
+  header(pages[1], d.date, 2, "Wholesale Sales — Group-wise", "Sales and gross profit by inventory group for wholesale invoices.");
+  salesPage(pages[1], d.wholesale);
+
+  // 3. Receipts
+  const p3 = pages[2];
+  header(p3, d.date, 3, "Payment Receipts", "Money received from customers against their balance. Money taken at the time of a sale is on pages 1, 2 and 4, not here.");
+  const t = d.receiptTotals;
+  const rowsNeeded = 5 * 17 + 8 + 12;
+  table(
+    p3,
+    [{ title: "Date", w: 62 }, { title: "Customer", w: 130 }, { title: "Ref no.", w: 78 }, { title: "Method", w: 90 }, { title: "Amount", w: 86, right: true }, { title: "Remarks", w: 120 }],
+    d.receipts.map((x) => [`${dd}-${m}-${y}`, x.party, x.ref, `${x.method} (${x.account})`, r(x.amount), x.remarks]),
+    d.receipts.length ? ["Total", "", "", "", r(t.total), ""] : null,
+    "No payment receipts for this date.",
+    M + 30 + rowsNeeded,
+  );
+  p3.y -= 4;
+  summaryBox(p3, [["Cash receipts", r(t.cash)], ["Bank receipts", r(t.bank)], ["Customer receipts", r(t.customer)], ["Other receipts", r(t.other)], ["Total receipts", r(t.total)]], "Receipt totals");
+
+  // 4. Cash flow
+  const p4 = pages[3];
+  header(p4, d.date, 4, "Cash Flow & Bank Summary", "Money in and out of cash and bank (including UPI) for the day. Credit sales are not money in; transfers are shown apart.");
+  flowTable(p4, "Cash Summary", d.flow.cash, "Closing cash balance");
+  p4.y -= 6;
+  flowTable(p4, "Bank Summary", d.flow.bank, "Closing bank balance");
+  p4.y -= 2;
+  p4.text(d.reconciled ? "Reconciled: opening + money in − money out equals the closing balance for cash and bank." : "Not reconciled: see the check lines above.", M, p4.y, 9, { bold: true, color: d.reconciled ? NAVY : BAD });
+
+  for (const p of pages) footer(p, d.generatedAt.split("-").reverse().join("-"));
+  return doc.save();
+}

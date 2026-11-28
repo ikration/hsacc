@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { PageHead, LinkButton, Table, th, thR, Tag, Empty } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty , SubNav, PURCHASE_TABS } from "@/components/ui";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts } from "@/lib/options";
@@ -31,10 +31,11 @@ export default async function Purchases({ searchParams }: { searchParams: Promis
   const paid = active.reduce((a, r) => a.plus(D(r.paidAmount)), D(0));
   return (
     <>
+      <SubNav items={PURCHASE_TABS} active="/purchases" />
       <PageHead title="Purchases" sub={`${active.length} entries · ${fmtMoney(total)} · unpaid ${fmtMoney(total.minus(paid))}`} actions={<LinkButton href="/purchases/new" kind="brand">+ New purchase</LinkButton>} />
       <Filters from={from} to={to} q={q} parties={suppliers} partyId={partyId} partyLabel="Supplier" />
       {rows.length === 0 ? (
-        <Empty>No purchases in this period.</Empty>
+        <Empty>No purchases in this period. <Link className="text-navy underline" href="/purchases/new">Add your first purchase</Link>.</Empty>
       ) : (
         <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Products</th><th className={th}>Supplier</th><th className={thR}>Total</th><th className={thR}>Paid</th><th className={th}>Status</th></tr>}>
           {rows.map((r) => {

@@ -28,7 +28,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
           {[...byCat.entries()].sort((a, b) => b[1].cmp(a[1])).map(([c, v]) => <Card key={c}><div className="text-[13px] text-mute">{c}</div><div className="num font-semibold">{fmtMoney(v)}</div></Card>)}
         </div>
       )}
-      {rows.length === 0 ? <Empty>No expenses in this period.</Empty> : (
+      {rows.length === 0 ? <Empty>No expenses in this period. <Link className="text-navy underline" href="/expenses/new">Add your first expense</Link>.</Empty> : (
         <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Category</th><th className={th}>Note</th><th className={th}>Paid from</th><th className={thR}>Amount</th></tr>}>
           {rows.map((r) => (
             <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>

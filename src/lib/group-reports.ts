@@ -30,7 +30,7 @@ export type GroupRow = {
   closingValue: Decimal;
 };
 
-type Filter = { from: string; to: string; groupId?: number; productId?: number };
+type Filter = { from: string; to: string; groupId?: number; productId?: number; channel?: "RETAIL" | "WHOLESALE" };
 
 async function groupHistory() {
   const [products, changes] = await Promise.all([
@@ -58,14 +58,22 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
   const keyCol = byItem ? Prisma.sql`l."productId"` : Prisma.sql`l."groupId"`;
   const gFilter = f.groupId ? Prisma.sql`AND l."groupId" = ${f.groupId}` : Prisma.empty;
   const pFilter = f.productId ? Prisma.sql`AND l."productId" = ${f.productId}` : Prisma.empty;
+  const chS = f.channel ? Prisma.sql`AND l."channel" = ${f.channel}::"Channel"` : Prisma.empty;
+  const chV = f.channel ? Prisma.sql`AND v."channel" = ${f.channel}::"Channel"` : Prisma.empty;
   type Agg = { k: number | null; qty: Prisma.Decimal | null; amt: Prisma.Decimal | null; cost?: Prisma.Decimal | null };
-  const [purch, other, sales, adj, hist, groups, before, after] = await Promise.all([
+  const withTotals = !byItem && !f.groupId && !f.productId;
+  const [purch, other, sales, adj, hist, groups, before, after, dayTotals] = await Promise.all([
     db.$queryRaw<Agg[]>`SELECT ${keyCol} AS k, SUM(l."qty") AS qty, SUM(l."amount") AS amt FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."type" = 'PURCHASE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} GROUP BY 1`,
     db.$queryRaw<Agg[]>`SELECT ${keyCol} AS k, SUM(l."qty") AS qty, SUM(l."amount") AS amt FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."type" = 'OPENING_STOCK' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} GROUP BY 1`,
-    db.$queryRaw<Agg[]>`SELECT ${keyCol} AS k, SUM(l."qty") AS qty, SUM(l."sales") AS amt, SUM(l."cost") AS cost FROM "SaleLine" l JOIN "DayClosing" d ON d."id" = l."dayClosingId"
-      WHERE d."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} GROUP BY 1`,
+    db.$queryRaw<Agg[]>`SELECT k, SUM(qty) AS qty, SUM(amt) AS amt, SUM(cost) AS cost FROM (
+        SELECT ${keyCol} AS k, l."qty", l."sales" AS amt, l."cost" FROM "SaleLine" l JOIN "DayClosing" d ON d."id" = l."dayClosingId"
+          WHERE d."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} ${chS}
+        UNION ALL
+        SELECT ${keyCol} AS k, l."qty", l."amount" AS amt, l."cost" FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
+          WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} ${chV}
+      ) x GROUP BY k`,
     // adjustments are valued at the day's average cost, which only the stored stock knows
     db.$queryRaw<{ productId: number; date: Date; adjValue: Prisma.Decimal }[]>`SELECT "productId", "date", "adjValue" FROM "StockDay"
       WHERE "date" BETWEEN ${f.from}::date AND ${f.to}::date AND "adjQty" <> 0 ${f.productId ? Prisma.sql`AND "productId" = ${f.productId}` : Prisma.empty}`,
@@ -73,6 +81,9 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
     db.productGroup.findMany({ select: { id: true, name: true, active: true } }),
     positionsAt(addDays(f.from, -1), db, f.productId ? [f.productId] : undefined),
     positionsAt(f.to, db, f.productId ? [f.productId] : undefined),
+    withTotals
+      ? db.dailySalesTotal.aggregate({ where: { date: { gte: new Date(f.from + "T00:00:00Z"), lte: new Date(f.to + "T00:00:00Z") }, ...(f.channel ? { channel: f.channel } : {}) }, _sum: { sales: true, profit: true } })
+      : null,
   ]);
   const gName = new Map(groups.map((g) => [g.id, g.name]));
   const pInfo = new Map(hist.products.map((p) => [p.id, p]));
@@ -118,6 +129,13 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
     for (const p of hist.products)
       if (p.active && !counted.has(p.id) && inScope(p.id, f.to) && (!f.groupId || p.groupId === f.groupId) && p.groupId !== null) row(p.groupId).items++;
 
+  // Sales recorded only as day totals (WhatsApp import) have no group: shown on their own row.
+  if (dayTotals && dayTotals._sum.sales && !D(dayTotals._sum.sales).isZero()) {
+    const r = row(DAY_TOTALS);
+    r.name = "Day totals (not split by group)";
+    r.sales = D(dayTotals._sum.sales);
+    r.cost = r.sales.minus(D(dayTotals._sum.profit ?? 0));
+  }
   for (const r of rows.values()) {
     r.profit = r.sales.minus(r.cost);
     r.margin = marginPct(r.profit, r.sales);
@@ -125,8 +143,10 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
   }
   return [...rows.values()]
     .filter((r) => !byItem || !(r.openingQty.isZero() && r.purchaseQty.isZero() && r.soldQty.isZero() && r.closingQty.isZero() && r.otherInValue.isZero()))
-    .sort((a, b) => (a.key === null ? 1 : b.key === null ? -1 : a.name.localeCompare(b.name)));
+    .sort((a, b) => (a.key === null || a.key === DAY_TOTALS ? 1 : b.key === null || b.key === DAY_TOTALS ? -1 : a.name.localeCompare(b.name)));
 }
+
+export const DAY_TOTALS = -1;
 
 /** Splits [from, to] into days, months or years. */
 export function periods(from: string, to: string, p: Period): { label: string; from: string; to: string }[] {

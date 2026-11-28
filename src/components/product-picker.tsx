@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState, memo } from "react";
 import { inputCls } from "./ui";
 
-export type ProductOpt = { id: number; name: string; code: string | null; unit: string; groupId: number | null; group: string | null };
+export type ProductOpt = { id: number; name: string; code: string | null; unit: string; groupId: number | null; group: string | null; rate?: number; cost?: number; stock?: number };
 export type GroupOpt = { id: number; name: string };
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();

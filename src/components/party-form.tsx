@@ -3,13 +3,13 @@ import { ActionForm, Submit } from "./forms";
 import { saveParty } from "@/lib/actions";
 import { Field, inputCls } from "./ui";
 
-export function PartyForm({ p }: { p?: { id: number; name: string; type: string; phone: string; town: string; opening: number; active: boolean } }) {
+export function PartyForm({ p, defaultType }: { p?: { id: number; name: string; type: string; phone: string; town: string; opening: number; active: boolean }; defaultType?: string }) {
   return (
     <ActionForm action={saveParty} className="grid max-w-2xl gap-3 sm:grid-cols-2">
       {p && <input type="hidden" name="id" value={p.id} />}
       <Field label="Name"><input name="name" defaultValue={p?.name} required className={inputCls} placeholder="e.g. Khozema Kirana Dewas" /></Field>
       <Field label="Type">
-        <select name="type" defaultValue={p?.type ?? "CUSTOMER"} className={inputCls}>
+        <select name="type" defaultValue={p?.type ?? defaultType ?? "CUSTOMER"} className={inputCls}>
           <option value="CUSTOMER">Customer</option><option value="SUPPLIER">Supplier</option><option value="BOTH">Both</option>
         </select>
       </Field>

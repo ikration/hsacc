@@ -11,7 +11,7 @@ import { db } from "./db";
 import { requireUser, requireOwner, createSession, destroySession, verifyLogin, hashPassword, type CurrentUser } from "./auth";
 import { audit } from "./audit";
 import { nextNumber, isDateLocked, closingView, snapshotOf } from "./ledger";
-import { D, money } from "./num";
+import { D, money, type Decimal } from "./num";
 import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
 import { refreshStock, ensureStock } from "./stock";
@@ -471,6 +471,95 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
   redirect(`/purchases/${id}?saved=1`);
 }
 
+const saleS = z.object({
+  id: optId,
+  clientKey: z.string().min(8).max(64).optional(),
+  channel: z.enum(["RETAIL", "WHOLESALE"]),
+  date: dateS,
+  partyId: optId,
+  note: optStr,
+  discount: amountS.optional().default(0),
+  lines: z
+    .array(z.object({ productId: idS, groupId: optId.optional(), qty: qtyS.positive("Quantity must be more than zero"), rate: z.coerce.number().finite().nonnegative().nullable().optional(), amount: amountS }))
+    .min(1, "Add at least one item"),
+  payments: z.array(z.object({ accountId: idS, amount: amountS })).default([]),
+});
+
+/** Splits an invoice discount over the lines in proportion to their amounts (last line takes the rounding). */
+function allocateDiscount(amounts: Decimal[], discount: Decimal) {
+  const gross = amounts.reduce((a, x) => a.plus(x), D(0));
+  if (discount.isZero() || gross.isZero()) return amounts.map((a) => money(a));
+  let left = discount;
+  return amounts.map((a, i) => {
+    const cut = i === amounts.length - 1 ? left : money(discount.times(a).div(gross));
+    left = left.minus(cut);
+    return money(a.minus(cut));
+  });
+}
+
+/** Retail sale (one sale or the whole day's sales item-wise) or wholesale invoice, with split payment. */
+export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
+  let id: number;
+  try {
+    const user = await requireUser();
+    const d = saleS.parse(parseJson(fd));
+    const gross = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0)));
+    const discount = money(D(d.discount));
+    if (discount.gt(gross)) throw new Error("Discount can't be more than the total.");
+    const total = gross.minus(discount);
+    const pays = d.payments.filter((p) => p.amount > 0);
+    const paid = money(pays.reduce((a, p) => a.plus(D(p.amount)), D(0)));
+    if (paid.gt(total)) throw new Error(`Money received (${paid.toFixed(2)}) is more than the sale total (${total.toFixed(2)}).`);
+    if (new Set(pays.map((p) => p.accountId)).size !== pays.length) throw new Error("Each account can appear only once in the payment.");
+    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the customer for a wholesale sale.");
+    if (paid.lt(total) && !d.partyId) throw new Error(`₹${total.minus(paid).toFixed(2)} is on credit, so choose the customer it goes on.`);
+    await assertUnlocked(d.date, "The sale date");
+    await ensureStock();
+    const groupIds = await classify(db, d.lines);
+    const net = allocateDiscount(d.lines.map((l) => D(l.amount)), discount);
+    const lines = d.lines.map((l, i) => ({ productId: l.productId, groupId: groupIds[i], qty: String(l.qty), rate: l.rate != null ? String(l.rate) : null, amount: net[i].toString() }));
+    const payments = pays.map((p) => ({ accountId: p.accountId, amount: money(D(p.amount)).toString() }));
+    const data = {
+      type: "SALE" as VoucherType,
+      channel: d.channel,
+      date: toDate(d.date),
+      partyId: d.partyId,
+      accountId: null,
+      amount: total.toString(),
+      paidAmount: paid.toString(),
+      discount: discount.toString(),
+      note: d.note ?? null,
+    };
+    id = await db.$transaction(async (tx) => {
+      if (d.id) {
+        const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { lines: true, payments: true } });
+        if (before.type !== "SALE" || before.status !== "ACTIVE") throw new Error("This sale can't be edited.");
+        await assertUnlocked(fromDate(before.date), "The original sale date");
+        await assertEditable(user, fromDate(before.date));
+        await tx.voucherLine.deleteMany({ where: { voucherId: d.id } });
+        await tx.voucherPayment.deleteMany({ where: { voucherId: d.id } });
+        await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, lines: { create: lines }, payments: { create: payments } } });
+        await refreshStock(tx, [...before.lines.map((l) => l.productId), ...lines.map((l) => l.productId)], minDate(fromDate(before.date), d.date));
+        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})`, before, { ...data, lines, payments });
+        return d.id;
+      }
+      if (d.clientKey) {
+        const dup = await tx.voucher.findUnique({ where: { clientKey: d.clientKey } });
+        if (dup) return dup.id;
+      }
+      const number = await nextNumber(tx, "SALE");
+      const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, lines: { create: lines }, payments: { create: payments } } });
+      await refreshStock(tx, lines.map((l) => l.productId), d.date);
+      await audit(tx, user, "voucher", v.id, "create", `${number} ${d.channel === "RETAIL" ? "retail" : "wholesale"} sale ${total.toFixed(2)}`, undefined, { ...data, lines, payments });
+      return v.id;
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  redirect(`/sales/${id}?saved=1`);
+}
+
 const moneyS = z.object({
   id: optId,
   clientKey: z.string().min(8).max(64).optional(),
@@ -599,7 +688,7 @@ export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormSta
       const v = await tx.voucher.findUniqueOrThrow({ where: { id }, include: { lines: { select: { productId: true } } } });
       if (v.status === "CANCELLED") throw new Error("Already cancelled.");
       if (user.role !== "OWNER") throw new Error("Only the owner can cancel entries.");
-      if (["PURCHASE", "ADJUSTMENT", "OPENING_STOCK"].includes(v.type)) await assertUnlocked(fromDate(v.date), "This entry's date");
+      if (["SALE", "PURCHASE", "ADJUSTMENT", "OPENING_STOCK"].includes(v.type)) await assertUnlocked(fromDate(v.date), "This entry's date");
       await tx.voucher.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason, updatedById: user.id } });
       if (v.lines.length) await refreshStock(tx, v.lines.map((l) => l.productId), fromDate(v.date));
       await audit(tx, user, "voucher", id, "cancel", `${v.number} cancelled: ${reason}`, v);

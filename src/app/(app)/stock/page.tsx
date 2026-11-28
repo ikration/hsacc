@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { stockPosition } from "@/lib/ledger";
-import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost, Card } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost, Card , SubNav, PURCHASE_TABS } from "@/components/ui";
 import { fmtMoney, fmtQty, D, ZERO, Decimal } from "@/lib/num";
 import { todayStr, isDateStr, fmtDateLong } from "@/lib/dates";
 
@@ -40,6 +40,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
 
   return (
     <>
+      <SubNav items={PURCHASE_TABS} active="/stock" />
       <PageHead
         title={groupName ? `Stock · ${groupName}` : "Stock"}
         sub={`As at end of ${fmtDateLong(date)}`}

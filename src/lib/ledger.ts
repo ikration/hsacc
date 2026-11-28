@@ -8,9 +8,10 @@ import { runProduct, type ProductDay, type InputModeT } from "./costing";
 import { loadStockEvents, ensureStock, positionsAt } from "./stock";
 import { fromDate, toDate } from "./dates";
 
-type Tx = Prisma.TransactionClient | typeof db;
+export type Tx = Prisma.TransactionClient | typeof db;
 
 const PREFIX: Record<VoucherType, string> = {
+  SALE: "S",
   PURCHASE: "P",
   RECEIPT: "R",
   PAYMENT: "Y",
@@ -221,13 +222,17 @@ export async function accountBalances(upTo?: string, tx: Tx = db) {
   const dateF = upTo ? { lte: toDate(upTo) } : undefined;
   const types: VoucherType[] = ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE", "TRANSFER"];
   // Totals are added up by the database; only one row per account and type comes back.
-  const [accounts, out, inT, dayRec] = await Promise.all([
+  const [accounts, out, inT, dayRec, dayTot, salePay] = await Promise.all([
     tx.account.findMany({ orderBy: { id: "asc" } }),
     tx.voucher.groupBy({ by: ["type", "accountId"], where: { status: "ACTIVE", type: { in: types }, date: dateF, accountId: { not: null } }, _sum: { amount: true, paidAmount: true } }),
     tx.voucher.groupBy({ by: ["toAccountId"], where: { status: "ACTIVE", type: "TRANSFER", date: dateF, toAccountId: { not: null } }, _sum: { amount: true } }),
     upTo
       ? tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT r."accountId", SUM(r."amount") AS amount FROM "DayReceipt" r JOIN "DayClosing" d ON d."id" = r."dayClosingId" WHERE d."date" <= ${upTo}::date GROUP BY r."accountId"`
       : tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT "accountId", SUM("amount") AS amount FROM "DayReceipt" GROUP BY "accountId"`,
+    tx.dailySalesTotal.groupBy({ by: ["accountId"], where: { accountId: { not: null }, date: dateF }, _sum: { sales: true } }),
+    upTo
+      ? tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT p."accountId", SUM(p."amount") AS amount FROM "VoucherPayment" p JOIN "Voucher" v ON v."id" = p."voucherId" WHERE v."status" = 'ACTIVE' AND v."date" <= ${upTo}::date GROUP BY p."accountId"`
+      : tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT p."accountId", SUM(p."amount") AS amount FROM "VoucherPayment" p JOIN "Voucher" v ON v."id" = p."voucherId" WHERE v."status" = 'ACTIVE' GROUP BY p."accountId"`,
   ]);
   const bal = new Map<number, Decimal>(accounts.map((a) => [a.id, D(a.openingBalance)]));
   const add = (id: number | null, v: Decimal) => {
@@ -241,6 +246,8 @@ export async function accountBalances(upTo?: string, tx: Tx = db) {
   }
   for (const t of inT) add(t.toAccountId, D(t._sum.amount ?? 0));
   for (const r of dayRec) add(r.accountId, D(r.amount));
+  for (const t of dayTot) add(t.accountId, D(t._sum.sales ?? 0));
+  for (const p of salePay) add(p.accountId, D(p.amount));
   return accounts.map((a) => ({ account: a, balance: bal.get(a.id)! }));
 }
 
@@ -250,7 +257,7 @@ export async function partyBalances(tx: Tx = db) {
     tx.party.findMany({ orderBy: { name: "asc" } }),
     tx.voucher.groupBy({
       by: ["partyId", "type"],
-      where: { status: "ACTIVE", partyId: { not: null }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE"] } },
+      where: { status: "ACTIVE", partyId: { not: null }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
       _sum: { amount: true, paidAmount: true },
       _max: { date: true },
     }),
@@ -271,6 +278,7 @@ export async function partyBalances(tx: Tx = db) {
 }
 
 export function partyEffect(type: VoucherType, amount: Decimal, paid: Decimal) {
+  if (type === "SALE") return amount.minus(paid); // what the customer still owes for the sale
   if (type === "RECEIPT") return amount.neg();
   if (type === "PAYMENT") return amount;
   if (type === "PURCHASE") return amount.minus(paid).neg();
@@ -281,7 +289,7 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
   const [party, vouchers, credits] = await Promise.all([
     tx.party.findUniqueOrThrow({ where: { id: partyId } }),
     tx.voucher.findMany({
-      where: { partyId, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE"] } },
+      where: { partyId, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
       orderBy: [{ date: "asc" }, { id: "asc" }],
     }),
     tx.dayCredit.findMany({ where: { partyId }, include: { dayClosing: true } }),
@@ -291,7 +299,9 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
   for (const v of vouchers) {
     const e = partyEffect(v.type, D(v.amount), D(v.paidAmount));
     const label =
-      v.type === "PURCHASE"
+      v.type === "SALE"
+        ? `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale (total ${D(v.amount).toFixed(2)}, received ${D(v.paidAmount).toFixed(2)})`
+        : v.type === "PURCHASE"
         ? `Purchase ${fmtBill(v.billNo)}(total ${D(v.amount).toFixed(2)}, paid ${D(v.paidAmount).toFixed(2)})`
         : v.type === "RECEIPT"
           ? "Received"
@@ -299,7 +309,7 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
     rows.push({
       date: fromDate(v.date),
       ref: v.number,
-      href: `/${v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
+      href: `/${v.type === "SALE" ? "sales" : v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
       text: label + (v.note ? ` · ${v.note}` : ""),
       debit: e.gt(0) ? e : ZERO,
       credit: e.lt(0) ? e.neg() : ZERO,
@@ -325,13 +335,15 @@ export async function accountBook(accountId: number, from: string, to: string, t
   const all = await accountBalances(fromDateMinus1(from), tx);
   const opening = all.find((a) => a.account.id === accountId)!.balance;
   const range = { gte: toDate(from), lte: toDate(to) };
-  const [vouchers, dayRec] = await Promise.all([
+  const [vouchers, dayRec, dayTot, salePay] = await Promise.all([
     tx.voucher.findMany({
       where: { status: "ACTIVE", date: range, OR: [{ accountId }, { toAccountId: accountId }] },
       include: { party: true, expenseCategory: true, account: true, toAccount: true },
       orderBy: [{ date: "asc" }, { id: "asc" }],
     }),
     tx.dayReceipt.findMany({ where: { accountId, dayClosing: { date: range } }, include: { dayClosing: true } }),
+    tx.dailySalesTotal.findMany({ where: { accountId, date: range }, select: { date: true, channel: true, sales: true } }),
+    tx.voucherPayment.findMany({ where: { accountId, voucher: { status: "ACTIVE", date: range } }, select: { amount: true, voucher: { select: { id: true, number: true, date: true, channel: true, note: true, party: { select: { name: true } } } } } }),
   ]);
   type Row = { date: string; ref: string; href: string; text: string; inAmt: Decimal; outAmt: Decimal };
   const rows: Row[] = [];
@@ -356,6 +368,14 @@ export async function accountBook(accountId: number, from: string, to: string, t
     const d = fromDate(r.dayClosing.date);
     rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, text: "Sales received", inAmt: D(r.amount), outAmt: ZERO });
   }
+  for (const p of salePay) {
+    const v = p.voucher;
+    rows.push({ date: fromDate(v.date), ref: v.number, href: `/sales/${v.id}`, text: `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale${v.party ? " · " + v.party.name : ""}${v.note ? " · " + v.note : ""}`, inAmt: D(p.amount), outAmt: ZERO });
+  }
+  for (const t of dayTot) {
+    const d = fromDate(t.date);
+    rows.push({ date: d, ref: "Day " + d, href: `/reports?tab=daily&from=${d}&to=${d}`, text: `${t.channel === "RETAIL" ? "Retail" : "Wholesale"} sales (day total)`, inAmt: D(t.sales), outAmt: ZERO });
+  }
   rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let run = opening;
   const withBal = rows.map((r) => ((run = run.plus(r.inAmt).minus(r.outAmt)), { ...r, balance: run }));
@@ -372,7 +392,7 @@ function fromDateMinus1(s: string) {
 export async function dailySummary(from: string, to: string, tx: Tx = db) {
   await ensureStock();
   const range = { gte: toDate(from), lte: toDate(to) };
-  const [sales, purchases, expenses, closings] = await Promise.all([
+  const [sales, purchases, expenses, closings, totals, invoices] = await Promise.all([
     tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
       SELECT d."date", s."channel", SUM(s."sales") AS sales, SUM(s."cost") AS cost
       FROM "SaleLine" s JOIN "DayClosing" d ON d."id" = s."dayClosingId"
@@ -380,6 +400,11 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     tx.voucher.groupBy({ by: ["date"], where: { type: "PURCHASE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
     tx.voucher.groupBy({ by: ["date"], where: { type: "EXPENSE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
     tx.dayClosing.findMany({ where: { date: range }, select: { date: true, status: true, holiday: true } }),
+    tx.dailySalesTotal.findMany({ where: { date: range }, select: { date: true, channel: true, sales: true, profit: true } }),
+    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
+      SELECT v."date", v."channel", SUM(l."amount") AS sales, SUM(l."cost") AS cost
+      FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
+      WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY v."date", v."channel"`,
   ]);
 
   type Row = {
@@ -410,7 +435,9 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     r.status = c.status;
     r.holiday = c.holiday;
   }
-  for (const x of sales) {
+  // day totals (from the WhatsApp sales chat) carry sales and profit; cost is the difference
+  const all = [...sales, ...invoices, ...totals.map((t) => ({ date: t.date, channel: t.channel, sales: t.sales, cost: D(t.sales).minus(D(t.profit)) as unknown as Prisma.Decimal }))];
+  for (const x of all) {
     const r = get(fromDate(x.date));
     const sa = D(x.sales ?? 0), co = D(x.cost ?? 0), pr = sa.minus(co);
     if (x.channel === "RETAIL") {
@@ -427,4 +454,29 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
   for (const p of purchases) get(fromDate(p.date)).purchases = D(p._sum.amount);
   for (const e of expenses) get(fromDate(e.date)).expenses = D(e._sum.amount);
   return [...map.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+/** Sales totals for a period: retail, wholesale, profit, and how they were paid. */
+export async function salesSummary(from: string, to: string, tx: Tx = db) {
+  const [days, pay, dayRec, dayCredit, totals] = await Promise.all([
+    dailySummary(from, to, tx),
+    tx.$queryRaw<{ type: string; amount: Prisma.Decimal }[]>`
+      SELECT a."type", SUM(p."amount") AS amount FROM "VoucherPayment" p JOIN "Voucher" v ON v."id" = p."voucherId" JOIN "Account" a ON a."id" = p."accountId"
+      WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY a."type"`,
+    tx.$queryRaw<{ type: string; amount: Prisma.Decimal }[]>`
+      SELECT a."type", SUM(r."amount") AS amount FROM "DayReceipt" r JOIN "DayClosing" d ON d."id" = r."dayClosingId" JOIN "Account" a ON a."id" = r."accountId"
+      WHERE d."date" BETWEEN ${from}::date AND ${to}::date GROUP BY a."type"`,
+    tx.$queryRaw<{ amount: Prisma.Decimal | null }[]>`
+      SELECT SUM(c."amount") AS amount FROM "DayCredit" c JOIN "DayClosing" d ON d."id" = c."dayClosingId" WHERE d."date" BETWEEN ${from}::date AND ${to}::date`,
+    tx.$queryRaw<{ type: string | null; amount: Prisma.Decimal }[]>`
+      SELECT a."type", SUM(t."sales") AS amount FROM "DailySalesTotal" t LEFT JOIN "Account" a ON a."id" = t."accountId"
+      WHERE t."date" BETWEEN ${from}::date AND ${to}::date GROUP BY a."type"`,
+  ]);
+  const s = (k: "retailSales" | "wholesaleSales" | "sales" | "profit") => days.reduce((a, r) => a.plus(r[k]), ZERO);
+  const by = (rows: { type: string | null; amount: Prisma.Decimal }[], cash: boolean) => rows.filter((r) => r.type !== null && (r.type === "CASH") === cash).reduce((a, r) => a.plus(D(r.amount)), ZERO);
+  const cash = by(pay, true).plus(by(dayRec, true)).plus(by(totals, true));
+  const bank = by(pay, false).plus(by(dayRec, false)).plus(by(totals, false));
+  const unlinked = totals.filter((t) => t.type === null).reduce((a, r) => a.plus(D(r.amount)), ZERO);
+  const total = s("sales");
+  return { retail: s("retailSales"), wholesale: s("wholesaleSales"), total, profit: s("profit"), cash, bank, unlinked, credit: total.minus(cash).minus(bank).minus(unlinked), closingCredit: D(dayCredit[0]?.amount ?? 0) };
 }

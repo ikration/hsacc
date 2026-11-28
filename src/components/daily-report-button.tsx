@@ -1,0 +1,64 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { btnBrand, btnGhost, inputCls } from "./ui";
+
+/** "Download Daily Report": pick a date, then the 4-page PDF downloads. */
+export function DailyReportButton({ today, className }: { today: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  const download = async () => {
+    setErr(undefined);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return setErr("Choose a date.");
+    if (date > today) return setErr("That date is in the future.");
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/daily-report?date=${date}`, { cache: "no-store" });
+      if (!res.ok) throw new Error((await res.text()) || "Could not make the report.");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const [y, m, d] = date.split("-");
+      a.href = url;
+      a.download = `Husaini-Shop-Daily-Report-${d}-${m}-${y}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setOpen(false);
+    } catch (e) {
+      setErr(e instanceof Error && e.message !== "Failed to fetch" ? e.message : "Could not reach the server. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className={className ?? btnBrand} onClick={() => setOpen(true)}>
+        Download Daily Report
+      </button>
+      <dialog ref={ref} onClose={() => setOpen(false)} className="m-auto w-[min(92vw,380px)] rounded-xl border border-line p-0 backdrop:bg-black/40">
+        <form method="dialog" className="p-5" onSubmit={(e) => { e.preventDefault(); download(); }}>
+          <h2 className="text-lg font-semibold">Select Report Date</h2>
+          <p className="mb-3 text-sm text-mute">A 4-page PDF: retail by group, wholesale by group, payment receipts, and cash &amp; bank flow.</p>
+          <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} className={inputCls} autoFocus required />
+          {err && <p className="mt-2 text-sm text-bad">{err}</p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" className={btnGhost} onClick={() => setOpen(false)} disabled={busy}>Close</button>
+            <button type="submit" className={btnBrand} disabled={busy}>{busy ? "Preparing PDF…" : "Download Daily Report"}</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}

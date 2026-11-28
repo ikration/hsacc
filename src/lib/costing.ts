@@ -13,9 +13,10 @@ export type InputModeT = "SALES" | "PROFIT" | "MARGIN_PCT" | "MARKUP_PCT";
 export type StockEvent =
   | { date: string; kind: "IN"; qty: Decimal; value: Decimal } // purchase or opening stock
   | { date: string; kind: "ADJ"; qty: Decimal } // stock adjustment / count difference, valued at average cost
-  | { date: string; kind: "SALE"; qty: Decimal; lineId: number; mode: InputModeT; input: Decimal };
+  // src "S": a line of the (older) daily closing; "V": a line of a sale invoice / retail sale entry
+  | { date: string; kind: "SALE"; qty: Decimal; lineId: number; src?: "S" | "V"; mode: InputModeT; input: Decimal };
 
-export type SaleCalc = { lineId: number; qty: Decimal; cost: Decimal; sales: Decimal; profit: Decimal };
+export type SaleCalc = { lineId: number; src: "S" | "V"; qty: Decimal; cost: Decimal; sales: Decimal; profit: Decimal };
 
 export type ProductDay = {
   date: string;
@@ -97,7 +98,7 @@ export function runProduct(events: StockEvent[], start?: StartState): ProductDay
     const saleLines: SaleCalc[] = sales.map((s) => {
       const cost = money(s.qty.times(avg));
       const salesAmt = salesFromInput(s.mode, s.input, cost);
-      return { lineId: s.lineId, qty: s.qty, cost, sales: salesAmt, profit: salesAmt.minus(cost) };
+      return { lineId: s.lineId, src: s.src ?? "S", qty: s.qty, cost, sales: salesAmt, profit: salesAmt.minus(cost) };
     });
     const soldQty = sum(sales.map((s) => s.qty));
     const costOfSales = sum(saleLines.map((l) => l.cost));
