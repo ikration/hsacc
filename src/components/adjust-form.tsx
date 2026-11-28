@@ -45,7 +45,8 @@ export function AdjustForm({
       }
       return { productId: l.productId, qty: l.qty || "0", amount: l.amount || "0", reason: mode === "OPENING_STOCK" ? "Opening stock" : l.reason };
     })
-    .filter((l) => mode !== "COUNT" || Number(l.qty) !== 0);
+    .filter((l) => mode !== "COUNT" || Number(l.qty) !== 0)
+    .map((l) => ({ ...l, groupId: products.find((p) => p.id === l.productId)?.groupId ?? null }));
 
   const payload = JSON.stringify({
     id: initial.id ?? null,
@@ -87,8 +88,8 @@ export function AdjustForm({
         {lines.map((l) => {
           const sys = l.productId !== "" ? stock[l.productId] ?? 0 : 0;
           return (
-            <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-end">
-              <Field label="Product" className="col-span-2 sm:col-span-1">
+            <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-end">
+              <Field label="Group and item" className="col-span-2 sm:col-span-1">
                 <ProductPicker products={products} value={l.productId} onChange={(id) => set(l.key, { productId: id })} />
               </Field>
               {mode === "COUNT" ? (

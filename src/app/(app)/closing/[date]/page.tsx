@@ -3,7 +3,7 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { getUser } from "@/lib/auth";
 import { closingView, isDateLocked, lastClosedDate } from "@/lib/ledger";
-import { productOpts, partyOpts, accountOpts } from "@/lib/options";
+import { productOpts, groupOpts, partyOpts, accountOpts } from "@/lib/options";
 import { getSettings } from "@/lib/settings";
 import { ClosingForm } from "@/components/closing-form";
 import { ReopenForm } from "@/components/cancel-form";
@@ -18,19 +18,21 @@ const MODE_LABEL = { SALES: "Sales ₹", PROFIT: "Profit ₹", MARGIN_PCT: "Marg
 export default async function ClosingPage({ params }: { params: Promise<{ date: string }> }) {
   const { date } = await params;
   if (!isDateStr(date)) notFound();
-  const [v, user, products, accounts, customers, settings, locked, lastClosed] = await Promise.all([
+  const [v, user, products, groups, accounts, customers, settings, locked, lastClosed, openEarlier, allAccounts] = await Promise.all([
     closingView(date),
     getUser(),
     productOpts(),
+    groupOpts(),
     accountOpts(),
     partyOpts("CUSTOMER"),
     getSettings(),
     isDateLocked(date),
     lastClosedDate(),
+    db.dayClosing.findFirst({ where: { status: "OPEN", date: { lt: new Date(date + "T00:00:00Z") } }, orderBy: { date: "asc" }, select: { date: true } }),
+    db.account.findMany({ select: { id: true, name: true } }),
   ]);
   const closed = v.status === "CLOSED";
-  const openEarlier = await db.dayClosing.findFirst({ where: { status: "OPEN", date: { lt: new Date(date + "T00:00:00Z") } }, orderBy: { date: "asc" } });
-  const accName = Object.fromEntries((await db.account.findMany()).map((a) => [a.id, a.name]));
+  const accName = Object.fromEntries(allAccounts.map((a) => [a.id, a.name]));
   const pname = Object.fromEntries(v.rows.map((r) => [r.productId, r.productName]));
 
   return (
@@ -113,6 +115,7 @@ export default async function ClosingPage({ params }: { params: Promise<{ date: 
           date={date}
           rows={v.rows.map((r) => ({
             productId: r.productId,
+            groupId: r.groupId,
             productName: r.productName,
             unit: r.unit,
             openingQty: r.openingQty.toNumber(),
@@ -124,6 +127,7 @@ export default async function ClosingPage({ params }: { params: Promise<{ date: 
           }))}
           lines={v.lines.map((l) => ({ productId: l.productId, channel: l.channel, qty: l.qty.toString(), inputMode: l.inputMode, inputValue: l.inputValue.toString() }))}
           products={products}
+          groups={groups}
           accounts={accounts}
           customers={customers}
           receipts={(v.closing?.receipts ?? []).map((r) => ({ accountId: r.accountId, amount: D(r.amount).toString() }))}

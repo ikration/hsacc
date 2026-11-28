@@ -14,6 +14,19 @@ Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side
 - Every create, edit, cancel, close and reopen is in the History (audit log) with before/after values.
 - Staff can edit money entries for `staffEditDays` days (Settings, default 7). Owner-only: reopen, cancel, opening stock, settings, accounts, users.
 
+## Inventory groups
+
+- Every item belongs to one group (Stock → Groups). Purchases, sales, adjustments and opening stock can't be saved for an item without a group, and the group chosen on screen must match the item's group.
+- Each purchase and sale line stores the group it was saved with, and group changes are recorded, so moving an item later doesn't rewrite old reports.
+- Stock → Items without a group lists older items to fix. Stock → Import items adds many items at once from Excel (name, group, unit, code) and skips names or codes that already exist.
+- Reports → Group-wise shows opening stock, purchases, sales, cost of goods sold, gross profit, margin and closing stock by group, for a day, a range, or split daily, monthly or yearly. Click a group to see its items, and an item to see it day by day.
+
+## Speed
+
+- Stock and profit per item per day are stored in `StockDay` and recalculated only for the items and dates a save touches. The first start after upgrading builds this table from the existing entries; it can always be rebuilt from them.
+- Report totals are added up in the database. Lists only send the columns they show.
+- Put the Vercel functions in the same region as the database (Vercel → Settings → Functions → Function Region). A database in Asia with functions in the US adds a delay to every query.
+
 ## Local development
 
 Requirements: Node 20+, PostgreSQL 14+.

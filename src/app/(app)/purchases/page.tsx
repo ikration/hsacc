@@ -20,7 +20,7 @@ export default async function Purchases({ searchParams }: { searchParams: Promis
         ...(partyId ? { partyId } : {}),
         ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { billNo: { contains: q, mode: "insensitive" } }, { note: { contains: q, mode: "insensitive" } }, { lines: { some: { product: { name: { contains: q, mode: "insensitive" } } } } }] } : {}),
       },
-      include: { party: true, lines: { include: { product: true } } },
+      include: { party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true, unit: true } } } } },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       take: 500,
     }),

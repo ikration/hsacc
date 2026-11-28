@@ -25,6 +25,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 import { db } from "@/lib/db";
 import * as A from "@/lib/actions";
 import { closingView, accountBalances, partyBalances, stockPosition, partyStatement } from "@/lib/ledger";
+import { resetDb } from "./reset";
 
 const fd = (data: unknown, extra: Record<string, string> = {}) => {
   const f = new FormData();
@@ -51,12 +52,14 @@ async function run(p: Promise<A.FormState>) {
 let cash: number, upi: number, itemA: number, itemB: number, sup: number, cust: number;
 
 beforeAll(async () => {
+  await resetDb();
+  const g = (await db.productGroup.create({ data: { name: "Bags" } })).id;
   await db.user.create({ data: { id: 1, name: "Owner", username: "owner", passwordHash: "x", role: "OWNER" } });
   await db.user.create({ data: { id: 2, name: "Staff", username: "staff", passwordHash: "x", role: "STAFF" } });
   cash = (await db.account.create({ data: { name: "Cash", type: "CASH", openingBalance: 5000 } })).id;
   upi = (await db.account.create({ data: { name: "UPI", type: "UPI" } })).id;
-  itemA = (await db.product.create({ data: { name: "Item A", unit: "pcs", lowStockQty: 20 } })).id;
-  itemB = (await db.product.create({ data: { name: "Item B", unit: "pcs" } })).id;
+  itemA = (await db.product.create({ data: { name: "Item A", unit: "pcs", lowStockQty: 20, groupId: g } })).id;
+  itemB = (await db.product.create({ data: { name: "Item B", unit: "pcs", groupId: g } })).id;
   sup = (await db.party.create({ data: { name: "Pradeep bhai Jhole", type: "SUPPLIER" } })).id;
   cust = (await db.party.create({ data: { name: "Khozema Kirana Dewas", type: "CUSTOMER", openingBalance: 1000 } })).id;
 });

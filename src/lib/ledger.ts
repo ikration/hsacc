@@ -1,10 +1,11 @@
 // Reads entries and calculates stock, balances and profit. Nothing here writes to the database
 // except numbering. Every figure on every screen comes from these functions.
 
-import type { Prisma, VoucherType } from "@prisma/client";
+import { Prisma, type VoucherType } from "@prisma/client";
 import { db } from "./db";
 import { D, Decimal, ZERO, sum, money } from "./num";
-import { runProduct, positionAt, positionBefore, type ProductDay, type StockEvent, type InputModeT } from "./costing";
+import { runProduct, type ProductDay, type InputModeT } from "./costing";
+import { loadStockEvents, ensureStock, positionsAt } from "./stock";
 import { fromDate, toDate } from "./dates";
 
 type Tx = Prisma.TransactionClient | typeof db;
@@ -27,42 +28,9 @@ export async function nextNumber(tx: Tx, type: VoucherType) {
 
 // ---------- Stock ----------
 
-export async function loadStockEvents(tx: Tx = db, productIds?: number[]) {
-  const pf = productIds ? { productId: { in: productIds } } : {};
-  const [lines, sales] = await Promise.all([
-    tx.voucherLine.findMany({
-      where: { ...pf, voucher: { status: "ACTIVE", type: { in: ["PURCHASE", "OPENING_STOCK", "ADJUSTMENT"] } } },
-      select: { productId: true, qty: true, amount: true, voucher: { select: { type: true, date: true } } },
-    }),
-    tx.saleLine.findMany({
-      where: pf,
-      select: { id: true, productId: true, qty: true, inputMode: true, inputValue: true, dayClosing: { select: { date: true } } },
-    }),
-  ]);
-  const byProduct = new Map<number, StockEvent[]>();
-  const push = (pid: number, e: StockEvent) => {
-    const l = byProduct.get(pid) ?? [];
-    l.push(e);
-    byProduct.set(pid, l);
-  };
-  for (const l of lines) {
-    const date = fromDate(l.voucher.date);
-    if (l.voucher.type === "ADJUSTMENT") push(l.productId, { date, kind: "ADJ", qty: D(l.qty) });
-    else push(l.productId, { date, kind: "IN", qty: D(l.qty), value: D(l.amount) });
-  }
-  for (const s of sales) {
-    push(s.productId, {
-      date: fromDate(s.dayClosing.date),
-      kind: "SALE",
-      qty: D(s.qty),
-      lineId: s.id,
-      mode: s.inputMode as InputModeT,
-      input: D(s.inputValue),
-    });
-  }
-  return byProduct;
-}
+export { loadStockEvents };
 
+/** Full recalculation in memory from all entries. Used only to verify the stored figures (tests, checks). */
 export async function stockDays(tx: Tx = db, productIds?: number[]) {
   const events = await loadStockEvents(tx, productIds);
   const out = new Map<number, ProductDay[]>();
@@ -70,22 +38,30 @@ export async function stockDays(tx: Tx = db, productIds?: number[]) {
   return out;
 }
 
-/** Current (or as-at-date) stock per product. */
-export async function stockPosition(date: string, tx: Tx = db) {
-  const [days, products] = await Promise.all([
-    stockDays(tx),
-    tx.product.findMany({ include: { group: true }, orderBy: [{ name: "asc" }] }),
+/** Stock per product at the end of `date`, read from the stored daily stock. */
+export async function stockPosition(date: string, tx: Tx = db, opts: { groupId?: number | "none"; productIds?: number[] } = {}) {
+  await ensureStock();
+  const where = {
+    ...(opts.groupId === "none" ? { groupId: null } : opts.groupId ? { groupId: opts.groupId } : {}),
+    ...(opts.productIds ? { id: { in: opts.productIds } } : {}),
+  };
+  const [pos, products] = await Promise.all([
+    positionsAt(date, tx, opts.productIds),
+    tx.product.findMany({
+      where,
+      select: { id: true, name: true, code: true, unit: true, active: true, lowStockQty: true, groupId: true, group: { select: { name: true } } },
+      orderBy: [{ name: "asc" }],
+    }),
   ]);
   return products.map((p) => {
-    const pd = days.get(p.id) ?? [];
-    const pos = positionAt(pd, date);
+    const ps = pos.get(p.id) ?? { qty: ZERO, value: ZERO, avgCost: ZERO };
     return {
       product: p,
-      qty: pos.qty,
-      value: pos.value,
-      avgCost: pos.qty.gt(0) ? pos.value.div(pos.qty) : pos.avgCost,
-      low: D(p.lowStockQty).gt(0) && pos.qty.lte(D(p.lowStockQty)),
-      negative: pos.qty.isNegative(),
+      qty: ps.qty,
+      value: ps.value,
+      avgCost: ps.qty.gt(0) ? ps.value.div(ps.qty) : ps.avgCost,
+      low: D(p.lowStockQty).gt(0) && ps.qty.lte(D(p.lowStockQty)),
+      negative: ps.qty.isNegative(),
     };
   });
 }
@@ -106,6 +82,7 @@ export async function isDateLocked(date: string, tx: Tx = db) {
 
 export type ClosingRow = {
   productId: number;
+  groupId: number | null;
   productName: string;
   unit: string;
   openingQty: Decimal;
@@ -136,66 +113,64 @@ export type ClosingLine = {
 };
 
 export async function closingView(date: string, tx: Tx = db) {
-  const [closing, products, days] = await Promise.all([
+  await ensureStock();
+  const [closing, products, todays, before] = await Promise.all([
     tx.dayClosing.findUnique({
       where: { date: toDate(date) },
-      include: { saleLines: { orderBy: { id: "asc" } }, receipts: true, credits: { include: { party: true } } },
+      include: { saleLines: { orderBy: { id: "asc" } }, receipts: true, credits: { include: { party: { select: { id: true, name: true } } } } },
     }),
-    tx.product.findMany({ orderBy: { name: "asc" } }),
-    stockDays(tx),
+    tx.product.findMany({ select: { id: true, name: true, unit: true, groupId: true }, orderBy: { name: "asc" } }),
+    tx.stockDay.findMany({ where: { date: toDate(date) } }),
+    positionsAt(date, tx, undefined, true),
   ]);
+  const todayBy = new Map(todays.map((t) => [t.productId, t]));
 
   const rows: ClosingRow[] = [];
-  const lineCalc = new Map<number, { cost: Decimal; sales: Decimal; profit: Decimal }>();
   for (const p of products) {
-    const pd = days.get(p.id) ?? [];
-    const today = pd.find((d) => d.date === date);
-    const before = positionBefore(pd, date);
-    if (!today && before.qty.isZero() && !p.active) continue;
-    if (!today && before.qty.isZero()) continue;
-    const r: ClosingRow = today
-      ? {
-          productId: p.id,
-          productName: p.name,
-          unit: p.unit,
-          openingQty: today.openingQty,
-          openingValue: today.openingValue,
-          inQty: today.inQty,
-          inValue: today.inValue,
-          availableQty: today.openingQty.plus(today.inQty),
-          avgCost: today.avgCost,
-          adjQty: today.adjQty,
-          soldQty: today.soldQty,
-          costOfSales: today.costOfSales,
-          sales: today.sales,
-          profit: today.profit,
-          closingQty: today.closingQty,
-          closingValue: today.closingValue,
-        }
-      : {
-          productId: p.id,
-          productName: p.name,
-          unit: p.unit,
-          openingQty: before.qty,
-          openingValue: before.value,
-          inQty: ZERO,
-          inValue: ZERO,
-          availableQty: before.qty,
-          avgCost: before.qty.gt(0) ? before.value.div(before.qty).toDecimalPlaces(4) : before.avgCost,
-          adjQty: ZERO,
-          soldQty: ZERO,
-          costOfSales: ZERO,
-          sales: ZERO,
-          profit: ZERO,
-          closingQty: before.qty,
-          closingValue: before.value,
-        };
-    rows.push(r);
-    for (const l of today?.saleLines ?? []) lineCalc.set(l.lineId, l);
+    const t = todayBy.get(p.id);
+    const b = before.get(p.id);
+    if (!t && (!b || b.qty.isZero())) continue;
+    const base = { productId: p.id, productName: p.name, unit: p.unit, groupId: p.groupId };
+    rows.push(
+      t
+        ? {
+            ...base,
+            openingQty: D(t.openingQty),
+            openingValue: D(t.openingValue),
+            inQty: D(t.inQty),
+            inValue: D(t.inValue),
+            availableQty: D(t.openingQty).plus(D(t.inQty)),
+            avgCost: D(t.avgCost),
+            adjQty: D(t.adjQty),
+            soldQty: D(t.soldQty),
+            costOfSales: D(t.costOfSales),
+            sales: D(t.sales),
+            profit: D(t.sales).minus(D(t.costOfSales)),
+            closingQty: D(t.closingQty),
+            closingValue: D(t.closingValue),
+          }
+        : {
+            ...base,
+            openingQty: b!.qty,
+            openingValue: b!.value,
+            inQty: ZERO,
+            inValue: ZERO,
+            availableQty: b!.qty,
+            avgCost: b!.qty.gt(0) ? b!.value.div(b!.qty).toDecimalPlaces(4) : b!.avgCost,
+            adjQty: ZERO,
+            soldQty: ZERO,
+            costOfSales: ZERO,
+            sales: ZERO,
+            profit: ZERO,
+            closingQty: b!.qty,
+            closingValue: b!.value,
+          },
+    );
   }
 
   const lines: ClosingLine[] = (closing?.saleLines ?? []).map((l) => {
-    const c = lineCalc.get(l.id) ?? { cost: ZERO, sales: ZERO, profit: ZERO };
+    const cost = D(l.cost ?? 0), sales = D(l.sales ?? 0);
+    const c = { cost, sales, profit: sales.minus(cost) };
     return {
       id: l.id,
       productId: l.productId,
@@ -244,51 +219,54 @@ export function snapshotOf(v: Awaited<ReturnType<typeof closingView>>) {
 
 export async function accountBalances(upTo?: string, tx: Tx = db) {
   const dateF = upTo ? { lte: toDate(upTo) } : undefined;
-  const [accounts, vouchers, dayRec] = await Promise.all([
+  const types: VoucherType[] = ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE", "TRANSFER"];
+  // Totals are added up by the database; only one row per account and type comes back.
+  const [accounts, out, inT, dayRec] = await Promise.all([
     tx.account.findMany({ orderBy: { id: "asc" } }),
-    tx.voucher.findMany({
-      where: { status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE", "TRANSFER"] }, date: dateF },
-      select: { type: true, accountId: true, toAccountId: true, amount: true, paidAmount: true },
-    }),
-    tx.dayReceipt.findMany({ where: { dayClosing: { date: dateF } }, select: { accountId: true, amount: true } }),
+    tx.voucher.groupBy({ by: ["type", "accountId"], where: { status: "ACTIVE", type: { in: types }, date: dateF, accountId: { not: null } }, _sum: { amount: true, paidAmount: true } }),
+    tx.voucher.groupBy({ by: ["toAccountId"], where: { status: "ACTIVE", type: "TRANSFER", date: dateF, toAccountId: { not: null } }, _sum: { amount: true } }),
+    upTo
+      ? tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT r."accountId", SUM(r."amount") AS amount FROM "DayReceipt" r JOIN "DayClosing" d ON d."id" = r."dayClosingId" WHERE d."date" <= ${upTo}::date GROUP BY r."accountId"`
+      : tx.$queryRaw<{ accountId: number; amount: Prisma.Decimal }[]>`SELECT "accountId", SUM("amount") AS amount FROM "DayReceipt" GROUP BY "accountId"`,
   ]);
   const bal = new Map<number, Decimal>(accounts.map((a) => [a.id, D(a.openingBalance)]));
   const add = (id: number | null, v: Decimal) => {
     if (id !== null && bal.has(id)) bal.set(id, bal.get(id)!.plus(v));
   };
-  for (const v of vouchers) {
-    const amt = D(v.amount);
+  for (const v of out) {
+    const amt = D(v._sum.amount ?? 0);
     if (v.type === "RECEIPT") add(v.accountId, amt);
-    else if (v.type === "PAYMENT" || v.type === "EXPENSE") add(v.accountId, amt.neg());
-    else if (v.type === "PURCHASE") add(v.accountId, D(v.paidAmount).neg());
-    else if (v.type === "TRANSFER") {
-      add(v.accountId, amt.neg());
-      add(v.toAccountId, amt);
-    }
+    else if (v.type === "PAYMENT" || v.type === "EXPENSE" || v.type === "TRANSFER") add(v.accountId, amt.neg());
+    else if (v.type === "PURCHASE") add(v.accountId, D(v._sum.paidAmount ?? 0).neg());
   }
+  for (const t of inT) add(t.toAccountId, D(t._sum.amount ?? 0));
   for (const r of dayRec) add(r.accountId, D(r.amount));
   return accounts.map((a) => ({ account: a, balance: bal.get(a.id)! }));
 }
 
-/** + means the party owes us; - means we owe them. */
+/** + means the party owes us; - means we owe them. Totals come from the database, not every entry. */
 export async function partyBalances(tx: Tx = db) {
   const [parties, vouchers, credits] = await Promise.all([
     tx.party.findMany({ orderBy: { name: "asc" } }),
-    tx.voucher.findMany({
+    tx.voucher.groupBy({
+      by: ["partyId", "type"],
       where: { status: "ACTIVE", partyId: { not: null }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE"] } },
-      select: { type: true, partyId: true, amount: true, paidAmount: true, date: true },
+      _sum: { amount: true, paidAmount: true },
+      _max: { date: true },
     }),
-    tx.dayCredit.findMany({ select: { partyId: true, amount: true, dayClosing: { select: { date: true } } } }),
+    tx.$queryRaw<{ partyId: number; amount: Prisma.Decimal; last: Date }[]>`
+      SELECT c."partyId", SUM(c."amount") AS amount, MAX(d."date") AS last FROM "DayCredit" c JOIN "DayClosing" d ON d."id" = c."dayClosingId" GROUP BY c."partyId"`,
   ]);
   const bal = new Map<number, Decimal>(parties.map((p) => [p.id, D(p.openingBalance)]));
   const last = new Map<number, string>();
-  const add = (id: number, v: Decimal, d: Date) => {
+  const add = (id: number, v: Decimal, d: Date | null) => {
     bal.set(id, (bal.get(id) ?? ZERO).plus(v));
+    if (!d) return;
     const s = fromDate(d);
     if ((last.get(id) ?? "") < s) last.set(id, s);
   };
-  for (const v of vouchers) add(v.partyId!, partyEffect(v.type, D(v.amount), D(v.paidAmount)), v.date);
-  for (const c of credits) add(c.partyId, D(c.amount), c.dayClosing.date);
+  for (const v of vouchers) add(v.partyId!, partyEffect(v.type, D(v._sum.amount ?? 0), D(v._sum.paidAmount ?? 0)), v._max.date);
+  for (const c of credits) add(c.partyId, D(c.amount), c.last);
   return parties.map((p) => ({ party: p, balance: bal.get(p.id)!, lastActivity: last.get(p.id) ?? null }));
 }
 
@@ -392,22 +370,17 @@ function fromDateMinus1(s: string) {
 // ---------- Reports ----------
 
 export async function dailySummary(from: string, to: string, tx: Tx = db) {
-  const [days, purchases, expenses, closings] = await Promise.all([
-    stockDays(tx),
-    tx.voucher.groupBy({
-      by: ["date"],
-      where: { type: "PURCHASE", status: "ACTIVE", date: { gte: toDate(from), lte: toDate(to) } },
-      _sum: { amount: true },
-    }),
-    tx.voucher.groupBy({
-      by: ["date"],
-      where: { type: "EXPENSE", status: "ACTIVE", date: { gte: toDate(from), lte: toDate(to) } },
-      _sum: { amount: true },
-    }),
-    tx.dayClosing.findMany({ where: { date: { gte: toDate(from), lte: toDate(to) } }, include: { saleLines: true } }),
+  await ensureStock();
+  const range = { gte: toDate(from), lte: toDate(to) };
+  const [sales, purchases, expenses, closings] = await Promise.all([
+    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
+      SELECT d."date", s."channel", SUM(s."sales") AS sales, SUM(s."cost") AS cost
+      FROM "SaleLine" s JOIN "DayClosing" d ON d."id" = s."dayClosingId"
+      WHERE d."date" BETWEEN ${from}::date AND ${to}::date GROUP BY d."date", s."channel"`,
+    tx.voucher.groupBy({ by: ["date"], where: { type: "PURCHASE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
+    tx.voucher.groupBy({ by: ["date"], where: { type: "EXPENSE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
+    tx.dayClosing.findMany({ where: { date: range }, select: { date: true, status: true, holiday: true } }),
   ]);
-  const lineInfo = new Map<number, { cost: Decimal; sales: Decimal; profit: Decimal }>();
-  for (const pd of days.values()) for (const d of pd) if (d.date >= from && d.date <= to) for (const l of d.saleLines) lineInfo.set(l.lineId, l);
 
   type Row = {
     date: string;
@@ -425,41 +398,31 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
   };
   const map = new Map<string, Row>();
   const get = (date: string) => {
-    if (!map.has(date))
-      map.set(date, {
-        date,
-        status: "-",
-        holiday: false,
-        retailSales: ZERO,
-        retailProfit: ZERO,
-        wholesaleSales: ZERO,
-        wholesaleProfit: ZERO,
-        sales: ZERO,
-        cost: ZERO,
-        profit: ZERO,
-        purchases: ZERO,
-        expenses: ZERO,
-      });
-    return map.get(date)!;
+    let r = map.get(date);
+    if (!r) {
+      r = { date, status: "-", holiday: false, retailSales: ZERO, retailProfit: ZERO, wholesaleSales: ZERO, wholesaleProfit: ZERO, sales: ZERO, cost: ZERO, profit: ZERO, purchases: ZERO, expenses: ZERO };
+      map.set(date, r);
+    }
+    return r;
   };
   for (const c of closings) {
     const r = get(fromDate(c.date));
     r.status = c.status;
     r.holiday = c.holiday;
-    for (const l of c.saleLines) {
-      const info = lineInfo.get(l.id);
-      if (!info) continue;
-      if (l.channel === "RETAIL") {
-        r.retailSales = r.retailSales.plus(info.sales);
-        r.retailProfit = r.retailProfit.plus(info.profit);
-      } else {
-        r.wholesaleSales = r.wholesaleSales.plus(info.sales);
-        r.wholesaleProfit = r.wholesaleProfit.plus(info.profit);
-      }
-      r.sales = r.sales.plus(info.sales);
-      r.cost = r.cost.plus(info.cost);
-      r.profit = r.profit.plus(info.profit);
+  }
+  for (const x of sales) {
+    const r = get(fromDate(x.date));
+    const sa = D(x.sales ?? 0), co = D(x.cost ?? 0), pr = sa.minus(co);
+    if (x.channel === "RETAIL") {
+      r.retailSales = r.retailSales.plus(sa);
+      r.retailProfit = r.retailProfit.plus(pr);
+    } else {
+      r.wholesaleSales = r.wholesaleSales.plus(sa);
+      r.wholesaleProfit = r.wholesaleProfit.plus(pr);
     }
+    r.sales = r.sales.plus(sa);
+    r.cost = r.cost.plus(co);
+    r.profit = r.profit.plus(pr);
   }
   for (const p of purchases) get(fromDate(p.date)).purchases = D(p._sum.amount);
   for (const e of expenses) get(fromDate(e.date)).expenses = D(e._sum.amount);
