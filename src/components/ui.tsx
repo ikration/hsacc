@@ -93,3 +93,19 @@ export function Notice({ tone = "good", children }: { tone?: "good" | "bad" | "i
   const c = tone === "good" ? "border-green-200 bg-green-50 text-good" : tone === "bad" ? "border-red-200 bg-red-50 text-bad" : "border-blue-200 bg-tint text-navy";
   return <div className={`mb-3 rounded-lg border px-3 py-2 text-sm ${c}`}>{children}</div>;
 }
+
+export function SubNav({ items, active }: { items: { href: string; label: string }[]; active: string }) {
+  return (
+    <div className="no-print mb-3 flex gap-1 border-b border-line text-sm">
+      {items.map((i) => (
+        <Link key={i.href} href={i.href} className={`-mb-px border-b-2 px-3 py-2 font-medium ${i.href === active ? "border-navy text-navy" : "border-transparent text-mute hover:text-ink"}`}>
+          {i.label}
+        </Link>
+      ))}
+    </div>
+  );
+}
+export const PURCHASE_TABS = [
+  { href: "/purchases", label: "Purchases" },
+  { href: "/stock", label: "Inventory" },
+];

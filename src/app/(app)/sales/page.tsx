@@ -1,0 +1,164 @@
+import Link from "next/link";
+import type { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { salesSummary } from "@/lib/ledger";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls } from "@/components/ui";
+import { Filters } from "@/components/filters";
+import { fmtMoney, D } from "@/lib/num";
+import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
+import { partyOpts, groupOpts } from "@/lib/options";
+
+const PAGE = 50;
+
+export default async function SalesHistory({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const sp = await searchParams;
+  const today = todayStr();
+  const from = isDateStr(sp.from) ? sp.from : monthStart(today);
+  const to = isDateStr(sp.to) ? sp.to : today;
+  const channel = sp.channel === "RETAIL" || sp.channel === "WHOLESALE" ? sp.channel : undefined;
+  const partyId = sp.party ? Number(sp.party) || undefined : undefined;
+  const groupId = sp.group ? Number(sp.group) || undefined : undefined;
+  const item = sp.item?.trim();
+  const q = sp.q?.trim();
+  const page = Math.max(1, Number(sp.page) || 1);
+
+  const where: Prisma.VoucherWhereInput = {
+    type: "SALE",
+    date: { gte: toDate(from), lte: toDate(to) },
+    ...(channel ? { channel } : {}),
+    ...(partyId ? { partyId } : {}),
+    ...(q ? { number: { contains: q, mode: "insensitive" } } : {}),
+    ...(groupId || item ? { lines: { some: { ...(groupId ? { groupId } : {}), ...(item ? { product: { name: { contains: item, mode: "insensitive" } } } : {}) } } } : {}),
+  };
+  // imported day totals and old daily closings have no customer, item or invoice number
+  const showDays = !partyId && !groupId && !item && !q;
+
+  const [rows, count, sum, customers, groups, dayTotals, closings] = await Promise.all([
+    db.voucher.findMany({
+      where,
+      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 } },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      skip: (page - 1) * PAGE,
+      take: PAGE,
+    }),
+    db.voucher.count({ where }),
+    salesSummary(from, to),
+    partyOpts("CUSTOMER"),
+    groupOpts(),
+    showDays ? db.dailySalesTotal.findMany({ where: { date: { gte: toDate(from), lte: toDate(to) }, ...(channel ? { channel } : {}) }, include: { account: { select: { name: true } } }, orderBy: [{ date: "desc" }, { channel: "asc" }], take: 200 }) : [],
+    showDays ? db.dayClosing.findMany({ where: { date: { gte: toDate(from), lte: toDate(to) }, saleLines: { some: channel ? { channel } : {} } }, select: { date: true, status: true }, orderBy: { date: "desc" }, take: 200 }) : [],
+  ]);
+  const pages = Math.max(1, Math.ceil(count / PAGE));
+  const qs = (p: number) => {
+    const u = new URLSearchParams({ ...sp, page: String(p) });
+    return `/sales?${u.toString()}`;
+  };
+
+  return (
+    <>
+      <PageHead
+        title="Sales"
+        sub={`${fmtDate(from)} to ${fmtDate(to)}`}
+        actions={
+          <>
+            <LinkButton href="/sales/new?type=retail" kind="brand">+ Retail sale</LinkButton>
+            <LinkButton href="/sales/new?type=wholesale" kind="primary">+ Wholesale invoice</LinkButton>
+          </>
+        }
+      />
+      <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <Stat label="Retail sales" value={fmtMoney(sum.retail)} tone="tint" />
+        <Stat label="Wholesale sales" value={fmtMoney(sum.wholesale)} tone="tint" />
+        <Stat label="Total sales" value={fmtMoney(sum.total)} sub={`gross profit ${fmtMoney(sum.profit)}`} />
+        <Stat label="Paid by" value={<span className="text-base">Cash {fmtMoney(sum.cash)}</span>} sub={<>Bank {fmtMoney(sum.bank)} · Credit {fmtMoney(sum.credit)}{sum.unlinked.gt(0) ? ` · not linked ${fmtMoney(sum.unlinked)}` : ""}</>} />
+      </div>
+      <Filters
+        from={from}
+        to={to}
+        q={q}
+        parties={customers}
+        partyId={partyId}
+        partyLabel="Customer"
+        hideSearch
+        extra={
+          <>
+            <label className="flex flex-col text-[13px] text-mute">Type
+              <select name="channel" defaultValue={channel ?? ""} className={`${inputCls} mt-1 w-36!`}>
+                <option value="">All</option>
+                <option value="RETAIL">Retail</option>
+                <option value="WHOLESALE">Wholesale</option>
+              </select>
+            </label>
+            <label className="flex flex-col text-[13px] text-mute">Group
+              <select name="group" defaultValue={groupId ?? ""} className={`${inputCls} mt-1 w-40!`}>
+                <option value="">All</option>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col text-[13px] text-mute">Item<input name="item" defaultValue={item} placeholder="Item name" className={`${inputCls} mt-1 w-40!`} /></label>
+            <label className="flex flex-col text-[13px] text-mute">Invoice no.<input name="q" defaultValue={q} placeholder="S-…" className={`${inputCls} mt-1 w-32!`} /></label>
+          </>
+        }
+      />
+      {rows.length === 0 && dayTotals.length === 0 && closings.length === 0 ? (
+        <Empty>
+          No sales found for these filters. <Link className="text-navy underline" href="/sales/new?type=retail">Add your first sale</Link>.
+        </Empty>
+      ) : (
+        <>
+          {rows.length > 0 && (
+            <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th></tr>}>
+              {rows.map((r) => {
+                const due = D(r.amount).minus(D(r.paidAmount));
+                return (
+                  <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
+                    <td className="num whitespace-nowrap">{fmtDate(r.date)}</td>
+                    <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/sales/${r.id}`}>{r.number}</Link></td>
+                    <td>{r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</td>
+                    <td>{r.party?.name ?? "Walk-in"}</td>
+                    <td className="max-w-[260px] truncate">{r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}</td>
+                    <td className="num text-right">{fmtMoney(r.amount)}</td>
+                    <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
+                  </tr>
+                );
+              })}
+            </Table>
+          )}
+          {pages > 1 && (
+            <div className="mt-2 flex items-center gap-3 text-sm">
+              {page > 1 && <Link className="text-navy underline" href={qs(page - 1)}>← Newer</Link>}
+              <span className="text-mute">Page {page} of {pages} · {count} sales</span>
+              {page < pages && <Link className="text-navy underline" href={qs(page + 1)}>Older →</Link>}
+            </div>
+          )}
+          {dayTotals.length > 0 && (
+            <>
+              <h2 className="mt-5 mb-2 font-semibold">Day totals from WhatsApp (not split by item)</h2>
+              <Table head={<tr><th className={th}>Date</th><th className={th}>Type</th><th className={thR}>Sales</th><th className={thR}>Profit</th><th className={th}>Money went to</th></tr>}>
+                {dayTotals.map((t) => (
+                  <tr key={t.id}>
+                    <td className="num">{fmtDate(t.date)}</td>
+                    <td>{t.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</td>
+                    <td className="num text-right">{fmtMoney(t.sales)}</td>
+                    <td className="num text-right">{fmtMoney(t.profit)}</td>
+                    <td>{t.account?.name ?? <span className="text-mute">Not posted to cash/bank</span>}</td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+          {closings.length > 0 && (
+            <>
+              <h2 className="mt-5 mb-2 font-semibold">Older daily closings</h2>
+              <div className="flex flex-wrap gap-2 text-sm">
+                {closings.map((c) => (
+                  <Link key={c.date.toISOString()} className="rounded-lg border border-line bg-white px-2.5 py-1 text-navy hover:bg-tint" href={`/closing/${c.date.toISOString().slice(0, 10)}`}>{fmtDate(c.date)}</Link>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}

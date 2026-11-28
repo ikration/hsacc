@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const to = isDateStr(u.get("to")) ? u.get("to")! : todayStr();
   let rep;
   try {
-    rep = await buildReport(u.get("report") ?? "", { from, to, party: Number(u.get("party")) || undefined, account: Number(u.get("account")) || undefined, group: Number(u.get("group")) || undefined, item: Number(u.get("item")) || undefined, period: (["day", "month", "year"].includes(u.get("period") ?? "") ? u.get("period") : "total") as "total" });
+    rep = await buildReport(u.get("report") ?? "", { from, to, party: Number(u.get("party")) || undefined, account: Number(u.get("account")) || undefined, group: Number(u.get("group")) || undefined, item: Number(u.get("item")) || undefined, channel: u.get("channel") === "RETAIL" || u.get("channel") === "WHOLESALE" ? (u.get("channel") as "RETAIL") : undefined, period: (["day", "month", "year"].includes(u.get("period") ?? "") ? u.get("period") : "total") as "total" });
   } catch (e) {
     return new Response(e instanceof Error ? e.message : "Report not found", { status: 400 });
   }

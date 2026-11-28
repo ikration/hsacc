@@ -1,0 +1,84 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { getUser } from "@/lib/auth";
+import { getSettings } from "@/lib/settings";
+import { PageHead, Card, Table, th, thR, Tag, LinkButton, Notice } from "@/components/ui";
+import { CancelForm } from "@/components/cancel-form";
+import { PrintButton } from "@/components/print-button";
+import { History } from "@/components/history";
+import { fmtMoney, fmtQty, D, ZERO } from "@/lib/num";
+import { fmtDateLong, fromDate } from "@/lib/dates";
+
+export default async function SaleDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
+  const [v, user, settings] = await Promise.all([
+    db.voucher.findUnique({
+      where: { id: Number((await params).id) },
+      include: { party: { select: { id: true, name: true, phone: true, town: true } }, payments: { include: { account: { select: { name: true } } } }, lines: { orderBy: { id: "asc" }, include: { product: { select: { name: true, unit: true, group: { select: { name: true } } } } } } },
+    }),
+    getUser(),
+    getSettings(),
+  ]);
+  if (!v || v.type !== "SALE") notFound();
+  const credit = D(v.amount).minus(D(v.paidAmount));
+  const costKnown = v.lines.every((l) => l.cost !== null);
+  const cost = v.lines.reduce((a, l) => a.plus(D(l.cost ?? 0)), ZERO);
+  const gross = v.lines.reduce((a, l) => a.plus(l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount)), ZERO);
+  const wholesale = v.channel === "WHOLESALE";
+  return (
+    <>
+      {(await searchParams).saved && <Notice>Saved {v.number}. Stock{v.partyId ? ", the customer's account" : ""} and cash/bank are updated.</Notice>}
+      <PageHead
+        title={`${wholesale ? "Wholesale invoice" : "Retail sale"} ${v.number}`}
+        sub={fmtDateLong(fromDate(v.date))}
+        actions={
+          <>
+            {v.status === "ACTIVE" && <LinkButton href={`/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
+            <PrintButton />
+            {v.status === "ACTIVE" && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
+            {v.status === "ACTIVE" && user?.role === "OWNER" && <CancelForm id={v.id} />}
+          </>
+        }
+      />
+      {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}. Stock, the customer&apos;s account and cash/bank no longer include it.</Notice>}
+      <div className="print-only mb-4">
+        <div className="text-xl font-bold">{settings.shopName}</div>
+        <div>{wholesale ? "Invoice" : "Sale"} {v.number} · {fmtDateLong(fromDate(v.date))}</div>
+        {v.party && <div>To: {v.party.name}{v.party.town ? `, ${v.party.town}` : ""}{v.party.phone ? ` · ${v.party.phone}` : ""}</div>}
+      </div>
+      <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
+        <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : "Walk-in"}</div></Card>
+        <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
+        <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : "–"}</div></Card>
+        <Card><div className="text-[13px] text-mute">Credit</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
+      </div>
+      <Table
+        head={<tr><th className={th}>Item</th><th className={th}>Group</th><th className={thR}>Qty</th><th className={thR}>Price</th><th className={thR}>Amount</th><th className={`${thR} no-print`}>Profit</th></tr>}
+        foot={
+          <>
+            {!D(v.discount).isZero() && <tr><td colSpan={4}>Discount</td><td className="num text-right">−{fmtMoney(v.discount)}</td><td className="no-print" /></tr>}
+            <tr><td colSpan={4}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{costKnown ? fmtMoney(D(v.amount).minus(cost)) : ""}</td></tr>
+          </>
+        }
+      >
+        {v.lines.map((l) => {
+          const lineGross = l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount);
+          return (
+            <tr key={l.id}>
+              <td><Link className="text-navy" href={`/stock/products/${l.productId}`}>{l.product.name}</Link></td>
+              <td>{l.product.group?.name ?? ""}</td>
+              <td className="num text-right">{fmtQty(l.qty)} {l.product.unit}</td>
+              <td className="num text-right">{l.rate !== null ? fmtMoney(l.rate) : fmtMoney(D(l.amount).div(D(l.qty)))}</td>
+              <td className="num text-right">{fmtMoney(lineGross)}</td>
+              <td className="num no-print text-right">{l.cost !== null ? fmtMoney(D(l.amount).minus(D(l.cost))) : ""}</td>
+            </tr>
+          );
+        })}
+      </Table>
+      {!gross.eq(D(v.amount).plus(D(v.discount))) && <p className="no-print mt-1 text-xs text-mute">Line amounts are before the discount; profit is after it.</p>}
+      <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : "nil"}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
+      {v.note && <p className="mt-3 text-sm text-mute">{v.note}</p>}
+      <div className="no-print"><History entity="voucher" entityId={v.id} /></div>
+    </>
+  );
+}

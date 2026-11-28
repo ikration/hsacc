@@ -27,6 +27,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const to = isDateStr(sp.to) ? sp.to : todayStr();
   const group = Number(sp.group) || undefined;
   const item = Number(sp.item) || undefined;
+  const channel = sp.channel === "RETAIL" || sp.channel === "WHOLESALE" ? sp.channel : undefined;
   const period: Period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const usesGroup = tab === "groups" || tab === "products" || tab === "stock";
   const [groups, items] = await Promise.all([
@@ -37,13 +38,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = await buildReport(tab, { from, to, group, item, period });
+    rep = await buildReport(tab, { from, to, group, item, period, channel: tab === "groups" ? channel : undefined });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: tab === "groups" ? channel : undefined, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -89,6 +90,15 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               </label>
             )}
             {tab === "groups" && (
+              <label className="flex flex-col text-[13px] text-mute">Sales
+                <select name="channel" defaultValue={channel ?? ""} className={`${inputCls} mt-1 w-36!`}>
+                  <option value="">Retail + wholesale</option>
+                  <option value="RETAIL">Retail only</option>
+                  <option value="WHOLESALE">Wholesale only</option>
+                </select>
+              </label>
+            )}
+            {tab === "groups" && (
               <label className="flex flex-col text-[13px] text-mute">Show
                 <select name="period" defaultValue={period} className={`${inputCls} mt-1 w-36!`}>
                   <option value="total">Period total</option>
@@ -109,13 +119,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       )}
       {error && <Empty>{error}</Empty>}
       <h2 className="mb-2 font-semibold">{rep.title}</h2>
-      {error ? null : rep.rows.length === 0 ? <Empty>Nothing in this period.</Empty> : (
+      {error ? null : rep.rows.length === 0 ? <Empty>No records available for this period yet. Add sales or purchases and they will show here.</Empty> : (
         <Table
           head={<tr>{rep.columns.map((c) => <th key={c.key} className={`px-3 py-2 font-medium ${right(c) ? "text-right" : ""}`}>{c.label}</th>)}</tr>}
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/closing/${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/closing/${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}

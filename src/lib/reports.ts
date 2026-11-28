@@ -24,13 +24,13 @@ export const REPORTS = {
 } as const;
 export type ReportKey = keyof typeof REPORTS;
 
-export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period };
+export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE" };
 
 export async function buildReport(key: string, p: ReportParams): Promise<Report> {
   switch (key) {
     case "groups": {
       const period = p.period ?? "total";
-      const { byItem, rows } = await groupReport({ from: p.from, to: p.to, groupId: p.group, productId: p.item, period });
+      const { byItem, rows } = await groupReport({ from: p.from, to: p.to, groupId: p.group, productId: p.item, period, channel: p.channel });
       const t = (k: "openingValue" | "purchaseValue" | "otherInValue" | "sales" | "cost" | "profit" | "closingValue") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
       const showOther = rows.some((r) => !r.otherInValue.isZero());
       const columns: Col[] = [
@@ -51,7 +51,7 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         { key: "closingValue", label: "Closing value", kind: "money" },
       ];
       return {
-        title: `${byItem ? "Item-wise" : "Group-wise"} ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
+        title: `${byItem ? "Item-wise" : "Group-wise"}${p.channel ? (p.channel === "RETAIL" ? " retail" : " wholesale") : ""} ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
         columns,
         rows: rows.map((r) => ({ ...r, margin: pct(r.margin), _key: r.key })),
         total:

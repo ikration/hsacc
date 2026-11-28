@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { accountBalances } from "@/lib/ledger";
-import { PageHead, LinkButton, Stat } from "@/components/ui";
+import { PageHead, LinkButton, Stat, Empty } from "@/components/ui";
 import { fmtMoney, D } from "@/lib/num";
 
 export default async function Accounts() {
@@ -9,6 +9,7 @@ export default async function Accounts() {
   return (
     <>
       <PageHead title="Cash & Bank" sub={`Total ${fmtMoney(total)}`} actions={<LinkButton href="/accounts/transfer/new" kind="brand">Transfer</LinkButton>} />
+      {bals.length === 0 && <Empty>No records available yet. <Link className="text-navy underline" href="/settings">Add your first cash or bank account</Link>.</Empty>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {bals.filter((b) => b.account.active || !b.balance.isZero()).map((b) => (
           <Stat key={b.account.id} label={`${b.account.name} (${b.account.type === "CASH" ? "cash" : b.account.type === "UPI" ? "UPI" : "bank"})`} value={fmtMoney(b.balance)} href={`/accounts/${b.account.id}`} sub="Open day book →" tone="tint" />

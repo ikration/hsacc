@@ -1,6 +1,6 @@
 # Husaini Shop Portal
 
-Daily shop accounting for Husaini Shop: purchases, item-wise daily closing (sales, stock, profit), receipts, payments, expenses, party balances and reports. Currency INR.
+Daily shop accounting for Husaini Shop: retail and wholesale sales, purchases and stock, customer and supplier accounts, receipts, payments, expenses, cash & bank, reports and a daily PDF report. Currency INR.
 
 Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side money logic with decimal.js.
 
@@ -20,6 +20,27 @@ Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side
 - Each purchase and sale line stores the group it was saved with, and group changes are recorded, so moving an item later doesn't rewrite old reports.
 - Stock → Items without a group lists older items to fix. Stock → Import items adds many items at once from Excel (name, group, unit, code) and skips names or codes that already exist.
 - Reports → Group-wise shows opening stock, purchases, sales, cost of goods sold, gross profit, margin and closing stock by group, for a day, a range, or split daily, monthly or yearly. Click a group to see its items, and an item to see it day by day.
+
+## Sales
+
+- **Daily Sales → + Retail sale**: one sale or the whole day's retail sales item by item. Group is required for every item; the last selling price fills in; cost and profit come from the item's average cost. Payment: Cash, Bank/UPI, Credit (needs a customer) or Split over several accounts.
+- **+ Wholesale invoice**: customer required, automatic number (S-0001…), per-line price, invoice discount, part payment; the rest goes on the customer's account.
+- Editing a sale replaces its stock, money and customer effects; cancelling (owner) reverses them. Both are in the History.
+- Sales history filters by retail/wholesale, dates, customer, group, item and invoice number. Old daily closings stay readable.
+- Receipts reduce what a customer owes; they are never counted as sales.
+
+## Daily report
+
+Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales by group, wholesale sales by group, payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.
+
+## WhatsApp import
+
+Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and Receipts & Payments chats (.zip or .txt). The review screen shows what was found, the messages that are unclear (not imported, never guessed), the items with suggested groups, the customer/supplier names (similar spellings suggested as one), and which account the money went to.
+
+- Every message has a fingerprint, so importing the same or a longer export again adds only the new messages.
+- Nothing existing is changed. Purchases in closed days and purchases that look already entered by hand are skipped and listed.
+- The sales chat has only day totals (retail/wholesale sales and margin), so they are stored as day totals, shown as "Day total (not split by group)" in reports.
+- Each import is listed with an Undo that removes only what it added.
 
 ## Speed
 

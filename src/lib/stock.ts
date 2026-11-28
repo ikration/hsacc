@@ -15,7 +15,7 @@ type Tx = Prisma.TransactionClient;
 type AnyTx = Tx | typeof db;
 
 const STOCK_LOCK = 4821;
-const CALC_VERSION = "1";
+const CALC_VERSION = "2"; // 2: sale invoices and retail sale entries
 
 /** Purchases, opening stock, adjustments and sale lines per product, optionally from a date on. */
 export async function loadStockEvents(tx: AnyTx = db, productIds?: number[], from?: string | null) {
@@ -23,8 +23,8 @@ export async function loadStockEvents(tx: AnyTx = db, productIds?: number[], fro
   const df = from ? { gte: toDate(from) } : undefined;
   const [lines, sales] = await Promise.all([
     tx.voucherLine.findMany({
-      where: { ...pf, voucher: { status: "ACTIVE", type: { in: ["PURCHASE", "OPENING_STOCK", "ADJUSTMENT"] }, date: df } },
-      select: { productId: true, qty: true, amount: true, voucher: { select: { type: true, date: true } } },
+      where: { ...pf, voucher: { status: "ACTIVE", type: { in: ["PURCHASE", "OPENING_STOCK", "ADJUSTMENT", "SALE"] }, date: df } },
+      select: { id: true, productId: true, qty: true, amount: true, voucher: { select: { type: true, date: true } } },
     }),
     tx.saleLine.findMany({
       where: { ...pf, dayClosing: { date: df } },
@@ -40,10 +40,11 @@ export async function loadStockEvents(tx: AnyTx = db, productIds?: number[], fro
   for (const l of lines) {
     const date = fromDate(l.voucher.date);
     if (l.voucher.type === "ADJUSTMENT") push(l.productId, { date, kind: "ADJ", qty: D(l.qty) });
+    else if (l.voucher.type === "SALE") push(l.productId, { date, kind: "SALE", qty: D(l.qty), lineId: l.id, src: "V", mode: "SALES", input: D(l.amount) });
     else push(l.productId, { date, kind: "IN", qty: D(l.qty), value: D(l.amount) });
   }
   for (const s of sales)
-    push(s.productId, { date: fromDate(s.dayClosing.date), kind: "SALE", qty: D(s.qty), lineId: s.id, mode: s.inputMode as InputModeT, input: D(s.inputValue) });
+    push(s.productId, { date: fromDate(s.dayClosing.date), kind: "SALE", qty: D(s.qty), lineId: s.id, src: "S", mode: s.inputMode as InputModeT, input: D(s.inputValue) });
   return byProduct;
 }
 
@@ -76,6 +77,7 @@ export async function refreshStock(tx: Tx, productIds: number[] | "all", from: s
 
   const rows: Prisma.StockDayCreateManyInput[] = [];
   const lineVals: Prisma.Sql[] = [];
+  const vLineVals: Prisma.Sql[] = [];
   for (const pid of ids) {
     const evs = events.get(pid);
     if (!evs?.length) continue;
@@ -96,12 +98,17 @@ export async function refreshStock(tx: Tx, productIds: number[] | "all", from: s
         closingQty: d.closingQty.toString(),
         closingValue: d.closingValue.toFixed(2),
       });
-      for (const l of d.saleLines) lineVals.push(Prisma.sql`(${l.lineId}::int, ${l.cost.toFixed(2)}::numeric, ${l.sales.toFixed(2)}::numeric)`);
+      for (const l of d.saleLines) {
+        if (l.src === "V") vLineVals.push(Prisma.sql`(${l.lineId}::int, ${l.cost.toFixed(2)}::numeric)`);
+        else lineVals.push(Prisma.sql`(${l.lineId}::int, ${l.cost.toFixed(2)}::numeric, ${l.sales.toFixed(2)}::numeric)`);
+      }
     }
   }
   for (let i = 0; i < rows.length; i += 2000) await tx.stockDay.createMany({ data: rows.slice(i, i + 2000) });
   for (let i = 0; i < lineVals.length; i += 5000)
     await tx.$executeRaw`UPDATE "SaleLine" AS s SET "cost" = v.c, "sales" = v.s FROM (VALUES ${Prisma.join(lineVals.slice(i, i + 5000))}) AS v(id, c, s) WHERE s."id" = v.id`;
+  for (let i = 0; i < vLineVals.length; i += 5000)
+    await tx.$executeRaw`UPDATE "VoucherLine" AS l SET "cost" = v.c FROM (VALUES ${Prisma.join(vLineVals.slice(i, i + 5000))}) AS v(id, c) WHERE l."id" = v.id`;
 }
 
 export async function rebuildAllStock() {
