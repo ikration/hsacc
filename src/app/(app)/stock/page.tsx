@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { stockPosition } from "@/lib/ledger";
 import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost, Card , SubNav, PURCHASE_TABS } from "@/components/ui";
 import { fmtMoney, fmtQty, D, ZERO, Decimal } from "@/lib/num";
-import { todayStr, isDateStr, fmtDateLong } from "@/lib/dates";
+import { todayStr, isDateStr, fmtDateLong, fmtDate } from "@/lib/dates";
+import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
@@ -11,10 +12,12 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
   const groupParam = sp.group === "none" ? "none" : Number(sp.group) || undefined;
   const q = sp.q?.toLowerCase().trim();
   const itemView = groupParam !== undefined || !!q || sp.view === "all" || sp.show === "low";
-  const [all, groups] = await Promise.all([
+  const [all, groups, gStock] = await Promise.all([
     stockPosition(date, undefined, { groupId: groupParam }),
     db.productGroup.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, active: true } }),
+    groupStockValues(date),
   ]);
+  const gs = typeof groupParam === "number" ? gStock.get(groupParam) : undefined;
   const rows = all.filter(
     (r) => (r.product.active || !r.qty.isZero()) && (!q || r.product.name.toLowerCase().includes(q) || r.product.code?.toLowerCase().startsWith(q)) && (sp.show !== "low" || r.low || r.negative),
   );
@@ -34,7 +37,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
     if (r.negative) g.short++;
     gmap.set(id, g);
   }
-  for (const g of groups) if (g.active && !gmap.has(g.id)) gmap.set(g.id, { id: g.id, name: g.name, items: 0, value: ZERO, low: 0, short: 0 });
+  for (const g of groups) if ((g.active || gStock.has(g.id)) && !gmap.has(g.id)) gmap.set(g.id, { id: g.id, name: g.name, items: 0, value: ZERO, low: 0, short: 0 });
   const gRows = [...gmap.values()].sort((a, b) => (a.id === null ? 1 : b.id === null ? -1 : a.name.localeCompare(b.name)));
   const keep = (extra: Record<string, string>) => "/stock?" + new URLSearchParams({ ...(sp.date ? { date } : {}), ...extra }).toString();
 
@@ -44,7 +47,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
       <PageHead
         title={groupName ? `Stock · ${groupName}` : "Stock"}
         sub={`As at end of ${fmtDateLong(date)}`}
-        actions={<><LinkButton href="/stock/groups">Groups</LinkButton><LinkButton href="/stock/adjust/new">Adjust / count</LinkButton><LinkButton href={`/stock/products/new${typeof groupParam === "number" ? `?group=${groupParam}` : ""}`} kind="brand">+ Item</LinkButton></>}
+        actions={<><LinkButton href="/stock/groups">Groups</LinkButton><LinkButton href="/stock/count">Group stock count</LinkButton><LinkButton href="/stock/adjust/new">Adjust / count</LinkButton><LinkButton href={`/stock/products/new${typeof groupParam === "number" ? `?group=${groupParam}` : ""}`} kind="brand">+ Item</LinkButton></>}
       />
       {noGroup > 0 && !groupParam && (
         <Card className="mb-3 border-red-200 bg-red-50 py-3 text-sm">
@@ -52,7 +55,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
         </Card>
       )}
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Stock value (avg cost)" value={fmtMoney(value)} tone="tint" />
+        <Stat label={itemView ? "Item stock value" : "Stock value"} value={fmtMoney(itemView ? value : totalStockValue(gStock))} sub={itemView ? undefined : "estimated, after value-based sales"} tone="tint" />
         <Stat label="Items" value={rows.length} />
         <Stat label="Low stock" value={rows.filter((r) => r.low).length} tone={rows.some((r) => r.low) ? "bad" : undefined} href={keep({ ...(groupParam ? { group: String(groupParam) } : {}), show: "low" })} />
         <Stat label="Below zero" value={rows.filter((r) => r.negative).length} tone={rows.some((r) => r.negative) ? "bad" : undefined} href={keep({ ...(groupParam ? { group: String(groupParam) } : {}), show: "low" })} />
@@ -68,18 +71,29 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
 
       {!itemView ? (
         gRows.length === 0 ? <Empty>No groups yet. <Link className="text-navy underline" href="/stock/groups">Add your groups</Link>, then items.</Empty> : (
-          <Table head={<tr><th className={th}>Group</th><th className={thR}>Items</th><th className={thR}>Stock value</th><th className={th}></th></tr>} foot={<tr><td>Total</td><td className="num text-right">{rows.length}</td><td className="num text-right">{fmtMoney(value)}</td><td /></tr>}>
-            {gRows.map((g) => (
-              <tr key={g.id ?? 0}>
-                <td><Link className={`font-medium ${g.id === null ? "text-bad" : "text-navy"}`} href={keep({ group: g.id === null ? "none" : String(g.id) })}>{g.name}</Link></td>
-                <td className="num text-right">{g.items}</td>
-                <td className="num text-right">{fmtMoney(g.value)}</td>
-                <td>{g.short > 0 && <Tag tone="bad">{g.short} short</Tag>} {g.low > 0 && <Tag tone="brand">{g.low} low</Tag>}</td>
-              </tr>
-            ))}
+          <>
+          <Table head={<tr><th className={th}>Group</th><th className={thR}>Items</th><th className={thR}>Items value</th><th className={thR}>Value-based sales cost</th><th className={thR}>Stock value</th><th className={th}>Basis</th></tr>} foot={<tr><td>Total</td><td className="num text-right">{rows.length}</td><td className="num text-right">{fmtMoney(value)}</td><td /><td className="num text-right">{fmtMoney(totalStockValue(gStock))}</td><td /></tr>}>
+            {gRows.map((g) => {
+              const x = gStock.get(g.id);
+              return (
+                <tr key={g.id ?? 0}>
+                  <td><Link className={`font-medium ${g.id === null ? "text-bad" : "text-navy"}`} href={keep({ group: g.id === null ? "none" : String(g.id) })}>{g.name}</Link></td>
+                  <td className="num text-right">{g.items}</td>
+                  <td className="num text-right">{fmtMoney(g.value)}</td>
+                  <td className="num text-right">{x && !x.valueSalesCost.isZero() ? `−${fmtMoney(x.valueSalesCost)}` : ""}</td>
+                  <td className={`num text-right font-semibold ${x?.value.isNegative() ? "text-bad" : ""}`}>{fmtMoney(x?.value ?? g.value)}</td>
+                  <td>{x?.count ? <Tag tone="good">Counted {fmtDate(x.count.date)}</Tag> : <Tag tone="mute">Estimated</Tag>} {x?.value.isNegative() && <Link href="/stock/count"><Tag tone="bad">Below zero: count this group</Tag></Link>} {g.short > 0 && <Tag tone="bad">{g.short} short</Tag>} {g.low > 0 && <Tag tone="brand">{g.low} low</Tag>}</td>
+                </tr>
+              );
+            })}
           </Table>
+          <p className="mt-2 text-sm text-mute">Items value comes from purchases, adjustments and item-wise sales. Sales entered by value have no items, so their cost is taken off the group instead. “Counted” means the value starts from a physical group count; record one under Group stock count.</p>
+          </>
         )
-      ) : rows.length === 0 ? <Empty>No items here. <Link className="text-navy underline" href="/stock/products/new">Add an item</Link>.</Empty> : (
+      ) : (gs && !gs.valueSalesCost.isZero() ? (
+        <p className="mb-2 rounded-lg border border-blue-200 bg-tint px-3 py-2 text-sm text-navy">Item quantities below include purchases, adjustments and item-wise sales only. Value-based sales in this group ({fmtMoney(gs.valueSalesCost)} at cost) lower the group&apos;s value to {fmtMoney(gs.value)}, not these quantities. Count the stock and adjust items when you need exact quantities.</p>
+      ) : null)}
+      {itemView && (rows.length === 0 ? <Empty>No items here. <Link className="text-navy underline" href="/stock/products/new">Add an item</Link>.</Empty> : (
         <Table head={<tr><th className={th}>Item</th><th className={th}>Group</th><th className={thR}>Qty</th><th className={thR}>Avg cost</th><th className={thR}>Value</th><th className={th}></th></tr>}
           foot={<tr><td colSpan={4}>Total</td><td className="num text-right">{fmtMoney(value)}</td><td /></tr>}>
           {rows.map((r) => (
@@ -93,7 +107,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
             </tr>
           ))}
         </Table>
-      )}
+      ))}
     </>
   );
 }

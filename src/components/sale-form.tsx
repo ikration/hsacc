@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useState } from "react";
 import { saveSale } from "@/lib/actions";
-import { FormMessage, Submit } from "./forms";
+import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
 import { ProductPicker, type ProductOpt, type GroupOpt } from "./product-picker";
 
@@ -25,7 +25,8 @@ export type SaleInitial = {
 };
 
 export function SaleForm({ products, groups, customers, accounts, initial }: { products: ProductOpt[]; groups: GroupOpt[]; customers: Opt[]; accounts: Acc[]; initial: SaleInitial }) {
-  const [state, action] = useActionState(saveSale, undefined);
+  const [state, action, busy] = useActionState(saveSale, undefined);
+  const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
   const wholesale = initial.channel === "WHOLESALE";
   const [date, setDate] = useState(initial.date);
@@ -90,7 +91,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   });
 
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       <div className="grid gap-3 sm:grid-cols-3">
@@ -192,7 +193,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
             {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the customer or enter the payment` : `₹${fmt(credit)} goes on the customer's account`) : "Fully paid"}
           </div>
         </div>
-        <Submit>{initial.id ? "Save changes" : wholesale ? "Save invoice" : "Save sale"}</Submit>
+        <Submit busy={busy}>{initial.id ? "Save changes" : wholesale ? "Save invoice" : "Save sale"}</Submit>
       </div>
     </form>
   );

@@ -4,7 +4,7 @@ import path from "node:path";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { DailyReport, FlowSide } from "./daily-report";
-import { fmtMoney, fmtQty, type Decimal } from "./num";
+import { fmtMoney, type Decimal } from "./num";
 
 const W = 595.28, H = 841.89, M = 40;
 const NAVY = rgb(9 / 255, 70 / 255, 125 / 255), INK = rgb(0.12, 0.14, 0.18), MUTE = rgb(0.42, 0.45, 0.5), LINE = rgb(0.85, 0.87, 0.9), TINT = rgb(0.93, 0.95, 0.98), BAD = rgb(0.75, 0.1, 0.1);
@@ -33,6 +33,13 @@ class Pg {
     let t = s;
     while (t.length > 1 && font.widthOfTextAtSize(t + "…", size) > w) t = t.slice(0, -1);
     return t + "…";
+  }
+  /** Font size (down to 6) at which the text fits the width. */
+  sizeFor(s: string, w: number, size: number, bold = false) {
+    const font = bold ? this.b : this.f;
+    let z = size;
+    while (z > 6 && font.widthOfTextAtSize(s, z) > w) z -= 0.25;
+    return z;
   }
   hr(y: number, color = LINE, thick = 0.6) {
     this.page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: thick, color });
@@ -101,14 +108,20 @@ function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: 
   }
   // head
   p.page.drawRectangle({ x: M, y: p.y - 16, width: W - 2 * M, height: 18, color: TINT });
-  cols.forEach((c, i) => p.text(p.fit(c.title, colW(i), 8.5, true), xs[i] + 4, p.y - 11, 8.5, { bold: true, color: MUTE, right: c.right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+  cols.forEach((c, i) => {
+    const z = p.sizeFor(c.title, colW(i), 8.5, true);
+    p.text(p.fit(c.title, colW(i), z, true), xs[i] + 4, p.y - 11, z, { bold: true, color: MUTE, right: c.right ? xs[i] + cols[i].w * scale - 4 : undefined });
+  });
   p.y -= 18;
   if (!rows.length) {
     p.text(empty, M + 4, p.y - 14, 9.5, { color: MUTE });
     p.y -= 24;
   }
   for (const r of shown) {
-    r.forEach((s, i) => p.text(p.fit(s, colW(i), size), xs[i] + 4, p.y - rh + (rh - size) / 2 + 1.5, size, { right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+    r.forEach((s, i) => {
+      const z = cols[i].right ? p.sizeFor(s, colW(i), size) : size;
+      p.text(p.fit(s, colW(i), z), xs[i] + 4, p.y - rh + (rh - size) / 2 + 1.5, z, { right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined });
+    });
     p.y -= rh;
     p.hr(p.y);
   }
@@ -119,20 +132,37 @@ function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: 
   if (total) {
     p.hr(p.y, INK, 1);
     p.y -= 2;
-    total.forEach((s, i) => p.text(p.fit(s, colW(i), 9.5, true), xs[i] + 4, p.y - 14, 9.5, { bold: true, right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined }));
+    total.forEach((s, i) => {
+      const z = p.sizeFor(s, colW(i), 9.5, true);
+      p.text(p.fit(s, colW(i), z, true), xs[i] + 4, p.y - 14, z, { bold: true, right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined });
+    });
     p.y -= 20;
   }
 }
 
 const r = (v: Decimal) => fmtMoney(v);
 
-function salesPage(p: Pg, d: DailyReport["retail"]) {
+const pctOf = (p: Decimal | null, sales: Decimal) => (p === null || sales.isZero() ? "–" : p.div(sales).times(100).toFixed(1) + "%");
+
+function retailPage(p: Pg, d: DailyReport["retail"]) {
+  const t = d.total;
   table(
     p,
-    [{ title: "Inventory group", w: 200 }, { title: "Items sold", w: 70, right: true }, { title: "Quantity", w: 80, right: true }, { title: "Sales amount", w: 110, right: true }, { title: "Gross profit", w: 110, right: true }],
-    d.rows.map((x) => [x.group, x.items ? String(x.items) : "–", x.qty.isZero() ? "–" : fmtQty(x.qty), r(x.sales), x.profit === null ? "not known" : r(x.profit)]),
-    d.rows.length ? ["Total", String(d.total.items), fmtQty(d.total.qty), r(d.total.sales), d.total.profit === null ? "–" : r(d.total.profit)] : null,
-    "No sales recorded for this date.",
+    [{ title: "Group", w: 95 }, { title: "Ledger", w: 95 }, { title: "Narration", w: 125 }, { title: "Sales value", w: 80, right: true }, { title: "Cost", w: 75, right: true }, { title: "Gross profit", w: 75, right: true }, { title: "Margin", w: 48, right: true }],
+    d.rows.map((x) => [x.group, x.ledger, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales)]),
+    d.rows.length ? ["Total", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.sales)] : null,
+    "No retail sales recorded for this date.",
+  );
+}
+
+function wholesalePage(p: Pg, d: DailyReport["wholesale"]) {
+  const t = d.total;
+  table(
+    p,
+    [{ title: "Customer", w: 92 }, { title: "Group", w: 70 }, { title: "Narration", w: 100 }, { title: "Sales value", w: 70, right: true }, { title: "Cost", w: 64, right: true }, { title: "Gross profit", w: 64, right: true }, { title: "Received", w: 64, right: true }, { title: "Outstanding", w: 66, right: true }],
+    d.rows.map((x) => [x.customer, x.group, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
+    d.rows.length ? ["Total", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
+    "No wholesale sales recorded for this date.",
   );
 }
 
@@ -206,12 +236,12 @@ export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
   const pages = [0, 1, 2, 3].map(() => new Pg(doc.addPage([W, H]), f, b));
 
   // 1. Retail
-  header(pages[0], d.date, 1, "Retail Sales — Group-wise", "Sales and gross profit by inventory group for retail (counter) sales.");
-  salesPage(pages[0], d.retail);
+  header(pages[0], d.date, 1, "Retail Sales", "The day's retail (counter) sales as entered, by group, ledger and narration.");
+  retailPage(pages[0], d.retail);
 
   // 2. Wholesale
-  header(pages[1], d.date, 2, "Wholesale Sales — Group-wise", "Sales and gross profit by inventory group for wholesale invoices.");
-  salesPage(pages[1], d.wholesale);
+  header(pages[1], d.date, 2, "Wholesale Sales", "Each customer's goods by group and narration. Received and outstanding are per sale, shown on its first line.");
+  wholesalePage(pages[1], d.wholesale);
 
   // 3. Receipts
   const p3 = pages[2];

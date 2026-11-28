@@ -89,26 +89,30 @@ model Setting {
 // Every product must belong to a group before it can be bought or sold.
 // groupId stays nullable in the database so older items without a group are kept; the app blocks them.
 model ProductGroup {
-  id        Int       @id @default(autoincrement())
-  name      String    @unique
-  active    Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  products  Product[]
+  id             Int                 @id @default(autoincrement())
+  name           String              @unique
+  active         Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  products       Product[]
+  saleValueLines SaleValueLine[]
+  ledgers        SalesLedger[]
+  narrations     NarrationTemplate[]
+  stockCounts    GroupStockCount[]
 }
 
 model Product {
-  id          Int           @id @default(autoincrement())
-  name        String        @unique
-  code        String?       @unique
-  groupId     Int?
-  group       ProductGroup? @relation(fields: [groupId], references: [id])
-  unit        String        @default("pcs")
-  lowStockQty Decimal       @default(0) @db.Decimal(12, 3)
-  active      Boolean       @default(true)
-  createdAt   DateTime      @default(now())
-  lines       VoucherLine[]
-  saleLines   SaleLine[]
-  stockDays   StockDay[]
+  id           Int                  @id @default(autoincrement())
+  name         String               @unique
+  code         String?              @unique
+  groupId      Int?
+  group        ProductGroup?        @relation(fields: [groupId], references: [id])
+  unit         String               @default("pcs")
+  lowStockQty  Decimal              @default(0) @db.Decimal(12, 3)
+  active       Boolean              @default(true)
+  createdAt    DateTime             @default(now())
+  lines        VoucherLine[]
+  saleLines    SaleLine[]
+  stockDays    StockDay[]
   groupChanges ProductGroupChange[]
 
   @@index([groupId])
@@ -152,27 +156,27 @@ model StockDay {
 }
 
 model Party {
-  id             Int          @id @default(autoincrement())
-  name           String       @unique
+  id             Int         @id @default(autoincrement())
+  name           String      @unique
   type           PartyType
   phone          String?
   town           String?
   // + means they owe us, - means we owe them, as on the opening date
-  openingBalance Decimal      @default(0) @db.Decimal(14, 2)
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
+  openingBalance Decimal     @default(0) @db.Decimal(14, 2)
+  active         Boolean     @default(true)
+  createdAt      DateTime    @default(now())
   vouchers       Voucher[]
   dayCredits     DayCredit[]
 }
 
 model Account {
-  id             Int          @id @default(autoincrement())
-  name           String       @unique
+  id             Int               @id @default(autoincrement())
+  name           String            @unique
   type           AccountType
-  openingBalance Decimal      @default(0) @db.Decimal(14, 2)
-  active         Boolean      @default(true)
-  vouchers       Voucher[]    @relation("fromAccount")
-  transfersIn    Voucher[]    @relation("toAccount")
+  openingBalance Decimal           @default(0) @db.Decimal(14, 2)
+  active         Boolean           @default(true)
+  vouchers       Voucher[]         @relation("fromAccount")
+  transfersIn    Voucher[]         @relation("toAccount")
   dayReceipts    DayReceipt[]
   dayTotals      DailySalesTotal[]
   salePayments   VoucherPayment[]
@@ -218,6 +222,8 @@ model Voucher {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
   lines             VoucherLine[]
+  // Value-based sale lines (group, narration, sales value and cost; no item or quantity)
+  valueLines        SaleValueLine[]
 
   @@index([type, date])
   @@index([date])
@@ -229,16 +235,16 @@ model Voucher {
 }
 
 model VoucherLine {
-  id        Int     @id @default(autoincrement())
+  id        Int      @id @default(autoincrement())
   voucherId Int
-  voucher   Voucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  voucher   Voucher  @relation(fields: [voucherId], references: [id], onDelete: Cascade)
   productId Int
-  product   Product @relation(fields: [productId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id])
   // Purchases and opening stock: qty and value in. Adjustments: qty +/- (valued at average cost).
   // Group of the product when the entry was saved (kept even if the product moves group later)
   groupId   Int?
-  qty       Decimal @db.Decimal(12, 3)
-  amount    Decimal @default(0) @db.Decimal(14, 2)
+  qty       Decimal  @db.Decimal(12, 3)
+  amount    Decimal  @default(0) @db.Decimal(14, 2)
   // Sales only: price typed per unit, and cost of goods sold (calculated, refreshed with StockDay)
   rate      Decimal? @db.Decimal(14, 4)
   cost      Decimal? @db.Decimal(14, 2)
@@ -342,14 +348,14 @@ model VoucherPayment {
 
 // One WhatsApp import: which chats, when, by whom, and what was added or skipped.
 model ImportBatch {
-  id         Int               @id @default(autoincrement())
-  source     String
-  summary    Json
-  userId     Int
-  createdAt  DateTime          @default(now())
-  undoneAt   DateTime?
-  vouchers   Voucher[]
-  dayTotals  DailySalesTotal[]
+  id        Int               @id @default(autoincrement())
+  source    String
+  summary   Json
+  userId    Int
+  createdAt DateTime          @default(now())
+  undoneAt  DateTime?
+  vouchers  Voucher[]
+  dayTotals DailySalesTotal[]
 }
 
 // Sales recorded only as a day total (as in the WhatsApp sales chat), not split by item.
@@ -371,4 +377,61 @@ model DailySalesTotal {
 
   @@index([date])
   @@index([importBatchId])
+}
+
+// ---------- Value-based sales ----------
+
+// Sales ledger / category chosen on a sale line (e.g. "Retail counter sales").
+model SalesLedger {
+  id      Int             @id @default(autoincrement())
+  name    String          @unique
+  channel Channel?
+  groupId Int?
+  group   ProductGroup?   @relation(fields: [groupId], references: [id])
+  active  Boolean         @default(true)
+  lines   SaleValueLine[]
+}
+
+// Narration suggestions for sale lines. Group and channel only filter the list; any text can be typed.
+model NarrationTemplate {
+  id        Int           @id @default(autoincrement())
+  text      String        @unique
+  channel   Channel?
+  groupId   Int?
+  group     ProductGroup? @relation(fields: [groupId], references: [id])
+  active    Boolean       @default(true)
+  useCount  Int           @default(0)
+  createdAt DateTime      @default(now())
+}
+
+// One line of a value-based sale: a group's sales value and cost, with a narration. Reduces the
+// group's stock value by the cost; item quantities are not touched.
+model SaleValueLine {
+  id        Int          @id @default(autoincrement())
+  voucherId Int
+  voucher   Voucher      @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  groupId   Int
+  group     ProductGroup @relation(fields: [groupId], references: [id])
+  ledgerId  Int?
+  ledger    SalesLedger? @relation(fields: [ledgerId], references: [id])
+  narration String
+  sales     Decimal      @db.Decimal(14, 2)
+  cost      Decimal      @db.Decimal(14, 2)
+
+  @@index([voucherId])
+  @@index([groupId])
+}
+
+// Stock value of a group counted on a date (physically verified). Later figures start from it.
+model GroupStockCount {
+  id          Int          @id @default(autoincrement())
+  groupId     Int
+  group       ProductGroup @relation(fields: [groupId], references: [id])
+  date        DateTime     @db.Date
+  value       Decimal      @db.Decimal(14, 2)
+  note        String?
+  createdById Int
+  createdAt   DateTime     @default(now())
+
+  @@index([groupId, date])
 }

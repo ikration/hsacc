@@ -29,7 +29,8 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const item = Number(sp.item) || undefined;
   const channel = sp.channel === "RETAIL" || sp.channel === "WHOLESALE" ? sp.channel : undefined;
   const period: Period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
-  const usesGroup = tab === "groups" || tab === "products" || tab === "stock";
+  const usesGroup = tab === "groups" || tab === "products" || tab === "stock" || tab === "register";
+  const usesChannel = tab === "groups" || tab === "register";
   const [groups, items] = await Promise.all([
     usesGroup ? db.productGroup.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
     // only the chosen group's items, never the full list
@@ -38,13 +39,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = await buildReport(tab, { from, to, group, item, period, channel: tab === "groups" ? channel : undefined });
+    rep = await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: tab === "groups" ? channel : undefined, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -89,7 +90,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 </select>
               </label>
             )}
-            {tab === "groups" && (
+            {usesChannel && (
               <label className="flex flex-col text-[13px] text-mute">Sales
                 <select name="channel" defaultValue={channel ?? ""} className={`${inputCls} mt-1 w-36!`}>
                   <option value="">Retail + wholesale</option>
@@ -125,7 +126,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/closing/${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}

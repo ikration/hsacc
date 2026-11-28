@@ -3,11 +3,12 @@ import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { accountBalances, type Tx } from "./ledger";
 import { ensureStock } from "./stock";
+import { salesRegister } from "./register";
 import { addDays, toDate, fromDate } from "./dates";
 import { D, ZERO, Decimal } from "./num";
 
 type Ch = "RETAIL" | "WHOLESALE";
-export type GroupSalesRow = { group: string; items: number; qty: Decimal; sales: Decimal; profit: Decimal | null };
+export type SalesRow = { customer: string; group: string; ledger: string; narration: string; sales: Decimal; cost: Decimal | null; profit: Decimal | null; received: Decimal | null; outstanding: Decimal | null };
 export type ReceiptRow = { date: string; party: string; ref: string; method: "Cash" | "Bank"; account: string; amount: Decimal; remarks: string; customer: boolean };
 export type FlowSide = {
   opening: Decimal;
@@ -29,42 +30,30 @@ export type FlowSide = {
 
 export type DailyReport = Awaited<ReturnType<typeof dailyReport>>;
 
-async function groupSales(date: string, channel: Ch, tx: Tx) {
-  const rows = await tx.$queryRaw<{ gid: number | null; items: bigint; qty: Prisma.Decimal | null; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null; nocost: bigint }[]>`
-    SELECT gid, COUNT(DISTINCT pid) AS items, SUM(qty) AS qty, SUM(amt) AS sales, SUM(cost) AS cost, COUNT(*) FILTER (WHERE cost IS NULL) AS nocost FROM (
-      SELECT l."groupId" AS gid, l."productId" AS pid, l."qty", l."sales" AS amt, l."cost" FROM "SaleLine" l JOIN "DayClosing" d ON d."id" = l."dayClosingId"
-        WHERE d."date" = ${date}::date AND l."channel" = ${channel}::"Channel"
-      UNION ALL
-      SELECT l."groupId", l."productId", l."qty", l."amount", l."cost" FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
-        WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" = ${date}::date AND v."channel" = ${channel}::"Channel"
-    ) x GROUP BY gid`;
-  const groups = new Map((await tx.productGroup.findMany({ select: { id: true, name: true } })).map((g) => [g.id, g.name]));
-  const out: GroupSalesRow[] = rows.map((r) => ({
-    group: r.gid === null ? "No group" : groups.get(r.gid) ?? "?",
-    items: Number(r.items),
-    qty: D(r.qty ?? 0),
-    sales: D(r.sales ?? 0),
-    profit: Number(r.nocost) ? null : D(r.sales ?? 0).minus(D(r.cost ?? 0)),
-  }));
-  out.sort((a, b) => a.group.localeCompare(b.group));
-  const totals = await tx.dailySalesTotal.findMany({ where: { date: toDate(date), channel }, select: { sales: true, profit: true } });
-  if (totals.length)
-    out.push({ group: "Day total (not split by group)", items: 0, qty: ZERO, sales: totals.reduce((a, t) => a.plus(D(t.sales)), ZERO), profit: totals.reduce((a, t) => a.plus(D(t.profit)), ZERO) });
-  const total = {
-    items: out.reduce((a, r) => a + r.items, 0),
-    qty: out.reduce((a, r) => a.plus(r.qty), ZERO),
-    sales: out.reduce((a, r) => a.plus(r.sales), ZERO),
-    profit: out.some((r) => r.profit === null) ? null : out.reduce((a, r) => a.plus(r.profit!), ZERO),
+/** Sale lines of one day and channel, as entered (value lines, item-wise sales, old closings, day totals). */
+async function salesOf(date: string, channel: Ch, tx: Tx) {
+  const raw = await salesRegister(date, date, { channel }, tx);
+  const seen = new Set<number>();
+  const rows: SalesRow[] = raw.map((r) => {
+    const sales = D(r.sales), cost = r.cost === null ? null : D(r.cost);
+    const first = r.vid > 0 && !seen.has(r.vid);
+    if (r.vid > 0) seen.add(r.vid);
+    const received = first && r.vpaid !== null ? D(r.vpaid) : null;
+    return { customer: r.customer ?? (r.vid > 0 ? "Walk-in" : "–"), group: r.grp ?? "No group", ledger: r.ledger ?? "", narration: r.narration ?? "", sales, cost, profit: cost === null ? null : sales.minus(cost), received, outstanding: received !== null && r.vamount !== null ? D(r.vamount).minus(received) : null };
+  });
+  const sum = (f: (r: SalesRow) => Decimal | null) => rows.reduce((a, r) => a.plus(f(r) ?? ZERO), ZERO);
+  return {
+    rows,
+    total: { sales: sum((r) => r.sales), cost: sum((r) => r.cost), profit: rows.some((r) => r.profit === null) ? null : sum((r) => r.profit), received: sum((r) => r.received), outstanding: sum((r) => r.outstanding) },
   };
-  return { rows: out, total };
 }
 
 export async function dailyReport(date: string, tx: Tx = db) {
   await ensureStock();
   const day = toDate(date);
   const [retail, wholesale, accounts, before, after, vouchers, salePay, dayRec, dayTot] = await Promise.all([
-    groupSales(date, "RETAIL", tx),
-    groupSales(date, "WHOLESALE", tx),
+    salesOf(date, "RETAIL", tx),
+    salesOf(date, "WHOLESALE", tx),
     tx.account.findMany({ select: { id: true, name: true, type: true } }),
     accountBalances(addDays(date, -1), tx),
     accountBalances(date, tx),

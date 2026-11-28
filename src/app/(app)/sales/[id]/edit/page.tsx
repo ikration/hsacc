@@ -2,13 +2,47 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { PageHead } from "@/components/ui";
 import { SaleForm } from "@/components/sale-form";
-import { saleProductOpts, groupOpts, partyOpts } from "@/lib/options";
+import { ValueSaleForm } from "@/components/value-sale-form";
+import { saleProductOpts, groupOpts, partyOpts, ledgerOpts, narrationOpts } from "@/lib/options";
 import { fromDate } from "@/lib/dates";
 import { D } from "@/lib/num";
 
 export default async function EditSale({ params }: { params: Promise<{ id: string }> }) {
-  const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { lines: { orderBy: { id: "asc" } }, payments: true } });
+  const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { lines: { orderBy: { id: "asc" } }, valueLines: { orderBy: { id: "asc" } }, payments: true } });
   if (!v || v.type !== "SALE") notFound();
+  if (!v.lines.length) {
+    const [groups, customers, accounts, ledgers, narrations] = await Promise.all([
+      groupOpts(),
+      partyOpts("CUSTOMER", v.partyId),
+      db.account.findMany({ where: { OR: [{ active: true }, { id: { in: v.payments.map((p) => p.accountId) } }] }, select: { id: true, name: true, type: true }, orderBy: { id: "asc" } }),
+      ledgerOpts(v.valueLines.map((l) => l.ledgerId).filter((x): x is number => x !== null)),
+      narrationOpts(),
+    ]);
+    const missing = v.valueLines.filter((l) => !groups.some((g) => g.id === l.groupId)).map((l) => l.groupId);
+    const allGroups = missing.length ? [...groups, ...(await db.productGroup.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } }))] : groups;
+    return (
+      <>
+        <PageHead title={`Edit ${v.number}`} sub="Saving replaces this sale's figures, the customer's account and cash/bank. The change is kept in the history." />
+        <ValueSaleForm
+          groups={allGroups}
+          ledgers={ledgers}
+          narrations={narrations}
+          customers={customers}
+          accounts={accounts}
+          initial={{
+            id: v.id,
+            channel: v.channel ?? "RETAIL",
+            date: fromDate(v.date),
+            partyId: v.partyId,
+            note: v.note ?? "",
+            lines: v.valueLines.map((l) => ({ groupId: l.groupId, ledgerId: l.ledgerId, narration: l.narration, sales: D(l.sales).toString(), cost: D(l.cost).toString() })),
+            payments: v.payments.map((p) => ({ accountId: p.accountId, amount: D(p.amount).toString() })),
+            credit: D(v.amount).minus(D(v.paidAmount)).toString(),
+          }}
+        />
+      </>
+    );
+  }
   const [products, groups, customers, accounts] = await Promise.all([
     saleProductOpts(v.lines.map((l) => l.productId)),
     groupOpts(),

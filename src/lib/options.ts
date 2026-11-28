@@ -48,3 +48,12 @@ export async function partyOpts(kind: "CUSTOMER" | "SUPPLIER" | "ANY", includeId
 export async function accountOpts() {
   return db.account.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { id: "asc" } });
 }
+
+export async function ledgerOpts(includeId?: number[]) {
+  return db.salesLedger.findMany({ where: { OR: [{ active: true }, ...(includeId?.length ? [{ id: { in: includeId } }] : [])] }, select: { id: true, name: true, channel: true, groupId: true }, orderBy: { name: "asc" } });
+}
+
+/** Narration suggestions, most used first. */
+export async function narrationOpts() {
+  return db.narrationTemplate.findMany({ where: { active: true }, select: { id: true, text: true, channel: true, groupId: true }, orderBy: [{ useCount: "desc" }, { text: "asc" }] });
+}

@@ -23,15 +23,24 @@ Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side
 
 ## Sales
 
-- **Daily Sales → + Retail sale**: one sale or the whole day's retail sales item by item. Group is required for every item; the last selling price fills in; cost and profit come from the item's average cost. Payment: Cash, Bank/UPI, Credit (needs a customer) or Split over several accounts.
-- **+ Wholesale invoice**: customer required, automatic number (S-0001…), per-line price, invoice discount, part payment; the rest goes on the customer's account.
-- Editing a sale replaces its stock, money and customer effects; cancelling (owner) reverses them. Both are in the History.
-- Sales history filters by retail/wholesale, dates, customer, group, item and invoice number. Old daily closings stay readable.
-- Receipts reduce what a customer owes; they are never counted as sales.
+Sales are recorded by value, the way the shop works: no need to list every walk-in customer's items.
+
+- **Daily Sales → + Retail sale**: the day's counter sales, one line per group (or ledger/narration): group (required), ledger, narration, sales value, and margin ₹, cost ₹ or margin % (whichever is easier). Cost, profit and margin % are worked out. Payment breakup: each cash/bank account plus credit; it must add up to the sales value (the difference is shown; "Rest in cash" / "Rest on credit" fill it). Credit needs a customer.
+- **+ Wholesale sale**: customer (required), several narration lines (e.g. Khaad maal, Net maal, Bags maal), each with group, value and margin; received in cash/bank and the outstanding goes on the customer's account.
+- **Narrations**: pick from the list (most used first, filtered by group) or type your own; tick "Save this narration" to keep it. Owner: Settings → Ledgers & narrations to add, edit or hide narrations and sales ledgers. Starter narrations come from the shop's WhatsApp terms.
+- **Item-wise entry** is still there as an option ("Item-wise entry (exact stock)") when you do know the items and quantities; those reduce item quantities exactly.
+- Editing a sale replaces its effects; cancelling (owner) reverses them. Receipts reduce what a customer owes and are never counted as sales.
+- Sales history filters by retail/wholesale, dates, customer, group, item or narration, and sale number.
+
+## Stock with value-based sales
+
+- Purchases stay item-wise. Item quantities change only with purchases, adjustments and item-wise sales.
+- A value-based sale takes its cost off its group's stock value (Stock shows items value, value-based sales cost and the group's stock value).
+- **Group stock count** (Stock → Group stock count): enter a group's counted stock value on a date; from then on that group's value starts from the count ("Counted" instead of "Estimated").
 
 ## Daily report
 
-Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales by group, wholesale sales by group, payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.
+Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.
 
 ## WhatsApp import
 

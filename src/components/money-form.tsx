@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useState } from "react";
 import { saveMoney } from "@/lib/actions";
-import { FormMessage, Submit } from "./forms";
+import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls } from "./ui";
 
 type Opt = { id: number; name: string };
@@ -44,7 +44,8 @@ export function MoneyForm({
   balances: Record<number, number>;
   allowTypeSwitch: boolean;
 }) {
-  const [state, action] = useActionState(saveMoney, undefined);
+  const [state, action, busy] = useActionState(saveMoney, undefined);
+  const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
   const [type, setType] = useState<T>(initial.type);
   const [date, setDate] = useState(initial.date);
@@ -76,7 +77,7 @@ export function MoneyForm({
   });
 
   return (
-    <form action={action} className="max-w-xl space-y-4">
+    <form onSubmit={onSubmit} className="max-w-xl space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       {allowTypeSwitch && (
@@ -183,7 +184,7 @@ export function MoneyForm({
           <span className={`num font-semibold ${Math.abs(after) < 0.005 ? "text-good" : ""}`}>{describe(after, type === "PAYMENT")}</span>
         </div>
       )}
-      <Submit>Save</Submit>
+      <Submit busy={busy}>Save</Submit>
     </form>
   );
 }

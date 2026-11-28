@@ -9,6 +9,7 @@ import { D, ZERO, Decimal } from "./num";
 import { ensureStock, positionsAt } from "./stock";
 import { addDays, fromDate } from "./dates";
 import { marginPct } from "./costing";
+import { groupStockValues } from "./group-stock";
 
 export type Period = "total" | "day" | "month" | "year";
 export type GroupRow = {
@@ -32,7 +33,7 @@ export type GroupRow = {
 
 type Filter = { from: string; to: string; groupId?: number; productId?: number; channel?: "RETAIL" | "WHOLESALE" };
 
-async function groupHistory() {
+export async function groupHistory() {
   const [products, changes] = await Promise.all([
     db.product.findMany({ select: { id: true, name: true, groupId: true, active: true, unit: true } }),
     db.productGroupChange.findMany({ orderBy: { effectiveDate: "asc" }, select: { productId: true, fromGroupId: true, effectiveDate: true } }),
@@ -62,7 +63,8 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
   const chV = f.channel ? Prisma.sql`AND v."channel" = ${f.channel}::"Channel"` : Prisma.empty;
   type Agg = { k: number | null; qty: Prisma.Decimal | null; amt: Prisma.Decimal | null; cost?: Prisma.Decimal | null };
   const withTotals = !byItem && !f.groupId && !f.productId;
-  const [purch, other, sales, adj, hist, groups, before, after, dayTotals] = await Promise.all([
+  const valueKey = byItem ? Prisma.sql`${VALUE_SALES}::int` : Prisma.sql`l."groupId"`;
+  const [purch, other, sales, adj, hist, groups, before, after, dayTotals, valueSales, gOpen, gClose] = await Promise.all([
     db.$queryRaw<Agg[]>`SELECT ${keyCol} AS k, SUM(l."qty") AS qty, SUM(l."amount") AS amt FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."type" = 'PURCHASE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${pFilter} GROUP BY 1`,
     db.$queryRaw<Agg[]>`SELECT ${keyCol} AS k, SUM(l."qty") AS qty, SUM(l."amount") AS amt FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
@@ -84,6 +86,13 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
     withTotals
       ? db.dailySalesTotal.aggregate({ where: { date: { gte: new Date(f.from + "T00:00:00Z"), lte: new Date(f.to + "T00:00:00Z") }, ...(f.channel ? { channel: f.channel } : {}) }, _sum: { sales: true, profit: true } })
       : null,
+    // value-based sales (group, no items): per group, or one row when looking inside a group
+    f.productId
+      ? []
+      : db.$queryRaw<Agg[]>`SELECT ${valueKey} AS k, SUM(l."sales") AS amt, SUM(l."cost") AS cost FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
+          WHERE v."status" = 'ACTIVE' AND v."date" BETWEEN ${f.from}::date AND ${f.to}::date ${gFilter} ${chV} GROUP BY 1`,
+    byItem ? null : groupStockValues(addDays(f.from, -1)),
+    byItem ? null : groupStockValues(f.to),
   ]);
   const gName = new Map(groups.map((g) => [g.id, g.name]));
   const pInfo = new Map(hist.products.map((p) => [p.id, p]));
@@ -103,6 +112,12 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
   for (const a of purch) Object.assign(row(a.k), { purchaseQty: D(a.qty ?? 0), purchaseValue: D(a.amt ?? 0) });
   for (const a of other) row(a.k).otherInValue = row(a.k).otherInValue.plus(D(a.amt ?? 0));
   for (const a of sales) Object.assign(row(a.k), { soldQty: D(a.qty ?? 0), sales: D(a.amt ?? 0), cost: D(a.cost ?? 0) });
+  for (const a of valueSales) {
+    const r = row(a.k);
+    if (byItem) r.name = "Value-based sales (no items)";
+    r.sales = r.sales.plus(D(a.amt ?? 0));
+    r.cost = r.cost.plus(D(a.cost ?? 0));
+  }
   for (const a of adj) {
     const d = fromDate(a.date);
     if (!inScope(a.productId, d)) continue;
@@ -124,6 +139,16 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
     r.closingValue = r.closingValue.plus(p.value);
     if (!p.qty.isZero() || pInfo.get(pid)?.active) (r.items++, counted.add(pid));
   }
+  // group stock values also take off value-based sales (and start from a physical count, if any)
+  if (gOpen && gClose) {
+    for (const r of rows.values())
+      if (r.key !== DAY_TOTALS) {
+        r.openingValue = ZERO;
+        r.closingValue = ZERO;
+      }
+    for (const [g, x] of gOpen) if ((!f.groupId || g === f.groupId) && !x.value.isZero()) row(g).openingValue = x.value;
+    for (const [g, x] of gClose) if ((!f.groupId || g === f.groupId) && !x.value.isZero()) row(g).closingValue = x.value;
+  }
   // active items with no history yet still count towards their group
   if (!byItem)
     for (const p of hist.products)
@@ -142,11 +167,12 @@ export async function groupSummary(f: Filter, byItem: boolean): Promise<GroupRow
     if (byItem) r.items = 1;
   }
   return [...rows.values()]
-    .filter((r) => !byItem || !(r.openingQty.isZero() && r.purchaseQty.isZero() && r.soldQty.isZero() && r.closingQty.isZero() && r.otherInValue.isZero()))
-    .sort((a, b) => (a.key === null || a.key === DAY_TOTALS ? 1 : b.key === null || b.key === DAY_TOTALS ? -1 : a.name.localeCompare(b.name)));
+    .filter((r) => !byItem || !(r.openingQty.isZero() && r.purchaseQty.isZero() && r.soldQty.isZero() && r.closingQty.isZero() && r.otherInValue.isZero() && r.sales.isZero()))
+    .sort((a, b) => ((a.key ?? 0) < 0 || a.key === null ? 1 : (b.key ?? 0) < 0 || b.key === null ? -1 : a.name.localeCompare(b.name)));
 }
 
 export const DAY_TOTALS = -1;
+export const VALUE_SALES = -2;
 
 /** Splits [from, to] into days, months or years. */
 export function periods(from: string, to: string, p: Period): { label: string; from: string; to: string }[] {
