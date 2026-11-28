@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
@@ -31,14 +32,15 @@ export async function destroySession() {
   jar.delete(COOKIE);
 }
 
-export async function getUser(): Promise<CurrentUser | null> {
+// cache(): the layout and the page both ask for the user; one database read per request is enough.
+export const getUser = cache(async (): Promise<CurrentUser | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
-  const s = await db.session.findUnique({ where: { id: hash(token) }, include: { user: true } });
+  const s = await db.session.findUnique({ where: { id: hash(token) }, select: { expiresAt: true, user: { select: { id: true, name: true, username: true, role: true, active: true } } } });
   if (!s || s.expiresAt < new Date() || !s.user.active) return null;
   const { id, name, username, role } = s.user;
   return { id, name, username, role };
-}
+});
 
 export async function requireUser(): Promise<CurrentUser> {
   const u = await getUser();

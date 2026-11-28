@@ -3,11 +3,12 @@ import { useActionState, useMemo, useState } from "react";
 import { saveClosing } from "@/lib/actions";
 import { FormMessage, Submit } from "./forms";
 import { inputCls, btnGhost, btnBrand } from "./ui";
-import { ProductPicker, type ProductOpt } from "./product-picker";
+import { ProductPicker, type ProductOpt, type GroupOpt } from "./product-picker";
 
 type Mode = "SALES" | "PROFIT" | "MARGIN_PCT" | "MARKUP_PCT";
 export type ClosingRowIn = {
   productId: number;
+  groupId: number | null;
   productName: string;
   unit: string;
   openingQty: number;
@@ -45,6 +46,7 @@ export function ClosingForm({
   rows: rowsIn,
   lines,
   products,
+  groups,
   accounts,
   customers,
   receipts: recIn,
@@ -57,6 +59,7 @@ export function ClosingForm({
   rows: ClosingRowIn[];
   lines: { productId: number; channel: "RETAIL" | "WHOLESALE"; qty: string; inputMode: Mode; inputValue: string }[];
   products: ProductOpt[];
+  groups: GroupOpt[];
   accounts: Opt[];
   customers: Opt[];
   receipts: { accountId: number; amount: string }[];
@@ -66,6 +69,8 @@ export function ClosingForm({
   note: string;
 }) {
   const [state, action] = useActionState(saveClosing, undefined);
+  const [groupF, setGroupF] = useState<number | "">("");
+  const [search, setSearch] = useState("");
   const [rows, setRows] = useState<RowState[]>(() =>
     rowsIn.map((r) => {
       const ls = lines.filter((l) => l.productId === r.productId);
@@ -131,7 +136,7 @@ export function ClosingForm({
     (["RETAIL", "WHOLESALE"] as const)
       .map((ch) => ({ c: ch === "RETAIL" ? r.retail : r.wholesale, ch }))
       .filter(({ c }) => num(c.qty) > 0)
-      .map(({ c, ch }) => ({ productId: r.productId, channel: ch, qty: c.qty, inputMode: r.mode, inputValue: c.value || "0" })),
+      .map(({ c, ch }) => ({ productId: r.productId, groupId: r.groupId, channel: ch, qty: c.qty, inputMode: r.mode, inputValue: c.value || "0" })),
   );
   const payload = JSON.stringify({
     date,
@@ -143,7 +148,15 @@ export function ClosingForm({
   });
 
   const missing = products.filter((p) => !rows.some((r) => r.productId === p.id));
-  const shown = rows.map((r, i) => ({ r, c: calc[i] })).filter(({ r, c }) => !onlyActive || c.sold > 0 || r.inQty > 0);
+  const groupName = (id: number | null) => groups.find((g) => g.id === id)?.name ?? "No group";
+  const term = search.toLowerCase().trim();
+  const shown = rows
+    .map((r, i) => ({ r, c: calc[i] }))
+    .filter(({ r, c }) => (!onlyActive || c.sold > 0 || r.inQty > 0) && (groupF === "" || r.groupId === groupF) && (!term || r.productName.toLowerCase().includes(term)))
+    .sort((a, b) => groupName(a.r.groupId).localeCompare(groupName(b.r.groupId)) || a.r.productName.localeCompare(b.r.productName));
+  const groupSales = new Map<number | null, number>();
+  rows.forEach((r, i) => groupSales.set(r.groupId, (groupSales.get(r.groupId) ?? 0) + calc[i].sales));
+  const groupsHere = [...new Set(rows.map((r) => r.groupId))].sort((a, b) => groupName(a).localeCompare(groupName(b)));
   const cellIn = "min-h-9 w-20 rounded-lg border border-line bg-white px-2 py-1 text-right outline-none focus:border-navy focus:ring-2 focus:ring-navy/15";
   const selCls = "min-h-9 rounded-lg border border-line bg-white px-1.5 py-1 text-[13px] outline-none focus:border-navy";
   const firstAcc = accounts[0]?.id;
@@ -159,6 +172,16 @@ export function ClosingForm({
         <Box label="Gross profit" value={"₹" + f2(tot.profit)} sub={`Margin ${pct(tot.profit, tot.sales)} · Markup ${pct(tot.profit, tot.cost)}`} tint />
         <Box label="Profit retail / wholesale" value={`₹${f2(tot.rp)}`} sub={`Wholesale ₹${f2(tot.wp)}`} />
         <Box label="Closing stock value" value={"₹" + f2(tot.value)} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => setGroupF("")} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${groupF === "" ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>All groups</button>
+        {groupsHere.map((g) => (
+          <button key={g ?? 0} type="button" onClick={() => setGroupF(g ?? "")} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${groupF === g ? "border-navy bg-navy text-white" : "border-line bg-white"} ${g === null ? "text-bad" : ""}`}>
+            {groupName(g)}{(groupSales.get(g) ?? 0) > 0 && <span className="ml-1 font-normal opacity-80">₹{f2(groupSales.get(g) ?? 0)}</span>}
+          </button>
+        ))}
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find item…" className={`${inputCls} sm:ml-auto sm:w-44!`} />
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -212,7 +235,7 @@ export function ClosingForm({
               const bad = c.closingQty < 0;
               return (
                 <tr key={r.productId} className={`border-t border-line ${bad ? "bg-red-50" : ""}`}>
-                  <td className="min-w-[160px] px-2 py-1.5 font-medium">
+                  <td className="min-w-[160px] px-2 py-1.5 font-medium" title={groupName(r.groupId)}>
                     {r.productName} <span className="text-mute">{r.unit}</span>
                     {r.adjQty !== 0 && <div className="text-xs text-mute">adjusted {fq(r.adjQty)}</div>}
                   </td>
@@ -293,8 +316,8 @@ export function ClosingForm({
       </div>
       {missing.length > 0 && (
         <div className="flex flex-wrap items-end gap-2">
-          <div className="w-64">
-            <ProductPicker products={missing} value={addPid} onChange={setAddPid} />
+          <div className="w-full sm:w-[28rem]">
+            <ProductPicker products={missing} value={addPid} onChange={setAddPid} groups={groups} />
           </div>
           <button
             type="button"
@@ -305,7 +328,7 @@ export function ClosingForm({
               if (!p) return;
               setRows((rs) => [
                 ...rs,
-                { productId: p.id, productName: p.name, unit: p.unit, openingQty: 0, openingValue: 0, inQty: 0, inValue: 0, avgCost: 0, adjQty: 0, mode: defaultMode, retail: { qty: "", value: "" }, wholesale: { qty: "", value: "" } },
+                { productId: p.id, groupId: p.groupId, productName: p.name, unit: p.unit, openingQty: 0, openingValue: 0, inQty: 0, inValue: 0, avgCost: 0, adjQty: 0, mode: defaultMode, retail: { qty: "", value: "" }, wholesale: { qty: "", value: "" } },
               ]);
               setAddPid("");
             }}

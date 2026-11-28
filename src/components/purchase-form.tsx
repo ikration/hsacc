@@ -71,7 +71,7 @@ export function PurchaseForm({
     note,
     paidAmount: paid || "0",
     accountId: accountId || null,
-    lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, qty: l.qty, amount: l.amount || "0" })),
+    lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, groupId: products.find((p) => p.id === l.productId)?.groupId ?? null, qty: l.qty, amount: l.amount || "0" })),
   });
 
   return (
@@ -112,8 +112,8 @@ export function PurchaseForm({
           {lines.map((l) => {
             const avg = n(l.qty) ? n(l.amount) / n(l.qty) : 0;
             return (
-              <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                <Field label="Product" className="col-span-2 sm:col-span-1">
+              <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                <Field label="Group and item" className="col-span-2 sm:col-span-1">
                   <ProductPicker products={products} value={l.productId} onChange={(id) => set(l.key, { productId: id })} />
                 </Field>
                 <Field label={`Qty${unit(l.productId) ? " (" + unit(l.productId) + ")" : ""}`}>

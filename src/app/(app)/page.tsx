@@ -10,16 +10,19 @@ const TYPE = { PURCHASE: ["Purchase", "/purchases"], RECEIPT: ["Receipt", "/mone
 
 export default async function Dashboard() {
   const today = todayStr();
-  const [tv, month, accts, parties, stock, recent, open, counts] = await Promise.all([
+  const ms = monthStart(today);
+  const fromD = addDays(today, -13) < ms ? addDays(today, -13) : ms;
+  const [tv, days, accts, parties, stock, recent, open, counts] = await Promise.all([
     closingView(today),
-    dailySummary(monthStart(today), today),
+    dailySummary(fromD, today),
     accountBalances(),
     partyBalances(),
     stockPosition(today),
-    db.voucher.findMany({ orderBy: { id: "desc" }, take: 8, include: { party: true } }),
+    db.voucher.findMany({ orderBy: { id: "desc" }, take: 8, include: { party: { select: { name: true } } } }),
     db.dayClosing.findMany({ where: { status: "OPEN", date: { lt: new Date(today + "T00:00:00Z") } }, orderBy: { date: "asc" }, take: 5 }),
     Promise.all([db.product.count(), db.party.count(), db.account.count()]),
   ]);
+  const month = days.filter((r) => r.date >= ms);
   const m = month.reduce((a, r) => ({ sales: a.sales.plus(r.sales), profit: a.profit.plus(r.profit), purchases: a.purchases.plus(r.purchases), expenses: a.expenses.plus(r.expenses) }), { sales: D(0), profit: D(0), purchases: D(0), expenses: D(0) });
   const cash = accts.filter((a) => a.account.type === "CASH").reduce((x, a) => x.plus(a.balance), D(0));
   const bank = accts.filter((a) => a.account.type !== "CASH").reduce((x, a) => x.plus(a.balance), D(0));
@@ -29,7 +32,7 @@ export default async function Dashboard() {
   const sumB = (xs: typeof parties) => xs.reduce((a, p) => a.plus(p.balance.abs()), D(0));
   const low = stock.filter((s) => s.low || s.negative);
   const stockValue = stock.reduce((a, s) => a.plus(s.value), D(0));
-  const last7 = (await dailySummary(addDays(today, -13), today)).filter((r) => r.sales.gt(0)).slice(0, 7).reverse();
+  const last7 = days.filter((r) => r.date >= addDays(today, -13)).filter((r) => r.sales.gt(0)).slice(0, 7).reverse();
   const max = last7.reduce((a, r) => (r.sales.gt(a) ? r.sales : a), D(1));
 
   return (

@@ -1,6 +1,9 @@
 // Report tables shared by the Reports screen and the Excel export, so both always agree.
 import { db } from "./db";
-import { dailySummary, stockPosition, partyBalances, stockDays, partyStatement, accountBook } from "./ledger";
+import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook } from "./ledger";
+import { groupReport, type Period } from "./group-reports";
+import { ensureStock } from "./stock";
+import { Prisma } from "@prisma/client";
 import { D, Decimal, ZERO } from "./num";
 import { marginPct, markupPct } from "./costing";
 import { fmtDate } from "./dates";
@@ -11,17 +14,52 @@ export type Report = { title: string; columns: Col[]; rows: Record<string, strin
 const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 
 export const REPORTS = {
+  groups: "Group-wise",
   daily: "Daily sales & profit",
   monthly: "Monthly summary",
-  products: "Profit by product",
+  products: "Profit by item",
   stock: "Stock & valuation",
   outstanding: "Outstanding balances",
   expenses: "Expenses by category",
 } as const;
 export type ReportKey = keyof typeof REPORTS;
 
-export async function buildReport(key: string, p: { from: string; to: string; party?: number; account?: number }): Promise<Report> {
+export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period };
+
+export async function buildReport(key: string, p: ReportParams): Promise<Report> {
   switch (key) {
+    case "groups": {
+      const period = p.period ?? "total";
+      const { byItem, rows } = await groupReport({ from: p.from, to: p.to, groupId: p.group, productId: p.item, period });
+      const t = (k: "openingValue" | "purchaseValue" | "otherInValue" | "sales" | "cost" | "profit" | "closingValue") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
+      const showOther = rows.some((r) => !r.otherInValue.isZero());
+      const columns: Col[] = [
+        ...(period !== "total" ? [{ key: "period", label: period === "day" ? "Date" : period === "month" ? "Month" : "Year", kind: (period === "day" ? "date" : "text") as Col["kind"] }] : []),
+        { key: "name", label: byItem ? "Item" : "Group" },
+        ...(byItem ? [] : [{ key: "items", label: "Items", kind: "qty" as const }]),
+        { key: "openingQty", label: "Opening qty", kind: "qty" },
+        { key: "openingValue", label: "Opening value", kind: "money" },
+        { key: "purchaseQty", label: "Purchase qty", kind: "qty" },
+        { key: "purchaseValue", label: "Purchase value", kind: "money" },
+        ...(showOther ? [{ key: "otherInValue", label: "Opening entry / adj. value", kind: "money" as const }] : []),
+        { key: "soldQty", label: "Sales qty", kind: "qty" },
+        { key: "sales", label: "Sales value", kind: "money" },
+        { key: "cost", label: "Cost of goods sold", kind: "money" },
+        { key: "profit", label: "Gross profit", kind: "money" },
+        { key: "margin", label: "Margin %", kind: "pct" },
+        { key: "closingQty", label: "Closing qty", kind: "qty" },
+        { key: "closingValue", label: "Closing value", kind: "money" },
+      ];
+      return {
+        title: `${byItem ? "Item-wise" : "Group-wise"} ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
+        columns,
+        rows: rows.map((r) => ({ ...r, margin: pct(r.margin), _key: r.key })),
+        total:
+          period === "total"
+            ? { name: "Total", openingValue: t("openingValue"), purchaseValue: t("purchaseValue"), otherInValue: t("otherInValue"), sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))), closingValue: t("closingValue") }
+            : { name: "Total", purchaseValue: t("purchaseValue"), sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))) },
+      };
+    }
     case "daily": {
       const rows = await dailySummary(p.from, p.to);
       const t = (k: keyof (typeof rows)[number]) => rows.reduce((a, r) => a.plus(r[k] as Decimal), ZERO);
@@ -71,21 +109,24 @@ export async function buildReport(key: string, p: { from: string; to: string; pa
       };
     }
     case "products": {
-      const [days, products] = await Promise.all([stockDays(), db.product.findMany({ include: { group: true } })]);
-      const rows = products
-        .map((pr) => {
-          const ds = (days.get(pr.id) ?? []).filter((d) => d.date >= p.from && d.date <= p.to);
-          const s = (f: (d: (typeof ds)[number]) => Decimal) => ds.reduce((a, d) => a.plus(f(d)), ZERO);
-          const sales = s((d) => d.sales), cost = s((d) => d.costOfSales), profit = s((d) => d.profit);
-          return { product: pr.name, group: pr.group?.name ?? "", purchasedQty: s((d) => d.inQty), purchased: s((d) => d.inValue), soldQty: s((d) => d.soldQty), sales, cost, profit, margin: pct(marginPct(profit, sales)), markup: pct(markupPct(profit, cost)) };
+      await ensureStock();
+      const gf = p.group ? Prisma.sql`AND pr."groupId" = ${p.group}` : Prisma.empty;
+      const agg = await db.$queryRaw<{ product: string; grp: string | null; inQty: Prisma.Decimal; inValue: Prisma.Decimal; soldQty: Prisma.Decimal; sales: Prisma.Decimal; cost: Prisma.Decimal }[]>`
+        SELECT pr."name" AS product, g."name" AS grp, SUM(s."inQty") AS "inQty", SUM(s."inValue") AS "inValue", SUM(s."soldQty") AS "soldQty", SUM(s."sales") AS sales, SUM(s."costOfSales") AS cost
+        FROM "StockDay" s JOIN "Product" pr ON pr."id" = s."productId" LEFT JOIN "ProductGroup" g ON g."id" = pr."groupId"
+        WHERE s."date" BETWEEN ${p.from}::date AND ${p.to}::date ${gf}
+        GROUP BY pr."name", g."name" HAVING SUM(s."soldQty") <> 0 OR SUM(s."inQty") <> 0`;
+      const rows = agg
+        .map((x) => {
+          const sales = D(x.sales), cost = D(x.cost), profit = sales.minus(cost);
+          return { product: x.product, group: x.grp ?? "", purchasedQty: D(x.inQty), purchased: D(x.inValue), soldQty: D(x.soldQty), sales, cost, profit, margin: pct(marginPct(profit, sales)), markup: pct(markupPct(profit, cost)) };
         })
-        .filter((r) => !r.soldQty.isZero() || !r.purchasedQty.isZero())
         .sort((a, b) => b.profit.cmp(a.profit));
       const t = (k: "sales" | "cost" | "profit" | "purchased") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
       return {
-        title: `Profit by product ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        title: `Profit by item ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
-          { key: "product", label: "Product" }, { key: "group", label: "Group" },
+          { key: "product", label: "Item" }, { key: "group", label: "Group" },
           { key: "purchasedQty", label: "Bought qty", kind: "qty" }, { key: "purchased", label: "Bought ₹", kind: "money" },
           { key: "soldQty", label: "Sold qty", kind: "qty" }, { key: "sales", label: "Sales", kind: "money" }, { key: "cost", label: "Cost", kind: "money" },
           { key: "profit", label: "Profit", kind: "money" }, { key: "margin", label: "Margin %", kind: "pct" }, { key: "markup", label: "Markup %", kind: "pct" },
@@ -95,7 +136,7 @@ export async function buildReport(key: string, p: { from: string; to: string; pa
       };
     }
     case "stock": {
-      const rows = (await stockPosition(p.to)).filter((r) => !r.qty.isZero() || r.product.active);
+      const rows = (await stockPosition(p.to, undefined, { groupId: p.group })).filter((r) => !r.qty.isZero() || r.product.active);
       return {
         title: `Stock as at ${fmtDate(p.to)}`,
         columns: [{ key: "product", label: "Product" }, { key: "group", label: "Group" }, { key: "unit", label: "Unit" }, { key: "qty", label: "Qty", kind: "qty" }, { key: "avg", label: "Avg cost", kind: "money" }, { key: "value", label: "Value", kind: "money" }, { key: "flag", label: "" }],

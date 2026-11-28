@@ -4,7 +4,10 @@ import { PageHead, LinkButton, Table, Empty } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { PrintButton } from "@/components/print-button";
 import { fmtMoney, fmtQty, Decimal } from "@/lib/num";
-import { todayStr, monthStart, isDateStr, fmtDate } from "@/lib/dates";
+import { todayStr, monthStart, isDateStr, fmtDate, addDays } from "@/lib/dates";
+import { db } from "@/lib/db";
+import { inputCls } from "@/components/ui";
+import type { Period } from "@/lib/group-reports";
 
 
 function cell(c: Col, v: unknown) {
@@ -18,29 +21,101 @@ function cell(c: Col, v: unknown) {
 
 export default async function Reports({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
-  const tab = sp.tab && sp.tab in REPORTS ? sp.tab : "daily";
+  const tab = sp.tab && sp.tab in REPORTS ? sp.tab : "groups";
   const defFrom = tab === "monthly" ? todayStr().slice(0, 4) + "-01-01" : monthStart(todayStr());
   const from = isDateStr(sp.from) ? sp.from : defFrom;
   const to = isDateStr(sp.to) ? sp.to : todayStr();
-  const rep = await buildReport(tab, { from, to });
+  const group = Number(sp.group) || undefined;
+  const item = Number(sp.item) || undefined;
+  const period: Period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
+  const usesGroup = tab === "groups" || tab === "products" || tab === "stock";
+  const [groups, items] = await Promise.all([
+    usesGroup ? db.productGroup.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
+    // only the chosen group's items, never the full list
+    tab === "groups" && group ? db.product.findMany({ where: { groupId: group }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
+  ]);
+  let rep: Awaited<ReturnType<typeof buildReport>>;
+  let error = "";
+  try {
+    rep = await buildReport(tab, { from, to, group, item, period });
+  } catch (e) {
+    error = e instanceof Error ? e.message : "Could not build the report";
+    rep = { title: "", columns: [], rows: [] };
+  }
+  const qs = (extra: Record<string, string | number | undefined>) =>
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+  const today = todayStr();
+  const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
   return (
     <>
-      <PageHead title="Reports" actions={<><LinkButton href={`/api/export?report=${tab}&from=${from}&to=${to}`}>Excel</LinkButton><PrintButton /></>} />
+      <PageHead title="Reports" actions={<><LinkButton href={`/api/export?report=${tab}&${exportQs}`}>Excel</LinkButton><PrintButton /></>} />
       <div className="no-print mb-3 flex flex-wrap gap-1">
         {Object.entries(REPORTS).map(([k, label]) => (
           <Link key={k} href={`/reports?tab=${k}`} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>{label}</Link>
         ))}
       </div>
-      <Filters from={from} to={to} hideSearch extra={<input type="hidden" name="tab" value={tab} />} />
+      {tab === "groups" && (
+        <div className="no-print mb-2 flex flex-wrap gap-3 text-sm">
+          <span className="text-mute">Quick:</span>
+          <Link className="text-navy" href={qs({ from: today, to: today, period: undefined })}>Today</Link>
+          <Link className="text-navy" href={qs({ from: addDays(today, -1), to: addDays(today, -1), period: undefined })}>Yesterday</Link>
+          <Link className="text-navy" href={qs({ from: monthStart(today), to: today, period: undefined })}>This month</Link>
+          <Link className="text-navy" href={qs({ from: monthStart(today), to: today, period: "day" })}>This month by day</Link>
+          <Link className="text-navy" href={qs({ from: today.slice(0, 4) + "-01-01", to: today, period: "month" })}>This year by month</Link>
+        </div>
+      )}
+      <Filters
+        from={from}
+        to={to}
+        hideSearch
+        extra={
+          <>
+            <input type="hidden" name="tab" value={tab} />
+            {usesGroup && (
+              <label className="flex flex-col text-[13px] text-mute">Group
+                <select name="group" defaultValue={group ?? ""} className={`${inputCls} mt-1 w-40!`}>
+                  <option value="">All groups</option>
+                  {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+              </label>
+            )}
+            {tab === "groups" && group && (
+              <label className="flex flex-col text-[13px] text-mute">Item
+                <select name="item" defaultValue={item ?? ""} className={`${inputCls} mt-1 w-44!`}>
+                  <option value="">All items in group</option>
+                  {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              </label>
+            )}
+            {tab === "groups" && (
+              <label className="flex flex-col text-[13px] text-mute">Show
+                <select name="period" defaultValue={period} className={`${inputCls} mt-1 w-36!`}>
+                  <option value="total">Period total</option>
+                  <option value="day">Daily</option>
+                  <option value="month">Monthly</option>
+                  <option value="year">Yearly</option>
+                </select>
+              </label>
+            )}
+          </>
+        }
+      />
+      {tab === "groups" && group && (
+        <div className="no-print mb-2 text-sm">
+          <Link className="text-navy" href={qs({ group: undefined, item: undefined })}>← All groups</Link>
+          {item && <> · <Link className="text-navy" href={qs({ item: undefined })}>All items in {groups.find((g) => g.id === group)?.name}</Link></>}
+        </div>
+      )}
+      {error && <Empty>{error}</Empty>}
       <h2 className="mb-2 font-semibold">{rep.title}</h2>
-      {rep.rows.length === 0 ? <Empty>Nothing in this period.</Empty> : (
+      {error ? null : rep.rows.length === 0 ? <Empty>Nothing in this period.</Empty> : (
         <Table
           head={<tr>{rep.columns.map((c) => <th key={c.key} className={`px-3 py-2 font-medium ${right(c) ? "text-right" : ""}`}>{c.label}</th>)}</tr>}
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && tab === "daily" ? <Link className="text-navy" href={`/closing/${r[c.key]}`}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/closing/${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}

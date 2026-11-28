@@ -5,6 +5,7 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { closingView, snapshotOf } from "../src/lib/ledger";
+import { rebuildAllStock } from "../src/lib/stock";
 
 const db = new PrismaClient();
 const D = (s: string) => new Date(s + "T00:00:00Z");
@@ -24,14 +25,29 @@ async function main() {
   for (const name of ["Rent", "Salary", "Electricity", "Transport", "Tea & food", "Miscellaneous"]) await db.expenseCategory.create({ data: { name } });
 
   const grp = async (name: string) => (await db.productGroup.upsert({ where: { name }, create: { name }, update: {} })).id;
-  const P = async (name: string, group: string, unit: string, low = 0) => (await db.product.create({ data: { name, groupId: await grp(group), unit, lowStockQty: low } })).id;
+  const gid = new Map<number, number>();
+  const P = async (name: string, group: string, unit: string, low = 0) => {
+    const p = await db.product.create({ data: { name, groupId: await grp(group), unit, lowStockQty: low } });
+    gid.set(p.id, p.groupId!);
+    return p.id;
+  };
   const khaad = await P("Khaad med", "Khaad", "dzn", 20);
   const net = await P("Net bag large", "Net", "dzn", 10);
   const filter = await P("Filter med", "Filter", "pcs", 100);
   const duffle = await P("Duffle bag 18in", "Bags", "pcs", 10);
   const bags = await P("Bags assorted", "Bags", "pcs", 20);
   const dhaari = await P("Dhaari", "Dhaari", "pcs", 10);
-  const hood = await P("Hood jumbo", "Hood", "pcs", 5);
+  const hood = await P("Hood jumbo", "Bags", "pcs", 5);
+  // groups and items named in the shop's purchase chat (Nov 2026)
+  await P("Pitto bag", "Bags", "pcs", 5);
+  await P("Tracking bag", "Bags", "pcs", 5);
+  await P("China fashion folding", "Bags", "pcs");
+  await P("Khaad maal", "Khaad", "dzn");
+  await P("Filter sada med", "Filter", "pcs");
+  await P("Tiffin", "Tiffin", "pcs", 20);
+  await P("Denim pkt", "Denim", "pcs");
+  await P("Vimal", "Undergarments", "pcs");
+  await P("Rajshree", "Undergarments", "pcs");
 
   const party = async (name: string, type: "CUSTOMER" | "SUPPLIER", town: string, ob = 0) => (await db.party.create({ data: { name, type, town, openingBalance: ob } })).id;
   const pradeep = await party("Pradeep bhai Jhole", "SUPPLIER", "Indore", -48870);
@@ -53,7 +69,7 @@ async function main() {
       lines: { create: [
         { productId: khaad, qty: 60, amount: 5400 }, { productId: net, qty: 40, amount: 5600 }, { productId: filter, qty: 400, amount: 32000 },
         { productId: duffle, qty: 30, amount: 6600 }, { productId: bags, qty: 120, amount: 30000 }, { productId: dhaari, qty: 20, amount: 1400 }, { productId: hood, qty: 8, amount: 1600 },
-      ] },
+      ].map((l) => ({ ...l, groupId: gid.get(l.productId) })) },
     },
   });
   const purchase = async (date: string, partyId: number | null, paid: number, lines: [number, number, number][], note: string) =>
@@ -61,7 +77,7 @@ async function main() {
       data: {
         number: num("P"), type: "PURCHASE", date: D(date), partyId, accountId: paid ? cash.id : null, paidAmount: paid,
         amount: lines.reduce((a, l) => a + l[2], 0), note, createdById: owner.id,
-        lines: { create: lines.map(([productId, qty, amount]) => ({ productId, qty, amount })) },
+        lines: { create: lines.map(([productId, qty, amount]) => ({ productId, groupId: gid.get(productId), qty, amount })) },
       },
     });
   await purchase("2026-11-23", sadik, 5140, [[dhaari, 75, 5140]], "76×40 + 60×35");
@@ -86,10 +102,11 @@ async function main() {
     const c = await db.dayClosing.create({
       data: {
         date: D(date),
-        saleLines: { create: lines.map(([productId, channel, qty, inputMode, inputValue]) => ({ productId, channel, qty, inputMode, inputValue })) },
+        saleLines: { create: lines.map(([productId, channel, qty, inputMode, inputValue]) => ({ productId, groupId: gid.get(productId), channel, qty, inputMode, inputValue })) },
         credits: { create: credit.map(([partyId, amount]) => ({ partyId, amount })) },
       },
     });
+    await rebuildAllStock(); // demo data is inserted directly, so recalculate stored stock
     const v = await closingView(date, db);
     const due = v.totals.all.sales.minus(credit.reduce((a, x) => a + x[1], 0));
     const upiPart = due.times(0.3).toDecimalPlaces(0);
@@ -100,6 +117,7 @@ async function main() {
   await day("2026-11-24", [[bags, "RETAIL", 10, "SALES", 3300], [filter, "WHOLESALE", 50, "MARKUP_PCT", 18], [net, "RETAIL", 4, "SALES", 1580], [hood, "RETAIL", 3, "SALES", 900]], [], true);
   await day("2026-11-25", [[bags, "RETAIL", 14, "SALES", 4210], [filter, "WHOLESALE", 160, "MARKUP_PCT", 15], [khaad, "WHOLESALE", 40, "SALES", 6150], [dhaari, "RETAIL", 12, "SALES", 1300]], [[royal, 6150]], false);
 
+  await rebuildAllStock();
   console.log("Demo data added. Log in as owner / owner1234 or staff / staff1234.");
 }
 

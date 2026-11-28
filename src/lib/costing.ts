@@ -57,8 +57,11 @@ export function salesFromInput(mode: InputModeT, input: Decimal, cost: Decimal):
 export const marginPct = (profit: Decimal, sales: Decimal) => (sales.isZero() ? null : profit.div(sales).times(100));
 export const markupPct = (profit: Decimal, cost: Decimal) => (cost.isZero() ? null : profit.div(cost).times(100));
 
-/** Runs all events of one product in date order and returns one row per date that has events. */
-export function runProduct(events: StockEvent[]): ProductDay[] {
+export type StartState = { qty: Decimal; value: Decimal; lastAvg: Decimal };
+
+/** Runs all events of one product in date order and returns one row per date that has events.
+ *  `start` lets a recalculation begin part-way through history (from the last stored day). */
+export function runProduct(events: StockEvent[], start?: StartState): ProductDay[] {
   const byDate = new Map<string, StockEvent[]>();
   for (const e of events) {
     const list = byDate.get(e.date) ?? [];
@@ -67,9 +70,9 @@ export function runProduct(events: StockEvent[]): ProductDay[] {
   }
   const dates = [...byDate.keys()].sort();
   const out: ProductDay[] = [];
-  let q = ZERO;
-  let v = ZERO;
-  let lastAvg = ZERO;
+  let q = start?.qty ?? ZERO;
+  let v = start?.value ?? ZERO;
+  let lastAvg = start?.lastAvg ?? ZERO;
 
   for (const date of dates) {
     const evs = byDate.get(date)!;

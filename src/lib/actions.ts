@@ -14,6 +14,7 @@ import { nextNumber, isDateLocked, closingView, snapshotOf } from "./ledger";
 import { D, money } from "./num";
 import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
+import { refreshStock, ensureStock } from "./stock";
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
@@ -53,6 +54,27 @@ async function assertEditable(user: CurrentUser, date: string) {
   if (date < addDays(todayStr(), -days)) throw new Error(`Staff can change entries from the last ${days} days only. Ask the owner.`);
 }
 
+type TxC = Prisma.TransactionClient;
+
+/**
+ * Every bought, sold or adjusted item must belong to a group, and the group chosen on screen must match.
+ * Returns each line's group, which is stored on the line so later group changes don't rewrite history.
+ */
+async function classify(tx: TxC | typeof db, lines: { productId: number; groupId?: number | null }[]) {
+  const ids = [...new Set(lines.map((l) => l.productId))];
+  const ps = await tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, groupId: true, group: { select: { name: true } } } });
+  const by = new Map(ps.map((p) => [p.id, p]));
+  return lines.map((l) => {
+    const p = by.get(l.productId);
+    if (!p) throw new Error("An item on this entry no longer exists.");
+    if (!p.groupId) throw new Error(`"${p.name}" has no group. Set its group in Stock → Items first.`);
+    if (l.groupId && l.groupId !== p.groupId) throw new Error(`"${p.name}" belongs to group ${p.group?.name}, not the group chosen.`);
+    return p.groupId;
+  });
+}
+
+const minDate = (...ds: string[]) => ds.sort()[0];
+
 // ---------- Auth ----------
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -91,35 +113,155 @@ export async function setupOwnerAction(_: FormState, fd: FormData): Promise<Form
 // ---------- Masters ----------
 
 export async function saveProduct(_: FormState, fd: FormData): Promise<FormState> {
+  let id: number;
   try {
     const user = await requireUser();
     const d = z
       .object({
         id: optId,
         name: z.string().trim().min(1, "Name is required").max(100),
-        groupName: optStr,
+        code: optStr,
+        groupId: z.preprocess((v) => (v === "" ? undefined : v), idS.optional()),
         unit: z.string().trim().min(1).max(10),
         lowStockQty: qtyS.nonnegative(),
         active: z.preprocess((v) => v === "on" || v === "true", z.boolean()),
       })
       .parse(Object.fromEntries(fd));
-    const group = d.groupName ? await db.productGroup.upsert({ where: { name: d.groupName }, create: { name: d.groupName }, update: {} }) : null;
-    const data = { name: d.name, unit: d.unit, lowStockQty: d.lowStockQty, active: d.active, groupId: group?.id ?? null };
-    await db.$transaction(async (tx) => {
+    if (!d.groupId) throw new Error("Choose the item's group.");
+    const name = d.name.replace(/\s+/g, " ");
+    const code = d.code ? d.code.toUpperCase() : null;
+    id = await db.$transaction(async (tx) => {
+      const group = await tx.productGroup.findUnique({ where: { id: d.groupId } });
+      if (!group) throw new Error("That group no longer exists.");
+      const dup = await tx.product.findFirst({
+        where: { id: d.id ? { not: d.id } : undefined, OR: [{ name: { equals: name, mode: "insensitive" } }, ...(code ? [{ code: { equals: code, mode: "insensitive" as const } }] : [])] },
+        select: { name: true, code: true },
+      });
+      if (dup) throw new Error(dup.name.toLowerCase() === name.toLowerCase() ? `An item called "${dup.name}" already exists.` : `Code ${code} is already used by "${dup.name}".`);
+      const data = { name, code, unit: d.unit, lowStockQty: d.lowStockQty, active: d.active, groupId: group.id };
       if (d.id) {
         const before = await tx.product.findUniqueOrThrow({ where: { id: d.id } });
         await tx.product.update({ where: { id: d.id }, data });
-        await audit(tx, user, "product", d.id, "edit", `Product ${d.name} updated`, before, data);
+        if (before.groupId !== group.id) {
+          // Old entries keep the group they were saved with; this row records when the item moved.
+          await tx.productGroupChange.create({ data: { productId: d.id, fromGroupId: before.groupId, toGroupId: group.id, effectiveDate: toDate(todayStr()), userId: user.id } });
+        }
+        await audit(tx, user, "product", d.id, "edit", `Item ${name} updated${before.groupId !== group.id ? ` (group → ${group.name})` : ""}`, before, data);
+        return d.id;
+      }
+      const p = await tx.product.create({ data });
+      await audit(tx, user, "product", p.id, "create", `Item ${name} added to ${group.name}`, undefined, data);
+      return p.id;
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  redirect(`/stock/products/${id}?saved=1`);
+}
+
+export async function saveGroup(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireUser();
+    const d = z
+      .object({ id: optId, name: z.string().trim().min(1, "Group name is required").max(60), active: z.preprocess((v) => v === undefined || v === "on" || v === "true", z.boolean()) })
+      .parse(Object.fromEntries(fd));
+    const name = d.name.replace(/\s+/g, " ");
+    await db.$transaction(async (tx) => {
+      const dup = await tx.productGroup.findFirst({ where: { name: { equals: name, mode: "insensitive" }, id: d.id ? { not: d.id } : undefined } });
+      if (dup) throw new Error(`Group "${dup.name}" already exists.`);
+      if (d.id) {
+        const before = await tx.productGroup.findUniqueOrThrow({ where: { id: d.id } });
+        if (!d.active && (await tx.product.count({ where: { groupId: d.id, active: true } })) > 0) throw new Error("Move or deactivate this group's active items first.");
+        await tx.productGroup.update({ where: { id: d.id }, data: { name, active: d.active } });
+        await audit(tx, user, "group", d.id, "edit", `Group ${before.name} updated${before.name !== name ? ` → ${name}` : ""}`, before, { name, active: d.active });
       } else {
-        const p = await tx.product.create({ data });
-        await audit(tx, user, "product", p.id, "create", `Product ${d.name} added`, undefined, data);
+        const g = await tx.productGroup.create({ data: { name } });
+        await audit(tx, user, "group", g.id, "create", `Group ${name} added`);
       }
     });
   } catch (e) {
     return { error: msg(e) };
   }
   refresh();
-  redirect("/stock");
+  return { ok: "Group saved." };
+}
+
+/** Sets the group of several items at once (used to fix items that have no group). */
+export async function assignGroups(_: FormState, fd: FormData): Promise<FormState> {
+  let n = 0;
+  try {
+    const user = await requireUser();
+    const rows = z.array(z.object({ productId: idS, groupId: idS })).parse(parseJson(fd));
+    if (!rows.length) throw new Error("Choose a group for at least one item.");
+    await db.$transaction(async (tx) => {
+      const groups = new Map((await tx.productGroup.findMany({ select: { id: true, name: true } })).map((g) => [g.id, g.name]));
+      for (const r of rows) {
+        if (!groups.has(r.groupId)) throw new Error("A chosen group no longer exists.");
+        const before = await tx.product.findUniqueOrThrow({ where: { id: r.productId }, select: { id: true, name: true, groupId: true } });
+        if (before.groupId === r.groupId) continue;
+        await tx.product.update({ where: { id: r.productId }, data: { groupId: r.groupId } });
+        await tx.productGroupChange.create({ data: { productId: r.productId, fromGroupId: before.groupId, toGroupId: r.groupId, effectiveDate: toDate(todayStr()), userId: user.id } });
+        // Entries saved while the item had no group get this group, since they had none to keep.
+        await tx.voucherLine.updateMany({ where: { productId: r.productId, groupId: null }, data: { groupId: r.groupId } });
+        await tx.saleLine.updateMany({ where: { productId: r.productId, groupId: null }, data: { groupId: r.groupId } });
+        await audit(tx, user, "product", r.productId, "edit", `Item ${before.name} put in group ${groups.get(r.groupId)}`, before, r);
+        n++;
+      }
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  return { ok: `${n} item${n === 1 ? "" : "s"} updated.` };
+}
+
+/** Adds many items at once from rows pasted from Excel: name, group, unit, code. Existing names are skipped. */
+export async function importItems(_: FormState, fd: FormData): Promise<FormState> {
+  let added = 0;
+  const skipped: string[] = [];
+  try {
+    const user = await requireOwner();
+    const text = z.string().max(200000).parse(fd.get("rows") ?? "");
+    const rows = text
+      .split(/\r?\n/)
+      .map((l) => l.split(/\t|,|;/).map((c) => c.trim()))
+      .filter((c) => c[0] && !/^item|^name/i.test(c[0]));
+    if (!rows.length) throw new Error("Paste at least one row: item name, group, unit, code.");
+    if (rows.length > 2000) throw new Error("Import at most 2,000 items at a time.");
+    for (const r of rows) if (!r[1]) throw new Error(`"${r[0]}" has no group. Every item needs a group.`);
+    await db.$transaction(
+      async (tx) => {
+        const groups = new Map((await tx.productGroup.findMany()).map((g) => [g.name.toLowerCase(), g.id]));
+        const names = new Set((await tx.product.findMany({ select: { name: true } })).map((p) => p.name.toLowerCase()));
+        const codes = new Set((await tx.product.findMany({ where: { code: { not: null } }, select: { code: true } })).map((p) => p.code!.toLowerCase()));
+        for (const [rawName, rawGroup, unit, rawCode] of rows) {
+          const name = rawName.replace(/\s+/g, " ").slice(0, 100);
+          const code = rawCode ? rawCode.toUpperCase().slice(0, 30) : null;
+          if (names.has(name.toLowerCase()) || (code && codes.has(code.toLowerCase()))) {
+            skipped.push(name);
+            continue;
+          }
+          const gName = rawGroup.replace(/\s+/g, " ").slice(0, 60);
+          let gid = groups.get(gName.toLowerCase());
+          if (!gid) {
+            gid = (await tx.productGroup.create({ data: { name: gName } })).id;
+            groups.set(gName.toLowerCase(), gid);
+          }
+          await tx.product.create({ data: { name, code, groupId: gid, unit: (unit || "pcs").slice(0, 10) } });
+          names.add(name.toLowerCase());
+          if (code) codes.add(code.toLowerCase());
+          added++;
+        }
+        await audit(tx, user, "product", 0, "create", `${added} items imported${skipped.length ? `, ${skipped.length} already existed` : ""}`);
+      },
+      { timeout: 60000 },
+    );
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  return { ok: `${added} item${added === 1 ? "" : "s"} added.` + (skipped.length ? ` Skipped (already exist): ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : "") };
 }
 
 export async function saveParty(_: FormState, fd: FormData): Promise<FormState> {
@@ -261,7 +403,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
 
 // ---------- Vouchers ----------
 
-const lineS = z.object({ productId: idS, qty: qtyS, amount: amountS.optional().default(0), reason: optStr });
+const lineS = z.object({ productId: idS, groupId: optId.optional(), qty: qtyS, amount: amountS.optional().default(0), reason: optStr });
 
 const purchaseS = z.object({
   id: optId,
@@ -286,6 +428,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
     if (paid.gt(0) && !d.accountId) throw new Error("Choose where the money was paid from.");
     if (paid.lt(total) && !d.partyId) throw new Error("An unpaid purchase needs a supplier, so it can go on their account.");
     await assertUnlocked(d.date, "The purchase date");
+    await ensureStock();
     const data = {
       type: "PURCHASE" as VoucherType,
       date: toDate(d.date),
@@ -296,7 +439,8 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
       billNo: d.billNo ?? null,
       note: d.note ?? null,
     };
-    const lines = d.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), amount: money(D(l.amount)).toString() }));
+    const groupIds = await classify(db, d.lines);
+    const lines = d.lines.map((l, i) => ({ productId: l.productId, groupId: groupIds[i], qty: String(l.qty), amount: money(D(l.amount)).toString() }));
 
     id = await db.$transaction(async (tx) => {
       if (d.id) {
@@ -306,6 +450,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
         await assertEditable(user, fromDate(before.date));
         await tx.voucherLine.deleteMany({ where: { voucherId: d.id } });
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, lines: { create: lines } } });
+        await refreshStock(tx, [...before.lines.map((l) => l.productId), ...lines.map((l) => l.productId)], minDate(fromDate(before.date), d.date));
         await audit(tx, user, "voucher", d.id, "edit", `${before.number} purchase edited`, before, { ...data, lines });
         return d.id;
       }
@@ -315,6 +460,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
       }
       const number = await nextNumber(tx, "PURCHASE");
       const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, lines: { create: lines } } });
+      await refreshStock(tx, lines.map((l) => l.productId), d.date);
       await audit(tx, user, "voucher", v.id, "create", `${number} purchase ${total.toFixed(2)}`, undefined, { ...data, lines });
       return v.id;
     });
@@ -404,8 +550,11 @@ export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormSt
       if (d.type === "OPENING_STOCK" && D(l.qty).isNegative()) throw new Error("Opening quantity must be positive.");
     }
     await assertUnlocked(d.date, "The adjustment date");
-    const lines = d.lines.map((l) => ({
+    await ensureStock();
+    const groupIds = await classify(db, d.lines);
+    const lines = d.lines.map((l, i) => ({
       productId: l.productId,
+      groupId: groupIds[i],
       qty: String(l.qty),
       amount: d.type === "OPENING_STOCK" ? money(D(l.amount)).toString() : "0",
       reason: l.reason ?? null,
@@ -419,6 +568,7 @@ export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormSt
         await assertEditable(user, fromDate(before.date));
         await tx.voucherLine.deleteMany({ where: { voucherId: d.id } });
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, lines: { create: lines } } });
+        await refreshStock(tx, [...before.lines.map((l) => l.productId), ...lines.map((l) => l.productId)], minDate(fromDate(before.date), d.date));
         await audit(tx, user, "voucher", d.id, "edit", `${before.number} edited`, before, { ...data, lines });
         return d.id;
       }
@@ -428,6 +578,7 @@ export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormSt
       }
       const number = await nextNumber(tx, d.type);
       const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, lines: { create: lines } } });
+      await refreshStock(tx, lines.map((l) => l.productId), d.date);
       await audit(tx, user, "voucher", v.id, "create", `${number} ${d.type === "OPENING_STOCK" ? "opening stock" : "stock adjustment"}`, undefined, { ...data, lines });
       return v.id;
     });
@@ -443,12 +594,14 @@ export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormSta
     const user = await requireUser();
     const id = idS.parse(fd.get("id"));
     const reason = z.string().trim().min(3, "Give a reason for cancelling").max(300).parse(fd.get("reason"));
+    await ensureStock();
     await db.$transaction(async (tx) => {
-      const v = await tx.voucher.findUniqueOrThrow({ where: { id } });
+      const v = await tx.voucher.findUniqueOrThrow({ where: { id }, include: { lines: { select: { productId: true } } } });
       if (v.status === "CANCELLED") throw new Error("Already cancelled.");
       if (user.role !== "OWNER") throw new Error("Only the owner can cancel entries.");
       if (["PURCHASE", "ADJUSTMENT", "OPENING_STOCK"].includes(v.type)) await assertUnlocked(fromDate(v.date), "This entry's date");
       await tx.voucher.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason, updatedById: user.id } });
+      if (v.lines.length) await refreshStock(tx, v.lines.map((l) => l.productId), fromDate(v.date));
       await audit(tx, user, "voucher", id, "cancel", `${v.number} cancelled: ${reason}`, v);
     });
   } catch (e) {
@@ -467,6 +620,7 @@ const closingS = z.object({
   lines: z.array(
     z.object({
       productId: idS,
+      groupId: optId.optional(),
       channel: z.enum(["RETAIL", "WHOLESALE"]),
       qty: qtyS.positive("Sold qty must be more than zero"),
       inputMode: z.enum(["SALES", "PROFIT", "MARGIN_PCT", "MARKUP_PCT"]),
@@ -482,6 +636,8 @@ async function writeClosing(user: CurrentUser, d: z.infer<typeof closingS>) {
     if (l.inputMode === "MARGIN_PCT" && l.inputValue >= 100) throw new Error("Margin % must be below 100.");
     if (l.inputMode === "SALES" && l.inputValue < 0) throw new Error("Sales amount can't be negative.");
   }
+  await ensureStock();
+  const groupIds = await classify(db, d.lines);
   await db.$transaction(async (tx) => {
     let c = await tx.dayClosing.findUnique({ where: { date: toDate(d.date) } });
     if (c?.status === "CLOSED") throw new Error("This day is closed. The owner must reopen it to make changes.");
@@ -499,12 +655,13 @@ async function writeClosing(user: CurrentUser, d: z.infer<typeof closingS>) {
         holiday: d.holiday,
         note: d.note ?? null,
         saleLines: {
-          create: d.lines.map((l) => ({ productId: l.productId, channel: l.channel, qty: String(l.qty), inputMode: l.inputMode, inputValue: String(l.inputValue) })),
+          create: d.lines.map((l, i) => ({ productId: l.productId, groupId: groupIds[i], channel: l.channel, qty: String(l.qty), inputMode: l.inputMode, inputValue: String(l.inputValue) })),
         },
         receipts: { create: d.receipts.filter((r) => r.amount > 0).map((r) => ({ accountId: r.accountId, amount: money(D(r.amount)).toString() })) },
         credits: { create: d.credits.map((r) => ({ partyId: r.partyId, amount: money(D(r.amount)).toString() })) },
       },
     });
+    await refreshStock(tx, [...(before?.saleLines ?? []).map((l) => l.productId), ...d.lines.map((l) => l.productId)], d.date);
     await audit(tx, user, "day", c.id, "edit", `Day ${d.date} saved (${d.lines.length} sale lines)`, before, d);
   });
 }
