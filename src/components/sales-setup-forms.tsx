@@ -2,6 +2,7 @@
 import { ActionForm, Submit } from "./forms";
 import { saveNarration, saveLedger, saveGroupCount, deleteGroupCount } from "@/lib/actions";
 import { Field, inputCls, btnGhost } from "./ui";
+import { SearchSelectField } from "./search-select";
 
 type Opt = { id: number; name: string };
 const grid = "grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto]";
@@ -10,10 +11,7 @@ function GroupChannel({ groups, groupId, channel }: { groups: Opt[]; groupId?: n
   return (
     <>
       <Field label="Group (optional)">
-        <select name="groupId" defaultValue={groupId ?? ""} className={inputCls}>
-          <option value="">Any group</option>
-          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select>
+        <SearchSelectField name="groupId" defaultValue={groupId ?? null} options={groups} emptyLabel="Any group" placeholder="Any group" ariaLabel="Group" add={{ kind: "group", label: "group" }} />
       </Field>
       <Field label="Used for">
         <select name="channel" defaultValue={channel ?? ""} className={inputCls}>
@@ -58,10 +56,7 @@ export function GroupCountForm({ groups, today }: { groups: Opt[]; today: string
   return (
     <ActionForm action={saveGroupCount} resetOnOk className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)_auto]">
       <Field label="Group">
-        <select name="groupId" required className={inputCls} defaultValue="">
-          <option value="" disabled>Choose…</option>
-          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-        </select>
+        <SearchSelectField name="groupId" options={groups} required placeholder="Search group…" ariaLabel="Group" />
       </Field>
       <Field label="Counted on"><input type="date" name="date" defaultValue={today} max={today} required className={inputCls} /></Field>
       <Field label="Stock value ₹ (at cost)"><input name="value" inputMode="decimal" required className={`${inputCls} text-right`} /></Field>

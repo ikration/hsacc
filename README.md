@@ -68,7 +68,7 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 
 Build: GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push that changes `mobile/` and puts it on the `android-latest` release. Locally: `cd mobile && npm ci && npm run android`, then open `mobile/android` in Android Studio. `VITE_API_URL` sets the server (default `https://hsacc.vercel.app`).
 
-For Google Play and stable updates, add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; the workflow then builds a signed release APK and an `.aab` for Play. Without them it builds a debug-signed APK for testing.
+For Google Play and stable updates, add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; the workflow then builds a signed release APK and an `.aab` for Play. Without them it builds a test APK signed with the fixed test key in `mobile/android/app/test-signing.keystore`, so each test build installs over the previous one (only for testing; Play needs the release key).
 
 ## Local development
 

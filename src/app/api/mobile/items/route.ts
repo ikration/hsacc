@@ -22,7 +22,7 @@ export const GET = withUser(async (req) => {
       groupId: groupId ?? { not: null },
       AND: words.map((w) => ({ OR: [{ name: { contains: w, mode: "insensitive" as const } }, { code: { contains: w, mode: "insensitive" as const } }] })),
     },
-    select: { id: true, name: true, code: true, unit: true, groupId: true, group: { select: { name: true } } },
+    select: { id: true, name: true, code: true, unit: true, groupId: true, purchasePrice: true, salePrice: true, group: { select: { name: true } } },
     orderBy: { name: "asc" },
     take: 50,
   });
@@ -48,7 +48,8 @@ export const GET = withUser(async (req) => {
         groupId: p.groupId!,
         group: p.group?.name ?? "",
         stock: ps ? num(ps.qty) : 0,
-        lastRate: Math.round((rate.get(p.id) ?? 0) * 100) / 100,
+        // last price used, or the price typed when the item was added
+        lastRate: Math.round((rate.get(p.id) || num(forType === "SALE" ? p.salePrice : p.purchasePrice)) * 100) / 100,
       };
     }),
   };

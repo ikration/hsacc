@@ -81,7 +81,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         </p>
       )}
       <h2 className="mb-2 mt-6 font-semibold">Edit item</h2>
-      <ProductForm groups={allGroups} p={{ id: p.id, name: p.name, code: p.code ?? "", groupId: p.groupId, unit: p.unit, lowStockQty: D(p.lowStockQty).toString(), active: p.active }} />
+      <ProductForm groups={allGroups} p={{ id: p.id, name: p.name, code: p.code ?? "", groupId: p.groupId, unit: p.unit, lowStockQty: D(p.lowStockQty).toString(), purchasePrice: p.purchasePrice?.toString() ?? "", salePrice: p.salePrice?.toString() ?? "", active: p.active }} />
       <History entity="product" entityId={p.id} />
     </>
   );

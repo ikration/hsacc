@@ -3,6 +3,8 @@ import { useActionState, useMemo, useState } from "react";
 import { saveValueSale } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
+import { GroupsProvider, SearchSelect, useCreated, useMerged, type QuickRecord } from "./search-select";
+import { useGroups } from "./product-picker";
 
 type Opt = { id: number; name: string };
 type Acc = { id: number; name: string; type: string };
@@ -26,8 +28,11 @@ export type ValueSaleInitial = {
   credit: string;
 };
 
-export function ValueSaleForm({ groups, items, narrations, customers, accounts, initial }: { groups: Opt[]; items: ItemOpt[]; narrations: NarrationOpt[]; customers: Opt[]; accounts: Acc[]; initial: ValueSaleInitial }) {
+export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, customers, accounts, initial }: { groups: Opt[]; items: ItemOpt[]; narrations: NarrationOpt[]; customers: Opt[]; accounts: Acc[]; initial: ValueSaleInitial }) {
   const [state, action, busy] = useActionState(saveValueSale, undefined);
+  const groups = useGroups(groupsIn);
+  const narrations = useMerged("narration", narrIn, (r) => ({ id: r.id, text: r.name, channel: r.channel ?? null, groupId: r.groupId ?? null }));
+  const newItems = useCreated("item");
   const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
   const ch = initial.channel;
@@ -56,8 +61,8 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
   };
   const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const setGroup = (l: Line, g: number | "") => set(l.key, { groupId: g });
-  const setItem = (l: Line, name: string) => {
-    const it = items.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+  const setItem = (l: Line, name: string, rec?: QuickRecord) => {
+    const it = rec ? { unit: rec.unit ?? "", rate: rec.salePrice ?? null, groupId: rec.groupId ?? null } : items.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
     const patch: Partial<Line> = { item: name };
     if (it) {
       if (!l.unit) patch.unit = it.unit;
@@ -66,6 +71,31 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
     }
     set(l.key, patch);
   };
+  // Item list: names from stock and earlier sales use negative ids (their place in the list);
+  // items added with "+ Add" on this page keep their real (positive) id.
+  const itemValue = (l: Line): number | "" => {
+    const t = l.item.trim().toLowerCase();
+    if (!t) return "";
+    const i = items.findIndex((x) => x.name.toLowerCase() === t);
+    if (i >= 0) return -(i + 1);
+    return newItems.find((x) => x.name.toLowerCase() === t)?.id ?? "";
+  };
+  const itemOpts = (l: Line) => {
+    const out: { id: number; name: string; hint?: string }[] = [];
+    items.forEach((x, i) => (l.groupId === "" || x.groupId === l.groupId) && out.push({ id: -(i + 1), name: x.name, hint: x.unit || undefined }));
+    // an item typed on an older entry that's no longer in the list still shows
+    if (l.item.trim() && itemValue(l) === "") out.unshift({ id: -1e9, name: l.item.trim() });
+    return out;
+  };
+  const pickItem = (l: Line, id: number | "") => {
+    if (id === "") return set(l.key, { item: "" });
+    if (id === -1e9) return;
+    if (id < 0) return setItem(l, items[-id - 1].name);
+    const r = newItems.find((x) => x.id === id);
+    if (r) setItem(l, r.name, r);
+  };
+  const addNarration = (text: string) => setNote((v) => (v.trim() ? `${v.trim()}, ${text}` : text));
+
   const changeBasis = (b: Basis) => {
     // keep the same cost when switching how it's typed
     setLines((ls) =>
@@ -108,6 +138,7 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
   const cashAcc = accounts.find((a) => a.type === "CASH");
 
   return (
+    <GroupsProvider groups={groups}>
     <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
@@ -116,12 +147,17 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
         </Field>
         <Field label={wholesale ? "Customer (required)" : "Customer (only if some is on credit)"} className="sm:col-span-2">
-          <select value={partyId} onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : "")} className={inputCls} required={wholesale} autoFocus={wholesale}>
-            <option value="">{wholesale ? "Choose customer…" : "Walk-in / counter"}</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
+          <SearchSelect
+            options={customers}
+            value={partyId}
+            onChange={setPartyId}
+            emptyLabel={wholesale ? undefined : "Walk-in / counter"}
+            placeholder={wholesale ? "Search customer…" : "Walk-in / counter (type to search)"}
+            required={wholesale}
+            autoFocus={wholesale}
+            ariaLabel="Customer"
+            add={{ kind: "customer", label: "customer" }}
+          />
         </Field>
       </div>
 
@@ -143,19 +179,22 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
             const t = totalOf(l);
             const p = c === null ? null : r2(t - c);
             const auto = !!(l.qty.trim() && l.rate.trim());
-            const its = items.filter((x) => l.groupId === "" || x.groupId === l.groupId);
             return (
               <div key={l.key} className="border-b border-line pb-2 last:border-0">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.6fr)_minmax(0,0.55fr)_minmax(0,0.75fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_1.5rem] lg:items-start">
                   <Field label={`Group${i === 0 ? " *" : ""}`}>
-                    <select value={l.groupId} onChange={(e) => setGroup(l, e.target.value ? Number(e.target.value) : "")} className={`${inputCls} ${l.groupId === "" ? "text-mute" : ""}`} autoFocus={!wholesale && i === 0 && !initial.id}>
-                      <option value="">Group…</option>
-                      {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                    </select>
+                    <SearchSelect options={groups} value={l.groupId} onChange={(g) => setGroup(l, g)} placeholder="Group…" ariaLabel="Group" autoFocus={!wholesale && i === 0 && !initial.id} add={{ kind: "group", label: "group" }} />
                   </Field>
                   <Field label="Item (optional)" className="sm:col-span-2 lg:col-span-1">
-                    <input list={`items-${l.key}`} value={l.item} onChange={(e) => setItem(l, e.target.value)} placeholder="Pick or type" className={inputCls} />
-                    <datalist id={`items-${l.key}`}>{its.map((x) => <option key={x.name} value={x.name} />)}</datalist>
+                    <SearchSelect
+                      options={itemOpts(l)}
+                      value={itemValue(l) === "" && l.item.trim() ? -1e9 : itemValue(l)}
+                      onChange={(id) => pickItem(l, id)}
+                      emptyLabel="(no item)"
+                      placeholder="Search item…"
+                      ariaLabel="Item"
+                      add={{ kind: "item", label: "item", defaults: l.groupId === "" ? undefined : { groupId: l.groupId }, onAdded: (r) => r.groupId && setItem({ ...l, groupId: l.groupId }, r.name, r) }}
+                    />
                   </Field>
                   <Field label="Qty">
                     <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
@@ -231,11 +270,24 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
         <Field label="Narration (optional, for the whole entry)">
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="Write the narration here, e.g. Khaad maal, Saify Mhow…" className={`${inputCls} min-h-20 py-2`} />
         </Field>
+        <div className="mt-2 max-w-md">
+          <SearchSelect
+            options={myNarr.map((x) => ({ id: x.id, name: x.text }))}
+            value=""
+            onChange={(id) => {
+              const x = myNarr.find((y) => y.id === id);
+              if (x) addNarration(x.text);
+            }}
+            placeholder="Search saved narrations to add…"
+            ariaLabel="Saved narration"
+            add={{ kind: "narration", label: "narration", defaults: { channel: ch }, onAdded: (r) => !myNarr.some((y) => y.id === r.id) && addNarration(r.name) }}
+          />
+        </div>
         {myNarr.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[12px] text-mute">Saved:</span>
             {myNarr.slice(0, 12).map((x) => (
-              <button key={x.id} type="button" onClick={() => setNote((v) => (v.trim() ? `${v.trim()}, ${x.text}` : x.text))} className="rounded-full border border-line px-2 py-0.5 text-[12px]">
+              <button key={x.id} type="button" onClick={() => addNarration(x.text)} className="rounded-full border border-line px-2 py-0.5 text-[12px]">
                 {x.text}
               </button>
             ))}
@@ -265,5 +317,6 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
         <Submit busy={busy}>{initial.id ? "Save changes" : wholesale ? "Save wholesale sale" : "Save retail sales"}</Submit>
       </div>
     </form>
+    </GroupsProvider>
   );
 }

@@ -3,6 +3,8 @@ import { useActionState, useState } from "react";
 import { ActionForm, Submit, FormMessage } from "./forms";
 import { saveGroup, assignGroups, importItems } from "@/lib/actions";
 import { Field, inputCls, btnGhost } from "./ui";
+import { SearchSelect } from "./search-select";
+import { useGroups } from "./product-picker";
 
 export function GroupForm({ g }: { g?: { id: number; name: string; active: boolean } }) {
   return (
@@ -22,6 +24,7 @@ export function GroupForm({ g }: { g?: { id: number; name: string; active: boole
 export function AssignForm({ items, groups }: { items: { id: number; name: string; unit: string }[]; groups: { id: number; name: string }[] }) {
   const [state, action] = useActionState(assignGroups, undefined);
   const [sel, setSel] = useState<Record<number, string>>({});
+  const groupList = useGroups(groups);
   const [all, setAll] = useState("");
   const rows = Object.entries(sel).filter(([, g]) => g).map(([p, g]) => ({ productId: Number(p), groupId: Number(g) }));
   return (
@@ -30,10 +33,14 @@ export function AssignForm({ items, groups }: { items: { id: number; name: strin
       <FormMessage state={state} />
       <div className="flex flex-wrap items-end gap-2 rounded-xl border border-line bg-white p-3">
         <Field label="Put all items below in" className="w-56">
-          <select value={all} onChange={(e) => (setAll(e.target.value), setSel(Object.fromEntries(items.map((i) => [i.id, e.target.value]))))} className={inputCls}>
-            <option value="">Choose…</option>
-            {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>
+          <SearchSelect
+            options={groupList}
+            value={all === "" ? "" : Number(all)}
+            onChange={(g) => (setAll(String(g)), setSel(Object.fromEntries(items.map((i) => [i.id, String(g)]))))}
+            placeholder="Search group…"
+            ariaLabel="Group for all"
+            add={{ kind: "group", label: "group" }}
+          />
         </Field>
         <Submit>Save groups ({rows.length})</Submit>
       </div>
@@ -41,10 +48,15 @@ export function AssignForm({ items, groups }: { items: { id: number; name: strin
         {items.map((i) => (
           <div key={i.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="min-w-0 truncate font-medium">{i.name} <span className="font-normal text-mute">{i.unit}</span></span>
-            <select aria-label={`Group for ${i.name}`} value={sel[i.id] ?? ""} onChange={(e) => setSel((s) => ({ ...s, [i.id]: e.target.value }))} className={`${inputCls} w-48!`}>
-              <option value="">Group…</option>
-              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </select>
+            <SearchSelect
+              className="w-52 shrink-0"
+              ariaLabel={`Group for ${i.name}`}
+              options={groupList}
+              value={sel[i.id] ? Number(sel[i.id]) : ""}
+              onChange={(g) => setSel((s) => ({ ...s, [i.id]: String(g) }))}
+              placeholder="Group…"
+              add={{ kind: "group", label: "group" }}
+            />
           </div>
         ))}
       </div>

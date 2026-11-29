@@ -8,6 +8,7 @@ import { todayStr, monthStart, isDateStr, fmtDate, addDays } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { inputCls } from "@/components/ui";
 import type { Period } from "@/lib/group-reports";
+import { SearchSelectField } from "@/components/search-select";
 
 
 function cell(c: Col, v: unknown) {
@@ -76,18 +77,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
             <input type="hidden" name="tab" value={tab} />
             {usesGroup && (
               <label className="flex flex-col text-[13px] text-mute">Group
-                <select name="group" defaultValue={group ?? ""} className={`${inputCls} mt-1 w-40!`}>
-                  <option value="">All groups</option>
-                  {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                </select>
+                <SearchSelectField name="group" defaultValue={group ? Number(group) : null} options={groups.map((g) => ({ id: g.id, name: g.name }))} emptyLabel="All groups" placeholder="All groups" className="mt-1 w-44" ariaLabel="Group" />
               </label>
             )}
             {tab === "groups" && group && (
               <label className="flex flex-col text-[13px] text-mute">Item
-                <select name="item" defaultValue={item ?? ""} className={`${inputCls} mt-1 w-44!`}>
-                  <option value="">All items in group</option>
-                  {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-                </select>
+                <SearchSelectField name="item" defaultValue={item ? Number(item) : null} options={items.map((i) => ({ id: i.id, name: i.name }))} emptyLabel="All items in group" placeholder="All items" className="mt-1 w-48" ariaLabel="Item" />
               </label>
             )}
             {usesChannel && (

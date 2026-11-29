@@ -25,6 +25,8 @@ const posAmountS = z.coerce.number().finite().positive("Amount must be more than
 const qtyS = z.coerce.number().finite().max(1e9);
 const idS = z.coerce.number().int().positive();
 const optId = z.preprocess((v) => (v === "" || v === null || v === undefined ? null : v), idS.nullable());
+/** Optional price: blank means not set. */
+const priceS = z.preprocess((v) => (v === undefined || v === null || (typeof v === "string" && v.trim() === "") ? null : typeof v === "string" ? v.replace(/,/g, "") : v), z.coerce.number().finite().nonnegative("Price can't be below zero").max(1e10).nullable());
 const optStr = z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? null : v), z.string().trim().max(500).nullable().optional());
 
 function parseJson(fd: FormData) {
@@ -126,6 +128,8 @@ export async function saveProduct(_: FormState, fd: FormData): Promise<FormState
         groupId: z.preprocess((v) => (v === "" ? undefined : v), idS.optional()),
         unit: z.string().trim().min(1).max(10),
         lowStockQty: qtyS.nonnegative(),
+        purchasePrice: priceS,
+        salePrice: priceS,
         active: z.preprocess((v) => v === "on" || v === "true", z.boolean()),
       })
       .parse(Object.fromEntries(fd));
@@ -140,7 +144,7 @@ export async function saveProduct(_: FormState, fd: FormData): Promise<FormState
         select: { name: true, code: true },
       });
       if (dup) throw new Error(dup.name.toLowerCase() === name.toLowerCase() ? `An item called "${dup.name}" already exists.` : `Code ${code} is already used by "${dup.name}".`);
-      const data = { name, code, unit: d.unit, lowStockQty: d.lowStockQty, active: d.active, groupId: group.id };
+      const data = { name, code, unit: d.unit, lowStockQty: d.lowStockQty, purchasePrice: d.purchasePrice, salePrice: d.salePrice, active: d.active, groupId: group.id };
       if (d.id) {
         const before = await tx.product.findUniqueOrThrow({ where: { id: d.id } });
         await tx.product.update({ where: { id: d.id }, data });

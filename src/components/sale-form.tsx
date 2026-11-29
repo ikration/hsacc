@@ -3,7 +3,8 @@ import { useActionState, useState } from "react";
 import { saveSale } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
-import { ProductPicker, type ProductOpt, type GroupOpt } from "./product-picker";
+import { ProductPicker, findProduct, type ProductOpt, type GroupOpt } from "./product-picker";
+import { SearchSelect } from "./search-select";
 
 type Opt = { id: number; name: string };
 type Acc = { id: number; name: string; type: string };
@@ -39,7 +40,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [typed, setTyped] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   // "cash"/"bank": the whole total is received there and follows the total as items change
   const [mode, setMode] = useState<"cash" | "bank" | "credit" | "split">(initial.id ? "split" : wholesale ? "split" : "cash");
-  const prod = (pid: number | "") => products.find((p) => p.id === pid);
+  const prod = (pid: number | "") => findProduct(products, pid);
 
   const set = (key: number, patch: Partial<Line>) =>
     setLines((ls) =>
@@ -99,12 +100,16 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
         </Field>
         <Field label={wholesale ? "Customer (required)" : "Customer (only for credit)"} className="sm:col-span-2">
-          <select value={partyId} onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : "")} className={inputCls} required={wholesale}>
-            <option value="">{wholesale ? "Choose customer…" : "Walk-in customer"}</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
+          <SearchSelect
+            options={customers}
+            value={partyId}
+            onChange={setPartyId}
+            emptyLabel={wholesale ? undefined : "Walk-in customer"}
+            placeholder={wholesale ? "Search customer…" : "Walk-in customer (type to search)"}
+            required={wholesale}
+            ariaLabel="Customer"
+            add={{ kind: "customer", label: "customer" }}
+          />
         </Field>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Party } from "./api";
 import { money } from "./format";
 import { Empty, Sheet, Spinner, useDebounced } from "./ui";
+import { AddRow, nameKey, partyFromRec, QuickAddSheet, type QuickRec } from "./quick";
 
 export type Kind = "CUSTOMER" | "SUPPLIER";
 
@@ -20,6 +21,7 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
   const dq = useDebounced(q.trim(), 250);
   const [rows, setRows] = useState<Party[] | null>(null);
   const [err, setErr] = useState("");
+  const [adding, setAdding] = useState<string | null>(null);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -44,6 +46,21 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
     setQ("");
   };
   const who = kind === "CUSTOMER" ? "customer" : "supplier";
+  const exact = !!rows?.some((p) => nameKey(p.name) === nameKey(q));
+  /** After "+ Add": select the new one (or the existing one the user chose), then close the list. */
+  const added = async (r: QuickRec) => {
+    setAdding(null);
+    cache.clear();
+    let p = r.balance !== undefined ? partyFromRec(r) : null;
+    if (!p) {
+      // picked an existing name from "similar names": fetch it for its balance
+      p = await api<{ parties: Party[] }>(`/parties?kind=${kind}&q=${encodeURIComponent(r.name)}`)
+        .then((x) => x.parties.find((y) => y.id === r.id) ?? null)
+        .catch(() => null);
+      p ??= partyFromRec(r);
+    }
+    pick(p);
+  };
 
   return (
     <>
@@ -69,7 +86,7 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
           )}
           {err && <div className="error-box">{err}</div>}
           {!rows && !err && <Spinner />}
-          {rows && rows.length === 0 && <Empty title={`No ${who} found`} text={dq ? "Check the spelling, or add them in the portal first." : `Add ${who}s in the portal.`} />}
+          {rows && rows.length === 0 && <Empty title={`No ${who} found`} text={dq ? `Check the spelling, or add “${q.trim()}” below.` : `Tap below to add a ${who}.`} />}
           {rows?.map((p) => (
             <button type="button" key={p.id} className={"pick-row" + (value?.id === p.id ? " sel" : "")} onClick={() => pick(p)}>
               <b>{p.name}</b>
@@ -80,8 +97,10 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
               </small>
             </button>
           ))}
+          {rows && !exact && <AddRow text={q} what={who} onClick={() => setAdding(q)} />}
         </div>
       </Sheet>
+      <QuickAddSheet kind={kind === "CUSTOMER" ? "customer" : "supplier"} open={adding !== null} name={adding ?? ""} onClose={() => setAdding(null)} onDone={added} />
     </>
   );
 }

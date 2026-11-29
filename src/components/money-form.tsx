@@ -3,6 +3,7 @@ import { useActionState, useState } from "react";
 import { saveMoney } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls } from "./ui";
+import { SearchSelect } from "./search-select";
 
 type Opt = { id: number; name: string };
 type T = "RECEIPT" | "PAYMENT" | "EXPENSE" | "TRANSFER";
@@ -101,14 +102,16 @@ export function MoneyForm({
       {(type === "RECEIPT" || type === "PAYMENT") && (
         <>
           <Field label={type === "RECEIPT" ? "From customer" : "To supplier"}>
-            <select value={partyId} onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : "")} className={inputCls} required>
-              <option value="">Choose…</option>
-              {parties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <SearchSelect
+              key={type}
+              options={parties}
+              value={partyId}
+              onChange={setPartyId}
+              required
+              placeholder={type === "RECEIPT" ? "Search customer…" : "Search supplier…"}
+              ariaLabel={type === "RECEIPT" ? "Customer" : "Supplier"}
+              add={type === "RECEIPT" ? { kind: "customer", label: "customer" } : { kind: "supplier", label: "supplier" }}
+            />
           </Field>
           {partyId !== "" && (
             <div className="flex justify-between rounded-xl border border-line bg-white px-3 py-2.5 text-sm">
@@ -121,14 +124,7 @@ export function MoneyForm({
 
       {type === "EXPENSE" && (
         <Field label="Category">
-          <select value={cat} onChange={(e) => setCat(e.target.value ? Number(e.target.value) : "")} className={inputCls} required>
-            <option value="">Choose…</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect options={categories} value={cat} onChange={setCat} required placeholder="Search category…" ariaLabel="Category" add={{ kind: "category", label: "category" }} />
         </Field>
       )}
 

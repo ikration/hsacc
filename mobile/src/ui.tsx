@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cleanNum } from "./format";
 
 // ---------- Android back button: the most recently opened sheet/form handles it first ----------
@@ -29,7 +30,8 @@ export function useBack(active: boolean, handler: () => void) {
 export function Sheet({ open, title, onClose, children, footer }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   useBack(open, onClose);
   if (!open) return null;
-  return (
+  // on <body> so a sheet opened from inside another sheet (e.g. "+ Add" from the item list) sits on top of it
+  return createPortal(
     <div className="overlay" onClick={onClose}>
       <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
@@ -41,7 +43,8 @@ export function Sheet({ open, title, onClose, children, footer }: { open: boolea
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

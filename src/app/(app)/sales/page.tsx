@@ -7,6 +7,7 @@ import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts, groupOpts } from "@/lib/options";
+import { SearchSelectField } from "@/components/search-select";
 
 const PAGE = 50;
 
@@ -90,10 +91,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
               </select>
             </label>
             <label className="flex flex-col text-[13px] text-mute">Group
-              <select name="group" defaultValue={groupId ?? ""} className={`${inputCls} mt-1 w-40!`}>
-                <option value="">All</option>
-                {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-              </select>
+              <SearchSelectField name="group" defaultValue={groupId ? Number(groupId) : null} options={groups.map((g) => ({ id: g.id, name: g.name }))} emptyLabel="All" placeholder="All" className="mt-1 w-44" ariaLabel="Group" />
             </label>
             <label className="flex flex-col text-[13px] text-mute">Item / narration<input name="item" defaultValue={item} placeholder="e.g. Khaad maal" className={`${inputCls} mt-1 w-40!`} /></label>
             <label className="flex flex-col text-[13px] text-mute">Invoice no.<input name="q" defaultValue={q} placeholder="S-…" className={`${inputCls} mt-1 w-32!`} /></label>

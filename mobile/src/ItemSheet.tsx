@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Group, type Item } from "./api";
+import { AddRow, GroupSheet, itemFromRec, nameKey, QuickAddSheet, useGroups, type QuickRec } from "./quick";
 import { money, parseNum, qtyText, round2 } from "./format";
 import { Empty, NumInput, Sheet, Spinner, useDebounced } from "./ui";
 
@@ -11,8 +12,11 @@ const cache = new Map<string, Item[]>();
  * Add Item bottom sheet: group, searchable item list (searched on the server), quantity, price,
  * and the total worked out as quantity × price.
  */
-export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open: boolean; mode: "sale" | "purchase"; groups: Group[]; edit: Line | null; onSave: (l: Line) => void; onClose: () => void }) {
+export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean; mode: "sale" | "purchase"; groups?: Group[]; edit: Line | null; onSave: (l: Line) => void; onClose: () => void }) {
+  const groups = useGroups();
   const [groupId, setGroupId] = useState(0);
+  const [pickGroup, setPickGroup] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 200);
   const [rows, setRows] = useState<Item[] | null>(null);
@@ -62,6 +66,20 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
     setRate(it.lastRate > 0 ? String(it.lastRate) : "");
   };
 
+  /** After "+ Add": choose the new item (or the existing one picked from "similar names"). */
+  const added = async (r: QuickRec) => {
+    setAdding(null);
+    cache.clear();
+    if (r.groupId) return choose(itemFromRec(r, mode));
+    const found = await api<{ items: Item[] }>(`/items?for=${mode}&q=${encodeURIComponent(r.name)}`)
+      .then((x) => x.items.find((i) => i.id === r.id))
+      .catch(() => undefined);
+    if (found) choose(found);
+    else setQ(r.name);
+  };
+  const exact = !!rows?.some((it) => nameKey(it.name) === nameKey(q));
+  const group = groups.find((g) => g.id === groupId);
+
   const nQty = parseNum(qty);
   const nRate = parseNum(rate);
   const total = Number.isFinite(nQty) && Number.isFinite(nRate) ? round2(nQty * nRate) : 0;
@@ -74,6 +92,7 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
   };
 
   return (
+    <>
     <Sheet
       open={open}
       title={edit ? "Edit item" : "Add item"}
@@ -86,17 +105,13 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
         ) : undefined
       }
     >
-      <label className="field">
+      <div className="field">
         <span>Inventory group</span>
-        <select className="input" value={groupId} disabled={!!item} onChange={(e) => setGroupId(Number(e.target.value))} aria-label="Inventory group">
-          <option value={0}>All groups</option>
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </select>
-      </label>
+        <button type="button" className="input picker" disabled={!!item} onClick={() => setPickGroup(true)} aria-label="Inventory group">
+          {group ? <b>{group.name}</b> : item ? <b>{item.group}</b> : <span className="placeholder">All groups (tap to choose)</span>}
+          <span className="chev">▾</span>
+        </button>
+      </div>
 
       {!item ? (
         <>
@@ -107,7 +122,7 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
           <div className="pick-list">
             {err && <div className="error-box">{err}</div>}
             {!rows && !err && <Spinner label="Searching…" />}
-            {rows && rows.length === 0 && <Empty title="No item found" text={dq ? (groupId ? "Try fewer letters, or choose All groups." : "Try fewer letters.") : "No items in this group."} />}
+            {rows && rows.length === 0 && <Empty title="No item found" text={dq ? (groupId ? `Try fewer letters, choose All groups, or add “${q.trim()}” below.` : `Try fewer letters, or add “${q.trim()}” below.`) : "No items in this group yet."} />}
             {rows?.map((it) => (
               <button type="button" key={it.id} className="pick-row" onClick={() => choose(it)}>
                 <b>{it.name}</b>
@@ -118,6 +133,7 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
               </button>
             ))}
             {rows && rows.length >= 50 && <div className="hint">Showing the first 50. Type more of the name to narrow down.</div>}
+            {rows && !exact && <AddRow text={q} what="item" onClick={() => setAdding(q)} />}
           </div>
         </>
       ) : (
@@ -159,5 +175,17 @@ export function ItemSheet({ open, mode, groups, edit, onSave, onClose }: { open:
         </>
       )}
     </Sheet>
+    <GroupSheet
+      open={pickGroup}
+      value={groupId}
+      allLabel="All groups"
+      onClose={() => setPickGroup(false)}
+      onPick={(g) => {
+        setGroupId(g?.id ?? 0);
+        setPickGroup(false);
+      }}
+    />
+    <QuickAddSheet kind="item" open={adding !== null} name={adding ?? ""} groupId={groupId || undefined} onClose={() => setAdding(null)} onDone={added} />
+    </>
   );
 }
