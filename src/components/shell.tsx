@@ -4,6 +4,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { logoutAction } from "@/lib/actions";
+import { RoleProvider } from "./search-select";
 
 const NAV = [
   { href: "/", label: "Dashboard", match: ["/"] },
@@ -42,6 +43,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
   const more = user.role === "OWNER" ? MORE : [];
 
   return (
+    <RoleProvider role={user.role}>
     <div className="min-h-screen md:grid md:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="no-print sticky top-0 hidden h-screen flex-col gap-0.5 overflow-y-auto bg-navy p-3 text-white md:flex">
         <Link prefetch={false} href="/" className="mb-3 rounded-lg bg-white p-1.5">
@@ -117,5 +119,6 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
         </div>
       )}
     </div>
+    </RoleProvider>
   );
 }

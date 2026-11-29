@@ -3,7 +3,8 @@ import { useActionState, useMemo, useState } from "react";
 import { savePurchase } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
-import { ProductPicker, type ProductOpt } from "./product-picker";
+import { ProductPicker, findProduct, type ProductOpt } from "./product-picker";
+import { SearchSelect } from "./search-select";
 
 type Opt = { id: number; name: string };
 type Line = { key: number; productId: number | ""; qty: string; rate: string; amount: string };
@@ -49,13 +50,21 @@ export function PurchaseForm({
       ? initial.lines.map((l, i) => ({ key: i, productId: l.productId, qty: l.qty, amount: l.amount, rate: n(l.qty) ? String(r2(n(l.amount) / n(l.qty))) : "" }))
       : [{ key: 0, productId: "", qty: "", rate: "", amount: "" }],
   );
-  const unit = (pid: number | "") => products.find((p) => p.id === pid)?.unit ?? "";
+  const unit = (pid: number | "") => findProduct(products, pid)?.unit ?? "";
 
   const set = (key: number, patch: Partial<Line>) =>
     setLines((ls) =>
       ls.map((l) => {
         if (l.key !== key) return l;
         const nl = { ...l, ...patch };
+        // a new item's typed purchase price starts the rate
+        if ("productId" in patch && !nl.rate) {
+          const pp = findProduct(products, nl.productId)?.purchasePrice;
+          if (pp) {
+            nl.rate = String(pp);
+            if (mode === "bill" && n(nl.qty)) nl.amount = String(r2(n(nl.qty) * pp));
+          }
+        }
         if (mode === "bill" && ("qty" in patch || "rate" in patch)) nl.amount = String(r2(n(nl.qty) * n(nl.rate)));
         return nl;
       }),
@@ -72,7 +81,7 @@ export function PurchaseForm({
     note,
     paidAmount: paid || "0",
     accountId: accountId || null,
-    lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, groupId: products.find((p) => p.id === l.productId)?.groupId ?? null, qty: l.qty, amount: l.amount || "0" })),
+    lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, groupId: findProduct(products, l.productId)?.groupId ?? null, qty: l.qty, amount: l.amount || "0" })),
   });
 
   return (
@@ -84,14 +93,7 @@ export function PurchaseForm({
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
         </Field>
         <Field label="Supplier (needed if not fully paid)">
-          <select value={partyId} onChange={(e) => setPartyId(e.target.value ? Number(e.target.value) : "")} className={inputCls}>
-            <option value="">No supplier / several</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect options={suppliers} value={partyId} onChange={setPartyId} emptyLabel="No supplier / several" placeholder="Search supplier…" ariaLabel="Supplier" add={{ kind: "supplier", label: "supplier" }} />
         </Field>
         <Field label="Bill no. (optional)">
           <input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={inputCls} />
@@ -159,13 +161,7 @@ export function PurchaseForm({
           <input inputMode="decimal" value={paid} onChange={(e) => setPaid(e.target.value)} className={`${inputCls} text-right`} />
         </Field>
         <Field label="Paid from">
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")} className={inputCls}>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect options={accounts} value={accountId} onChange={setAccountId} placeholder="Cash or bank…" ariaLabel="Paid from" add={{ kind: "account", label: "account" }} />
         </Field>
         <div className="flex items-end">
           <button type="button" className={btnGhost} onClick={() => setPaid(String(total))}>

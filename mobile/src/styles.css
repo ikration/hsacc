@@ -210,3 +210,13 @@ small.bad { color: var(--bad) !important; }
 .boot .error-box { text-align: center; max-width: 380px; }
 .profile-logo { display: flex; justify-content: center; padding: 18px 0 10px; }
 .profile-logo img { width: min(70%, 280px); }
+
+/* "+ Add" from pickers */
+.pick-row.add-row b { color: var(--navy); }
+.pick-row.add-row { background: #f6f9fd; }
+.unit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.chip-btn { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 6px 12px; font-size: 15px; font-weight: 600; }
+.chip-btn.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.warn-box .pick-list.similar { margin: 8px -14px; }
+.warn-box .pick-row { min-height: 48px; background: #fffaf0; }
+.picker > b, .picker > .placeholder { flex: 1; min-width: 0; }

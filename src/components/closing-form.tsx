@@ -3,7 +3,8 @@ import { useActionState, useMemo, useState } from "react";
 import { saveClosing } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { inputCls, btnGhost, btnBrand } from "./ui";
-import { ProductPicker, type ProductOpt, type GroupOpt } from "./product-picker";
+import { ProductPicker, findProduct, type ProductOpt, type GroupOpt } from "./product-picker";
+import { SearchSelect } from "./search-select";
 
 type Mode = "SALES" | "PROFIT" | "MARGIN_PCT" | "MARKUP_PCT";
 export type ClosingRowIn = {
@@ -325,7 +326,7 @@ export function ClosingForm({
             className={btnGhost}
             disabled={addPid === ""}
             onClick={() => {
-              const p = products.find((x) => x.id === addPid);
+              const p = findProduct(products, addPid);
               if (!p) return;
               setRows((rs) => [
                 ...rs,
@@ -360,14 +361,15 @@ export function ClosingForm({
           <div className="mb-2 font-semibold">Wholesale on credit (goes on the customer&apos;s account)</div>
           {credits.map((c) => (
             <div key={c.key} className="mb-2 flex gap-2">
-              <select value={c.partyId} onChange={(e) => setCredits((cs) => cs.map((x) => (x.key === c.key ? { ...x, partyId: e.target.value ? Number(e.target.value) : "" } : x)))} className={inputCls}>
-                <option value="">Customer…</option>
-                {customers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect
+                className="min-w-0 flex-1"
+                options={customers}
+                value={c.partyId}
+                onChange={(id) => setCredits((cs) => cs.map((x) => (x.key === c.key ? { ...x, partyId: id } : x)))}
+                placeholder="Customer…"
+                ariaLabel="Customer"
+                add={{ kind: "customer", label: "customer" }}
+              />
               <input inputMode="decimal" value={c.amount} placeholder="Amount" onChange={(e) => setCredits((cs) => cs.map((x) => (x.key === c.key ? { ...x, amount: e.target.value } : x)))} className={`${inputCls} w-32! text-right`} />
               <button type="button" aria-label="Remove" onClick={() => setCredits((cs) => cs.filter((x) => x.key !== c.key))} className="px-2 text-mute">
                 ×

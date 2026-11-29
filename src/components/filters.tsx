@@ -1,4 +1,5 @@
 import { inputCls, btnGhost } from "./ui";
+import { SearchSelectField } from "./search-select";
 
 export function Filters({ from, to, q, parties, partyId, partyLabel = "Party", extra, hideSearch }: {
   from: string; to: string; q?: string; hideSearch?: boolean; parties?: { id: number; name: string }[]; partyId?: number; partyLabel?: string; extra?: React.ReactNode;
@@ -9,10 +10,7 @@ export function Filters({ from, to, q, parties, partyId, partyLabel = "Party", e
       <label className="flex flex-col text-[13px] text-mute">To<input type="date" name="to" defaultValue={to} className={`${inputCls} mt-1 w-40!`} /></label>
       {parties && (
         <label className="flex flex-col text-[13px] text-mute">{partyLabel}
-          <select name="party" defaultValue={partyId ?? ""} className={`${inputCls} mt-1 w-48!`}>
-            <option value="">All</option>
-            {parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          <SearchSelectField name="party" defaultValue={partyId} options={parties} emptyLabel="All" placeholder="All" className="mt-1 w-48" ariaLabel={partyLabel} />
         </label>
       )}
       {extra}

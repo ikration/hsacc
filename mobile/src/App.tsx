@@ -4,6 +4,7 @@ import { SplashScreen } from "@capacitor/splash-screen";
 import { api, clearToken, loadToken, setSignedOutHandler, type Me } from "./api";
 import { setCurrency } from "./format";
 import { Login } from "./Login";
+import { setGroups } from "./quick";
 import { VoucherTab } from "./VoucherTab";
 import { MoneyTab } from "./MoneyTab";
 import { Profile } from "./Profile";
@@ -36,6 +37,7 @@ export default function App() {
     try {
       const m = await api<Me>("/me");
       setCurrency(m.currency);
+      setGroups(m.groups);
       setMe(m);
       setState("ready");
     } catch (e) {

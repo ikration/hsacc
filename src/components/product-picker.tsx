@@ -1,121 +1,107 @@
 "use client";
-import { useMemo, useRef, useState, memo } from "react";
-import { inputCls } from "./ui";
+import { useMemo, useState, memo } from "react";
+import { GroupsProvider, SearchSelect, getCreated, useMerged, type QuickRecord, type SOpt } from "./search-select";
 
-export type ProductOpt = { id: number; name: string; code: string | null; unit: string; groupId: number | null; group: string | null; rate?: number; cost?: number; stock?: number };
+export type ProductOpt = { id: number; name: string; code: string | null; unit: string; groupId: number | null; group: string | null; rate?: number; cost?: number; stock?: number; purchasePrice?: number | null; salePrice?: number | null };
 export type GroupOpt = { id: number; name: string };
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+/** A product added from a "+ Add" popup, in the shape the forms use (its typed selling price is the starting rate). */
+export const productFromQuick = (r: QuickRecord): ProductOpt => ({
+  id: r.id,
+  name: r.name,
+  code: r.code ?? null,
+  unit: r.unit ?? "pcs",
+  groupId: r.groupId ?? null,
+  group: r.group ?? null,
+  rate: r.salePrice ?? 0,
+  cost: r.purchasePrice ?? 0,
+  stock: 0,
+  purchasePrice: r.purchasePrice ?? null,
+  salePrice: r.salePrice ?? null,
+});
+/** The items from the server plus any added on this page. Forms that look items up by id use this. */
+export const useProducts = (products: ProductOpt[]) => useMerged("item", products, productFromQuick);
+/** Finds an item by id in the server list or among those just added (safe inside state updaters). */
+export function findProduct(products: ProductOpt[], id: number | "") {
+  if (id === "") return undefined;
+  const p = products.find((x) => x.id === id);
+  if (p) return p;
+  const r = getCreated("item").find((x) => x.id === id);
+  return r ? productFromQuick(r) : undefined;
+}
+export const useGroups = (groups: GroupOpt[]) => useMerged("group", groups, (r) => ({ id: r.id, name: r.name }));
 
 /**
- * Group first, then item. Choosing a group shows only that group's items; typing searches within it
- * (or in all groups if none is chosen). Picking an item fills its group. Items without a group can't be picked.
+ * Group first, then item, both searchable. Choosing a group shows only that group's items; typing searches
+ * within it (or in all groups if none is chosen). Picking an item fills its group. Items without a group
+ * can't be picked. A name that isn't in the list can be added on the spot ("+ Add").
  */
 export const ProductPicker = memo(function ProductPicker({
-  products,
+  products: fromServer,
   value,
   onChange,
   groups,
+  noAdd,
 }: {
   products: ProductOpt[];
   value: number | "";
   onChange: (id: number | "") => void;
   groups?: GroupOpt[];
+  noAdd?: boolean;
 }) {
+  const products = useProducts(fromServer);
   const selected = value === "" ? undefined : products.find((p) => p.id === value);
   const [groupId, setGroupId] = useState<number | "">(selected?.groupId ?? "");
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
-  const [hi, setHi] = useState(0);
-  const box = useRef<HTMLDivElement>(null);
+  // follow the item when it's set from outside (e.g. after "+ Add" picks a group of its own)
+  const gid = selected?.groupId && selected.groupId !== groupId && value !== "" ? selected.groupId : groupId;
 
-  const groupList = useMemo(() => {
+  const derived = useMemo(() => {
     if (groups) return groups;
     const m = new Map<number, string>();
     for (const p of products) if (p.groupId) m.set(p.groupId, p.group ?? "");
     return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [groups, products]);
+  const groupList = useGroups(derived);
 
-  const matches = useMemo(() => {
-    const t = norm(q);
-    const inGroup = groupId === "" ? products : products.filter((p) => p.groupId === groupId);
-    const list = t ? inGroup.filter((p) => norm(p.name).includes(t) || (p.code && p.code.toLowerCase().startsWith(t))) : inGroup;
-    // names that start with the search first
-    return t ? [...list].sort((a, b) => Number(!norm(a.name).startsWith(t)) - Number(!norm(b.name).startsWith(t))).slice(0, 60) : list.slice(0, 60);
-  }, [q, groupId, products]);
-  const total = groupId === "" ? products.length : products.filter((p) => p.groupId === groupId).length;
-
-  function pick(p: ProductOpt) {
-    if (!p.groupId) return;
-    setGroupId(p.groupId);
-    setQ("");
-    setOpen(false);
-    onChange(p.id);
-  }
+  const itemOpts: SOpt[] = useMemo(
+    () =>
+      (gid === "" ? products : products.filter((p) => p.groupId === gid)).map((p) => ({
+        id: p.id,
+        name: p.name,
+        hint: [p.code, p.groupId ? (gid === "" ? p.group : p.unit) : "no group"].filter(Boolean).join(" · "),
+        disabled: !p.groupId,
+      })),
+    [products, gid],
+  );
 
   return (
-    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2" ref={box}>
-      <select
-        aria-label="Group"
-        value={groupId}
-        onChange={(e) => {
-          const g = e.target.value ? Number(e.target.value) : "";
-          setGroupId(g);
-          if (selected && selected.groupId !== g) onChange("");
-          setOpen(true);
-        }}
-        className={`${inputCls} ${groupId === "" ? "text-mute" : ""}`}
-      >
-        <option value="">Group…</option>
-        {groupList.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.name}
-          </option>
-        ))}
-      </select>
-      <div className="relative">
-        <input
-          aria-label="Item"
-          value={open ? q : selected ? selected.name : q}
-          placeholder={groupId === "" ? "Search item…" : "Item in group…"}
-          onFocus={() => {
-            setOpen(true);
-            setHi(0);
+    <GroupsProvider groups={groupList}>
+      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+        <SearchSelect
+          ariaLabel="Group"
+          options={groupList}
+          value={gid}
+          emptyLabel="All groups"
+          placeholder="Group…"
+          onChange={(g) => {
+            setGroupId(g);
+            if (selected && selected.groupId !== g) onChange("");
           }}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setOpen(true);
-            setHi(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") (e.preventDefault(), setHi((h) => Math.min(h + 1, matches.length - 1)));
-            else if (e.key === "ArrowUp") (e.preventDefault(), setHi((h) => Math.max(h - 1, 0)));
-            else if (e.key === "Enter" && open && matches[hi]) (e.preventDefault(), pick(matches[hi]));
-            else if (e.key === "Escape") setOpen(false);
-          }}
-          className={`${inputCls} ${!selected && value === "" ? "" : "font-medium"}`}
+          add={noAdd ? undefined : { kind: "group", label: "group" }}
         />
-        {open && (
-          <ul className="absolute z-30 mt-1 max-h-72 w-full min-w-56 overflow-auto rounded-lg border border-line bg-white py-1 shadow-lg">
-            {matches.length === 0 && <li className="px-3 py-2 text-sm text-mute">No item found{groupId !== "" ? " in this group" : ""}.</li>}
-            {matches.map((p, i) => (
-              <li
-                key={p.id}
-                onMouseDown={(e) => (e.preventDefault(), pick(p))}
-                className={`flex cursor-pointer items-baseline justify-between gap-2 px-3 py-2 text-sm ${i === hi ? "bg-tint" : ""} ${p.groupId ? "" : "cursor-not-allowed opacity-50"}`}
-              >
-                <span>
-                  {p.name}
-                  {p.code && <span className="ml-1 text-xs text-mute">{p.code}</span>}
-                </span>
-                <span className="shrink-0 text-xs text-mute">{p.groupId ? (groupId === "" ? p.group : p.unit) : "no group"}</span>
-              </li>
-            ))}
-            {total > matches.length && !q && <li className="px-3 py-1.5 text-xs text-mute">Type to search {total} items…</li>}
-          </ul>
-        )}
+        <SearchSelect
+          ariaLabel="Item"
+          options={itemOpts}
+          value={value}
+          placeholder={gid === "" ? "Search item…" : "Item in group…"}
+          onChange={(id) => {
+            const p = products.find((x) => x.id === id);
+            if (p?.groupId) setGroupId(p.groupId);
+            onChange(id);
+          }}
+          add={noAdd ? undefined : { kind: "item", label: "item", defaults: gid === "" ? undefined : { groupId: gid }, onAdded: (r) => r.groupId && setGroupId(r.groupId) }}
+        />
       </div>
-    </div>
+    </GroupsProvider>
   );
 });

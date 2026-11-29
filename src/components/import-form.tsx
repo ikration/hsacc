@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { unzipSync, strFromU8 } from "fflate";
 import { previewImport, runImport, type Preview, type ImportResult } from "@/lib/import-actions";
 import { btnBrand, btnGhost, inputCls, Notice, Table, th, thR, Card } from "./ui";
+import { SearchSelect } from "./search-select";
 
 type FileText = { name: string; text: string };
 const inr = (n: number) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -70,11 +71,14 @@ export function ImportForm() {
     });
 
   const accSelect = (v: string, set: (s: string) => void, allowNone: boolean) => (
-    <select value={v} onChange={(e) => set(e.target.value)} className={inputCls}>
-      {allowNone && <option value="">Don&apos;t post to cash/bank</option>}
-      {!allowNone && <option value="">Choose…</option>}
-      {p?.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-    </select>
+    <SearchSelect
+      options={p?.accounts ?? []}
+      value={v ? Number(v) : ""}
+      onChange={(id) => set(id === "" ? "" : String(id))}
+      emptyLabel={allowNone ? "Don't post to cash/bank" : undefined}
+      placeholder={allowNone ? "Don't post to cash/bank" : "Choose…"}
+      ariaLabel="Cash or bank account"
+    />
   );
 
   return (

@@ -5,11 +5,12 @@ import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGh
 import { fmtMoney, fmtQty, D, ZERO, Decimal } from "@/lib/num";
 import { todayStr, isDateStr, fmtDateLong, fmtDate } from "@/lib/dates";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
+import { SearchSelectField } from "@/components/search-select";
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
   const date = isDateStr(sp.date) ? sp.date : todayStr();
-  const groupParam = sp.group === "none" ? "none" : Number(sp.group) || undefined;
+  const groupParam = sp.group === "none" || sp.group === "-1" ? "none" : Number(sp.group) || undefined;
   const q = sp.q?.toLowerCase().trim();
   const itemView = groupParam !== undefined || !!q || sp.view === "all" || sp.show === "low";
   const [all, groups, gStock] = await Promise.all([
@@ -62,7 +63,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
       </div>
       <form className="no-print mb-3 flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-[13px] text-mute">As at<input type="date" name="date" defaultValue={date} className={`${inputCls} mt-1 w-40!`} /></label>
-        <label className="flex flex-col text-[13px] text-mute">Group<select name="group" defaultValue={sp.group ?? ""} className={`${inputCls} mt-1 w-40!`}><option value="">All groups</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}<option value="none">No group</option></select></label>
+        <label className="flex flex-col text-[13px] text-mute">Group<SearchSelectField name="group" defaultValue={groupParam === "none" ? -1 : groupParam} options={[...groups.map((g) => ({ id: g.id, name: g.name })), { id: -1, name: "No group" }]} emptyLabel="All groups" placeholder="All groups" className="mt-1 w-44" ariaLabel="Group" /></label>
         <label className="flex flex-col text-[13px] text-mute">Show<select name="show" defaultValue={sp.show ?? ""} className={`${inputCls} mt-1 w-40!`}><option value="">All</option><option value="low">Low or below zero</option></select></label>
         <label className="flex flex-col text-[13px] text-mute">Search item<input name="q" defaultValue={sp.q} placeholder="Name or code" className={`${inputCls} mt-1 w-44!`} /></label>
         <button className={btnGhost}>Show</button>

@@ -8,10 +8,11 @@ import type { ProductOpt } from "@/components/product-picker";
 export async function productOpts(includeId?: number[]): Promise<ProductOpt[]> {
   const ps = await db.product.findMany({
     where: { OR: [{ active: true }, ...(includeId?.length ? [{ id: { in: includeId } }] : [])] },
-    select: { id: true, name: true, code: true, unit: true, groupId: true, group: { select: { name: true } } },
+    select: { id: true, name: true, code: true, unit: true, groupId: true, purchasePrice: true, salePrice: true, group: { select: { name: true } } },
     orderBy: { name: "asc" },
   });
-  return ps.map((p) => ({ id: p.id, name: p.name, code: p.code, unit: p.unit, groupId: p.groupId, group: p.group?.name ?? null }));
+  const n = (v: Prisma.Decimal | null) => (v == null ? null : Number(v));
+  return ps.map((p) => ({ id: p.id, name: p.name, code: p.code, unit: p.unit, groupId: p.groupId, group: p.group?.name ?? null, purchasePrice: n(p.purchasePrice), salePrice: n(p.salePrice) }));
 }
 
 /** Items for the sale screen, with last selling price, current average cost and stock. */
@@ -27,8 +28,8 @@ export async function saleProductOpts(includeId?: number[]): Promise<ProductOpt[
   const rate = new Map(rates.map((r) => [r.productId, r.rate ? Number(r.rate) : Number(r.qty) ? Number(r.amount) / Number(r.qty) : 0]));
   return items.map((p) => {
     const ps = pos.get(p.id);
-    const cost = ps ? (ps.qty.gt(0) ? ps.value.div(ps.qty).toNumber() : ps.avgCost.toNumber()) : 0;
-    return { ...p, rate: Math.round((rate.get(p.id) ?? 0) * 100) / 100, cost: Math.round(cost * 10000) / 10000, stock: ps ? ps.qty.toNumber() : 0 };
+    const cost = ps ? (ps.qty.gt(0) ? ps.value.div(ps.qty).toNumber() : ps.avgCost.toNumber()) : (p.purchasePrice ?? 0);
+    return { ...p, rate: Math.round((rate.get(p.id) || p.salePrice || 0) * 100) / 100, cost: Math.round(cost * 10000) / 10000, stock: ps ? ps.qty.toNumber() : 0 };
   });
 }
 
@@ -61,13 +62,13 @@ export async function narrationOpts() {
 /** Item names for the value-based sale lines: stock items plus names typed on earlier sales, with the last price. */
 export async function valueItemOpts() {
   const [products, typed] = await Promise.all([
-    db.product.findMany({ where: { active: true }, select: { name: true, unit: true, groupId: true }, orderBy: { name: "asc" } }),
+    db.product.findMany({ where: { active: true }, select: { name: true, unit: true, groupId: true, salePrice: true }, orderBy: { name: "asc" } }),
     db.$queryRaw<{ item: string; unit: string | null; groupId: number; rate: Prisma.Decimal | null }[]>`
       SELECT DISTINCT ON (lower(l."item")) l."item", l."unit", l."groupId", l."rate" FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE l."item" IS NOT NULL AND v."status" = 'ACTIVE' ORDER BY lower(l."item"), v."date" DESC, l."id" DESC LIMIT 2000`,
   ]);
   const last = new Map(typed.map((t) => [t.item.toLowerCase(), t]));
-  const out = products.map((p) => ({ name: p.name, unit: last.get(p.name.toLowerCase())?.unit ?? p.unit, groupId: p.groupId, rate: last.get(p.name.toLowerCase())?.rate ? Number(last.get(p.name.toLowerCase())!.rate) : null }));
+  const out = products.map((p) => ({ name: p.name, unit: last.get(p.name.toLowerCase())?.unit ?? p.unit, groupId: p.groupId, rate: last.get(p.name.toLowerCase())?.rate ? Number(last.get(p.name.toLowerCase())!.rate) : p.salePrice != null ? Number(p.salePrice) : null }));
   const have = new Set(out.map((o) => o.name.toLowerCase()));
   for (const t of typed) if (!have.has(t.item.toLowerCase())) out.push({ name: t.item, unit: t.unit ?? "", groupId: t.groupId, rate: t.rate ? Number(t.rate) : null });
   return out;

@@ -108,6 +108,9 @@ model Product {
   group        ProductGroup?        @relation(fields: [groupId], references: [id])
   unit         String               @default("pcs")
   lowStockQty  Decimal              @default(0) @db.Decimal(12, 3)
+  // optional, typed when the item is added; pre-fills the price when there is no earlier sale/purchase
+  purchasePrice Decimal?            @db.Decimal(14, 2)
+  salePrice    Decimal?             @db.Decimal(14, 2)
   active       Boolean              @default(true)
   createdAt    DateTime             @default(now())
   lines        VoucherLine[]

@@ -3,7 +3,7 @@ import { useActionState, useState } from "react";
 import { saveAdjustment } from "@/lib/actions";
 import { FormMessage, Submit } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
-import { ProductPicker, type ProductOpt } from "./product-picker";
+import { ProductPicker, findProduct, type ProductOpt } from "./product-picker";
 
 type Mode = "ADJUSTMENT" | "COUNT" | "OPENING_STOCK";
 type Line = { key: number; productId: number | ""; qty: string; amount: string; reason: string; counted: string };
@@ -34,7 +34,7 @@ export function AdjustForm({
       : [{ key: 0, productId: "", qty: "", amount: "", reason: REASONS[0], counted: "" }],
   );
   const set = (key: number, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
-  const unit = (pid: number | "") => products.find((p) => p.id === pid)?.unit ?? "";
+  const unit = (pid: number | "") => findProduct(products, pid)?.unit ?? "";
 
   const outLines = lines
     .filter((l) => l.productId !== "")
@@ -46,7 +46,7 @@ export function AdjustForm({
       return { productId: l.productId, qty: l.qty || "0", amount: l.amount || "0", reason: mode === "OPENING_STOCK" ? "Opening stock" : l.reason };
     })
     .filter((l) => mode !== "COUNT" || Number(l.qty) !== 0)
-    .map((l) => ({ ...l, groupId: products.find((p) => p.id === l.productId)?.groupId ?? null }));
+    .map((l) => ({ ...l, groupId: findProduct(products, l.productId)?.groupId ?? null }));
 
   const payload = JSON.stringify({
     id: initial.id ?? null,
