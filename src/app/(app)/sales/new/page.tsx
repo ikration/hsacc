@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PageHead, Empty } from "@/components/ui";
 import { SaleForm } from "@/components/sale-form";
 import { ValueSaleForm } from "@/components/value-sale-form";
-import { saleProductOpts, groupOpts, partyOpts, ledgerOpts, narrationOpts } from "@/lib/options";
+import { saleProductOpts, groupOpts, partyOpts, valueItemOpts, narrationOpts } from "@/lib/options";
 import { db } from "@/lib/db";
 import { todayStr } from "@/lib/dates";
 
@@ -33,15 +33,15 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
       </>
     );
   }
-  const [ledgers, narrations] = await Promise.all([ledgerOpts(), narrationOpts()]);
+  const [itemList, narrations] = await Promise.all([valueItemOpts(), narrationOpts()]);
   return (
     <>
       <PageHead
         title={wholesale ? "Wholesale sale" : "Retail sales"}
-        sub={wholesale ? "One customer: the goods by group and narration, the value and margin, and what was received." : "The day's counter sales by group: sales value, margin, and how it was paid."}
+        sub={wholesale ? "One customer: the goods by group (item, qty and price if you want), the margin, and what was received." : "The day's counter sales by group (item, qty and price if you want), the margin, and how it was paid."}
         actions={switcher}
       />
-      <ValueSaleForm key={type} groups={groups} ledgers={ledgers} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", lines: [], payments: [], credit: "" }} />
+      <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", lines: [], payments: [], credit: "" }} />
     </>
   );
 }

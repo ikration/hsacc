@@ -160,7 +160,7 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       const raw = await salesRegister(p.from, p.to, { channel: p.channel, groupId: p.group });
       const rows = raw.map((r) => {
         const sales = D(r.sales), cost = r.cost === null ? null : D(r.cost), profit = cost === null ? null : sales.minus(cost);
-        return { date: fromDate(r.date), channel: r.channel === "WHOLESALE" ? "Wholesale" : "Retail", number: r.number ?? "", customer: r.customer ?? "", group: r.grp ?? "No group", ledger: r.ledger ?? "", narration: r.narration ?? "", sales, cost, profit, margin: profit === null ? null : pct(marginPct(profit, sales)) };
+        return { date: fromDate(r.date), channel: r.channel === "WHOLESALE" ? "Wholesale" : "Retail", number: r.number ?? "", customer: r.customer ?? "", group: r.grp ?? "No group", item: r.item ?? "", qty: r.qty === null ? null : D(r.qty), unit: r.unit ?? "", rate: r.rate === null ? null : D(r.rate), narration: r.narration ?? "", sales, cost, profit, margin: profit === null ? null : pct(marginPct(profit, sales)) };
       });
       const ts = rows.reduce((a, r) => a.plus(r.sales), ZERO), tc = rows.reduce((a, r) => a.plus(r.cost ?? ZERO), ZERO);
       return {
@@ -171,9 +171,12 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "number", label: "No." },
           { key: "customer", label: "Customer" },
           { key: "group", label: "Group" },
-          { key: "ledger", label: "Ledger" },
+          { key: "item", label: "Item" },
+          { key: "qty", label: "Qty", kind: "qty" },
+          { key: "unit", label: "Unit" },
+          { key: "rate", label: "Price", kind: "money" },
           { key: "narration", label: "Narration" },
-          { key: "sales", label: "Sales value", kind: "money" },
+          { key: "sales", label: "Total", kind: "money" },
           { key: "cost", label: "Cost", kind: "money" },
           { key: "profit", label: "Gross profit", kind: "money" },
           { key: "margin", label: "Margin %", kind: "pct" },

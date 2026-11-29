@@ -5,10 +5,10 @@ import { accountBalances, type Tx } from "./ledger";
 import { ensureStock } from "./stock";
 import { salesRegister } from "./register";
 import { addDays, toDate, fromDate } from "./dates";
-import { D, ZERO, Decimal } from "./num";
+import { D, ZERO, Decimal, fmtQty } from "./num";
 
 type Ch = "RETAIL" | "WHOLESALE";
-export type SalesRow = { customer: string; group: string; ledger: string; narration: string; sales: Decimal; cost: Decimal | null; profit: Decimal | null; received: Decimal | null; outstanding: Decimal | null };
+export type SalesRow = { customer: string; group: string; item: string; qtyPrice: string; narration: string; sales: Decimal; cost: Decimal | null; profit: Decimal | null; received: Decimal | null; outstanding: Decimal | null };
 export type ReceiptRow = { date: string; party: string; ref: string; method: "Cash" | "Bank"; account: string; amount: Decimal; remarks: string; customer: boolean };
 export type FlowSide = {
   opening: Decimal;
@@ -30,6 +30,13 @@ export type FlowSide = {
 
 export type DailyReport = Awaited<ReturnType<typeof dailyReport>>;
 
+/** "10 kg × 52" from a sale line's quantity, unit and price. */
+function qtyPrice(r: { qty: Prisma.Decimal | null; unit: string | null; rate: Prisma.Decimal | null }) {
+  if (r.qty === null) return "";
+  const q = `${fmtQty(r.qty)}${r.unit ? " " + r.unit : ""}`;
+  return r.rate === null ? q : `${q} × ${fmtQty(r.rate)}`;
+}
+
 /** Sale lines of one day and channel, as entered (value lines, item-wise sales, old closings, day totals). */
 async function salesOf(date: string, channel: Ch, tx: Tx) {
   const raw = await salesRegister(date, date, { channel }, tx);
@@ -39,7 +46,7 @@ async function salesOf(date: string, channel: Ch, tx: Tx) {
     const first = r.vid > 0 && !seen.has(r.vid);
     if (r.vid > 0) seen.add(r.vid);
     const received = first && r.vpaid !== null ? D(r.vpaid) : null;
-    return { customer: r.customer ?? (r.vid > 0 ? "Walk-in" : "–"), group: r.grp ?? "No group", ledger: r.ledger ?? "", narration: r.narration ?? "", sales, cost, profit: cost === null ? null : sales.minus(cost), received, outstanding: received !== null && r.vamount !== null ? D(r.vamount).minus(received) : null };
+    return { customer: r.customer ?? (r.vid > 0 ? "Walk-in" : "–"), group: r.grp ?? "No group", item: r.item ?? "", qtyPrice: qtyPrice(r), narration: r.narration ?? "", sales, cost, profit: cost === null ? null : sales.minus(cost), received, outstanding: received !== null && r.vamount !== null ? D(r.vamount).minus(received) : null };
   });
   const sum = (f: (r: SalesRow) => Decimal | null) => rows.reduce((a, r) => a.plus(f(r) ?? ZERO), ZERO);
   return {

@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { PageHead } from "@/components/ui";
 import { SaleForm } from "@/components/sale-form";
 import { ValueSaleForm } from "@/components/value-sale-form";
-import { saleProductOpts, groupOpts, partyOpts, ledgerOpts, narrationOpts } from "@/lib/options";
+import { saleProductOpts, groupOpts, partyOpts, valueItemOpts, narrationOpts } from "@/lib/options";
 import { fromDate } from "@/lib/dates";
 import { D } from "@/lib/num";
 
@@ -11,11 +11,11 @@ export default async function EditSale({ params }: { params: Promise<{ id: strin
   const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { lines: { orderBy: { id: "asc" } }, valueLines: { orderBy: { id: "asc" } }, payments: true } });
   if (!v || v.type !== "SALE") notFound();
   if (!v.lines.length) {
-    const [groups, customers, accounts, ledgers, narrations] = await Promise.all([
+    const [groups, customers, accounts, items, narrations] = await Promise.all([
       groupOpts(),
       partyOpts("CUSTOMER", v.partyId),
       db.account.findMany({ where: { OR: [{ active: true }, { id: { in: v.payments.map((p) => p.accountId) } }] }, select: { id: true, name: true, type: true }, orderBy: { id: "asc" } }),
-      ledgerOpts(v.valueLines.map((l) => l.ledgerId).filter((x): x is number => x !== null)),
+      valueItemOpts(),
       narrationOpts(),
     ]);
     const missing = v.valueLines.filter((l) => !groups.some((g) => g.id === l.groupId)).map((l) => l.groupId);
@@ -25,7 +25,7 @@ export default async function EditSale({ params }: { params: Promise<{ id: strin
         <PageHead title={`Edit ${v.number}`} sub="Saving replaces this sale's figures, the customer's account and cash/bank. The change is kept in the history." />
         <ValueSaleForm
           groups={allGroups}
-          ledgers={ledgers}
+          items={items}
           narrations={narrations}
           customers={customers}
           accounts={accounts}
@@ -35,7 +35,7 @@ export default async function EditSale({ params }: { params: Promise<{ id: strin
             date: fromDate(v.date),
             partyId: v.partyId,
             note: v.note ?? "",
-            lines: v.valueLines.map((l) => ({ groupId: l.groupId, ledgerId: l.ledgerId, narration: l.narration, sales: D(l.sales).toString(), cost: D(l.cost).toString() })),
+            lines: v.valueLines.map((l) => ({ groupId: l.groupId, item: l.item ?? "", qty: l.qty !== null ? D(l.qty).toString() : "", unit: l.unit ?? "", rate: l.rate !== null ? D(l.rate).toString() : "", narration: l.narration, sales: D(l.sales).toString(), cost: D(l.cost).toString() })),
             payments: v.payments.map((p) => ({ accountId: p.accountId, amount: D(p.amount).toString() })),
             credit: D(v.amount).minus(D(v.paidAmount)).toString(),
           }}

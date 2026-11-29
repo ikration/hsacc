@@ -57,3 +57,18 @@ export async function ledgerOpts(includeId?: number[]) {
 export async function narrationOpts() {
   return db.narrationTemplate.findMany({ where: { active: true }, select: { id: true, text: true, channel: true, groupId: true }, orderBy: [{ useCount: "desc" }, { text: "asc" }] });
 }
+
+/** Item names for the value-based sale lines: stock items plus names typed on earlier sales, with the last price. */
+export async function valueItemOpts() {
+  const [products, typed] = await Promise.all([
+    db.product.findMany({ where: { active: true }, select: { name: true, unit: true, groupId: true }, orderBy: { name: "asc" } }),
+    db.$queryRaw<{ item: string; unit: string | null; groupId: number; rate: Prisma.Decimal | null }[]>`
+      SELECT DISTINCT ON (lower(l."item")) l."item", l."unit", l."groupId", l."rate" FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
+      WHERE l."item" IS NOT NULL AND v."status" = 'ACTIVE' ORDER BY lower(l."item"), v."date" DESC, l."id" DESC LIMIT 2000`,
+  ]);
+  const last = new Map(typed.map((t) => [t.item.toLowerCase(), t]));
+  const out = products.map((p) => ({ name: p.name, unit: last.get(p.name.toLowerCase())?.unit ?? p.unit, groupId: p.groupId, rate: last.get(p.name.toLowerCase())?.rate ? Number(last.get(p.name.toLowerCase())!.rate) : null }));
+  const have = new Set(out.map((o) => o.name.toLowerCase()));
+  for (const t of typed) if (!have.has(t.item.toLowerCase())) out.push({ name: t.item, unit: t.unit ?? "", groupId: t.groupId, rate: t.rate ? Number(t.rate) : null });
+  return out;
+}

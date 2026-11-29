@@ -569,8 +569,11 @@ const valueSaleS = z.object({
     .array(
       z.object({
         groupId: z.preprocess((v) => (v === "" ? undefined : v), idS.optional()),
-        ledgerId: optId.optional(),
         narration: z.string().trim().max(200).default(""),
+        item: optStr,
+        qty: z.preprocess((v) => (v === "" || v === null || v === undefined ? null : v), qtyS.positive("Quantity must be more than zero").nullable()).optional(),
+        unit: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? null : v), z.string().trim().max(20).nullable()).optional(),
+        rate: z.preprocess((v) => (v === "" || v === null || v === undefined ? null : v), amountS.nullable()).optional(),
         sales: posAmountS,
         cost: amountS,
         saveTemplate: z.boolean().optional(),
@@ -594,6 +597,8 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     d.lines.forEach((l, i) => {
       if (!l.groupId) throw new Error(`Line ${i + 1}: choose the inventory group.`);
       if (D(l.cost).gt(D(l.sales))) throw new Error(`Line ${i + 1}: cost (${l.cost}) is more than the sales value (${l.sales}). Check the margin.`);
+      if (l.qty != null && l.rate != null && !money(D(l.qty).times(D(l.rate))).eq(money(D(l.sales))))
+        throw new Error(`Line ${i + 1}: quantity × price (${money(D(l.qty).times(D(l.rate))).toFixed(2)}) doesn't match the total (${money(D(l.sales)).toFixed(2)}).`);
     });
     const total = money(d.lines.reduce((a, l) => a.plus(D(l.sales)), D(0)));
     const pays = d.payments.filter((p) => p.amount > 0);
@@ -607,7 +612,19 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     await assertUnlocked(d.date, "The sale date");
     const groups = new Set((await db.productGroup.findMany({ where: { id: { in: d.lines.map((l) => l.groupId!) } }, select: { id: true } })).map((g) => g.id));
     if (d.lines.some((l) => !groups.has(l.groupId!))) throw new Error("A chosen group no longer exists.");
-    const lines = d.lines.map((l) => ({ groupId: l.groupId!, ledgerId: l.ledgerId ?? null, narration: l.narration, sales: money(D(l.sales)).toString(), cost: money(D(l.cost)).toString() }));
+    // the ledger follows Retail / Wholesale; it isn't chosen on screen
+    const ledger = await db.salesLedger.findFirst({ where: { active: true, channel: d.channel, groupId: null }, orderBy: { id: "asc" }, select: { id: true } });
+    const lines = d.lines.map((l) => ({
+      groupId: l.groupId!,
+      ledgerId: ledger?.id ?? null,
+      narration: l.narration,
+      item: l.item ?? null,
+      qty: l.qty != null ? String(l.qty) : null,
+      unit: l.unit ?? null,
+      rate: l.rate != null ? String(l.rate) : null,
+      sales: money(D(l.sales)).toString(),
+      cost: money(D(l.cost)).toString(),
+    }));
     const payments = pays.map((p) => ({ accountId: p.accountId, amount: money(D(p.amount)).toString() }));
     const data = {
       type: "SALE" as VoucherType,

@@ -119,7 +119,7 @@ function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: 
   }
   for (const r of shown) {
     r.forEach((s, i) => {
-      const z = cols[i].right ? p.sizeFor(s, colW(i), size) : size;
+      const z = p.sizeFor(s, colW(i), size);
       p.text(p.fit(s, colW(i), z), xs[i] + 4, p.y - rh + (rh - size) / 2 + 1.5, z, { right: cols[i].right ? xs[i] + cols[i].w * scale - 4 : undefined });
     });
     p.y -= rh;
@@ -148,9 +148,9 @@ function retailPage(p: Pg, d: DailyReport["retail"]) {
   const t = d.total;
   table(
     p,
-    [{ title: "Group", w: 95 }, { title: "Ledger", w: 95 }, { title: "Narration", w: 125 }, { title: "Sales value", w: 80, right: true }, { title: "Cost", w: 75, right: true }, { title: "Gross profit", w: 75, right: true }, { title: "Margin", w: 48, right: true }],
-    d.rows.map((x) => [x.group, x.ledger, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales)]),
-    d.rows.length ? ["Total", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.sales)] : null,
+    [{ title: "Group", w: 75 }, { title: "Item", w: 80 }, { title: "Qty × price", w: 85 }, { title: "Narration", w: 95 }, { title: "Sales value", w: 72, right: true }, { title: "Cost", w: 68, right: true }, { title: "Gross profit", w: 68, right: true }, { title: "Margin", w: 44, right: true }],
+    d.rows.map((x) => [x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales)]),
+    d.rows.length ? ["Total", "", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.sales)] : null,
     "No retail sales recorded for this date.",
   );
 }
@@ -159,9 +159,9 @@ function wholesalePage(p: Pg, d: DailyReport["wholesale"]) {
   const t = d.total;
   table(
     p,
-    [{ title: "Customer", w: 92 }, { title: "Group", w: 70 }, { title: "Narration", w: 100 }, { title: "Sales value", w: 70, right: true }, { title: "Cost", w: 64, right: true }, { title: "Gross profit", w: 64, right: true }, { title: "Received", w: 64, right: true }, { title: "Outstanding", w: 66, right: true }],
-    d.rows.map((x) => [x.customer, x.group, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
-    d.rows.length ? ["Total", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
+    [{ title: "Customer", w: 78 }, { title: "Group", w: 54 }, { title: "Item", w: 70 }, { title: "Qty × price", w: 66 }, { title: "Narration", w: 74 }, { title: "Sales value", w: 62, right: true }, { title: "Cost", w: 58, right: true }, { title: "Profit", w: 58, right: true }, { title: "Received", w: 58, right: true }, { title: "Due", w: 62, right: true }],
+    d.rows.map((x) => [x.customer, x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
+    d.rows.length ? ["Total", "", "", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
     "No wholesale sales recorded for this date.",
   );
 }
@@ -236,11 +236,11 @@ export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
   const pages = [0, 1, 2, 3].map(() => new Pg(doc.addPage([W, H]), f, b));
 
   // 1. Retail
-  header(pages[0], d.date, 1, "Retail Sales", "The day's retail (counter) sales as entered, by group, ledger and narration.");
+  header(pages[0], d.date, 1, "Retail Sales", "The day's retail (counter) sales as entered, by group, item and narration.");
   retailPage(pages[0], d.retail);
 
   // 2. Wholesale
-  header(pages[1], d.date, 2, "Wholesale Sales", "Each customer's goods by group and narration. Received and outstanding are per sale, shown on its first line.");
+  header(pages[1], d.date, 2, "Wholesale Sales", "Each customer's goods by group, item and narration. Received and due (outstanding) are per sale, shown on its first line.");
   wholesalePage(pages[1], d.wholesale);
 
   // 3. Receipts
