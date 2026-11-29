@@ -1,28 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type Party, type Row, type Saved } from "./api";
-import { dateText, money, newKey, parseNum, todayLocal } from "./format";
+import { cleanNum, dateText, money, newKey, parseNum, todayLocal } from "./format";
 import { AccountChips } from "./AccountChips";
 import { balanceText, PartyPicker } from "./PartyPicker";
-import { Empty, NumInput, Spinner, StatusChip, useUi } from "./ui";
+import { Empty, Spinner, StatusChip, useUi } from "./ui";
+import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
 
 /** Payment / Receipt tab: receive money from a customer or pay a supplier. */
-export function MoneyTab({ me, active }: { me: Me; active: boolean }) {
-  const [kind, setKind] = useState<Kind>("RECEIPT");
+export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?: { kind: Kind; n: number } }) {
+  const [kind, setKind] = useState<Kind>(want?.kind ?? "PAYMENT");
+  // "Receive" / "Pay" on Home, or Receipts in More, pick the side
+  const seen = useRef(want?.n ?? 0);
+  useEffect(() => {
+    if (!want || want.n === seen.current) return;
+    seen.current = want.n;
+    setKind(want.kind);
+  }, [want]);
   return (
     <div className="screen">
       <header className="bar">
-        <h1>Payment / Receipt</h1>
+        <h1>{kind === "RECEIPT" ? "Receipts" : "Payments"}</h1>
       </header>
       <div className="scroll">
         <div className="pad top">
           <div className="seg big" role="tablist">
-            <button type="button" role="tab" aria-selected={kind === "RECEIPT"} className={kind === "RECEIPT" ? "on" : ""} onClick={() => setKind("RECEIPT")}>
-              Receive payment
+            <button type="button" role="tab" aria-selected={kind === "PAYMENT"} className={kind === "PAYMENT" ? "on out" : ""} onClick={() => setKind("PAYMENT")}>
+              <Icon name="arrowOut" size={18} stroke={2.2} /> Payment
             </button>
-            <button type="button" role="tab" aria-selected={kind === "PAYMENT"} className={kind === "PAYMENT" ? "on" : ""} onClick={() => setKind("PAYMENT")}>
-              Supplier payment
+            <button type="button" role="tab" aria-selected={kind === "RECEIPT"} className={kind === "RECEIPT" ? "on in" : ""} onClick={() => setKind("RECEIPT")}>
+              <Icon name="arrowIn" size={18} stroke={2.2} /> Receipt
             </button>
           </div>
         </div>
@@ -102,42 +110,49 @@ function MoneyForm({ kind, me, active }: { kind: Kind; me: Me; active: boolean }
   return (
     <>
       <div className="pad card-form">
-        <label className="field">
-          <span>Date</span>
-          <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <label className={"amount-box " + (rec ? "in" : "out")}>
+          <span>{rec ? "Amount received" : "Amount paid"}</span>
+          <span className="amount-in">
+            <b>₹</b>
+            <input type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
+          </span>
         </label>
-        <div className="field">
-          <span>{rec ? "Customer" : "Supplier"}</span>
-          <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label={rec ? "Customer" : "Supplier"} value={party} onChange={setParty} />
-        </div>
-        <label className="field">
-          <span>Amount</span>
-          <NumInput label="Amount" value={amount} onChange={setAmount} placeholder="0.00" />
-        </label>
-        {party && parseNum(amount) > 0 && (
-          <div className="hint">
-            Balance after this: {balanceText(rec ? "CUSTOMER" : "SUPPLIER", rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
+        <div className="form-card">
+          <div className="field">
+            <span>{rec ? "Received from" : "Paid to"}</span>
+            <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label={rec ? "Customer" : "Supplier"} value={party} onChange={setParty} />
           </div>
-        )}
-        <div className="field">
-          <span>Payment method</span>
-          <AccountChips accounts={me.accounts} value={accountId} onChange={setAccountId} />
+          {party && parseNum(amount) > 0 && (
+            <div className="hint">
+              Balance after this: {balanceText(rec ? "CUSTOMER" : "SUPPLIER", rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
+            </div>
+          )}
+          <div className="field">
+            <span>{rec ? "Received in" : "Paid from"}</span>
+            <AccountChips accounts={me.accounts} value={accountId} onChange={setAccountId} />
+          </div>
+          <div className="row2">
+            <label className="field">
+              <span>Date</span>
+              <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Reference</span>
+              <input className="input" placeholder="UPI / cheque" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
+            </label>
+          </div>
+          <label className="field">
+            <span>Purpose (optional)</span>
+            <input className="input" placeholder={rec ? "e.g. Old balance" : "e.g. Advance, Khaad bill"} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
         </div>
-        <label className="field">
-          <span>Reference number</span>
-          <input className="input" placeholder="Optional (UPI / cheque no.)" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Remarks</span>
-          <input className="input" placeholder="Optional" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
         {error && (
           <div className="error-box" role="alert">
             {error}
           </div>
         )}
-        <button type="button" className={"btn big block " + (rec ? "primary" : "pay")} disabled={saving} onClick={save}>
-          {saving ? "Saving…" : rec ? "SAVE RECEIPT" : "SAVE PAYMENT"}
+        <button type="button" className="btn primary big block" disabled={saving} onClick={save}>
+          {saving ? "Saving…" : `${rec ? "Save receipt" : "Save payment"}${parseNum(amount) > 0 ? " · " + money(parseNum(amount)) : ""}`}
         </button>
       </div>
       <div className="section-head pad">
@@ -159,13 +174,12 @@ function MoneyForm({ kind, me, active }: { kind: Kind; me: Me; active: boolean }
         {rows?.map((r) => (
           <li key={r.id} className="list-row static">
             <div className="lr-top">
-              <b>{r.number}</b>
-              <b>{money(r.amount)}</b>
+              <b>{r.party}</b>
+              <b className={rec ? "t-in" : "t-out"}>{money(r.amount)}</b>
             </div>
-            <div className="lr-mid">{r.party}</div>
             <div className="lr-bot">
               <span>
-                {dateText(r.date)}
+                {r.number} · {dateText(r.date)}
                 {r.account ? ` · ${r.account}` : ""}
                 {r.note ? ` · ${r.note}` : ""}
               </span>

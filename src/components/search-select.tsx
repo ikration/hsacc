@@ -188,7 +188,7 @@ export function SearchSelect({
       />
       <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-mute">▾</span>
       {open && (
-        <ul ref={listRef} id={listId} role="listbox" className="absolute z-30 mt-1 max-h-72 w-full min-w-56 overflow-auto rounded-lg border border-line bg-white py-1 shadow-lg">
+        <ul ref={listRef} id={listId} role="listbox" className="absolute z-30 mt-1 max-h-72 w-full min-w-56 overflow-auto rounded-xl border border-line bg-white p-1 shadow-[0_8px_24px_rgba(16,24,40,.12)]">
           {rows.length === 0 && <li className="px-3 py-2 text-sm text-mute">{q.trim() ? "Nothing found." : "The list is empty."}</li>}
           {rows.map((r, i) => (
             <li
@@ -198,7 +198,7 @@ export function SearchSelect({
               aria-selected={r.t === "opt" ? r.o.id === value : r.t === "empty" ? value === "" : false}
               onMouseDown={(e) => (e.preventDefault(), choose(r))}
               onMouseEnter={() => setHi(i)}
-              className={`flex cursor-pointer items-baseline justify-between gap-2 px-3 py-2 text-sm ${i === hi ? "bg-tint" : ""} ${r.t === "opt" && r.o.disabled ? "cursor-not-allowed opacity-50" : ""} ${r.t === "add" ? "border-t border-line font-semibold text-navy" : ""}`}
+              className={`flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${i === hi ? "bg-tint" : ""} ${r.t === "opt" && r.o.disabled ? "cursor-not-allowed opacity-50" : ""} ${r.t === "add" ? "mt-1 font-semibold text-navy" : ""}`}
             >
               {r.t === "empty" && <span className="text-mute">{emptyLabel}</span>}
               {r.t === "opt" && (
@@ -371,8 +371,8 @@ export function QuickAddDialog({
 
   if (typeof document === "undefined") return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={TITLES[kind]} className="max-h-[92vh] w-full max-w-md overflow-auto rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl" onKeyDown={enter}>
+    <div data-qa-open className="hs-fade fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={TITLES[kind]} className="hs-sheet max-h-[92vh] w-full max-w-md overflow-auto rounded-t-2xl bg-white p-5 sm:rounded-2xl" onKeyDown={enter}>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-lg font-bold">{TITLES[kind]}</h2>
           <button type="button" aria-label="Close" onClick={onClose} className="h-9 w-9 rounded-full text-mute hover:bg-tint">
@@ -454,7 +454,7 @@ export function QuickAddDialog({
               </button>
             </div>
           )}
-          {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-bad">{error}</div>}
+          {error && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-danger">{error}</div>}
           {note && <div role="status" className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-good">{note}</div>}
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" className={btnGhost} onClick={onClose} disabled={busy}>

@@ -1,8 +1,10 @@
 "use client";
-import { useActionState, useState } from "react";
+import { useActionState, useCallback, useState } from "react";
 import { saveSale } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
-import { Field, inputCls, btnGhost } from "./ui";
+import { Field, inputCls, btnGhost, btnPrimary, btnBig, Section, SaveBar, chipBtn } from "./ui";
+import { Sheet } from "./sheet";
+import { Icon } from "./icons";
 import { ProductPicker, findProduct, type ProductOpt, type GroupOpt } from "./product-picker";
 import { SearchSelect } from "./search-select";
 
@@ -35,28 +37,36 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [note, setNote] = useState(initial.note);
   const [discount, setDiscount] = useState(initial.discount);
   const [lines, setLines] = useState<Line[]>(
-    initial.lines.length ? initial.lines.map((l, i) => ({ key: i, ...l })) : [{ key: 0, productId: "", qty: "", rate: "", amount: "" }],
+    initial.lines.length ? initial.lines.map((l, i) => ({ key: i, ...l })) : [],
   );
   const [typed, setTyped] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   // "cash"/"bank": the whole total is received there and follows the total as items change
   const [mode, setMode] = useState<"cash" | "bank" | "credit" | "split">(initial.id ? "split" : wholesale ? "split" : "cash");
   const prod = (pid: number | "") => findProduct(products, pid);
 
-  const set = (key: number, patch: Partial<Line>) =>
-    setLines((ls) =>
-      ls.map((l) => {
-        if (l.key !== key) return l;
-        const nl = { ...l, ...patch };
-        if ("productId" in patch) {
-          const p = prod(nl.productId);
-          if (p?.rate && !nl.rate) nl.rate = String(p.rate);
-        }
-        // amount follows qty x price unless the amount itself was typed
-        if (("qty" in patch || "rate" in patch || "productId" in patch) && n(nl.rate) > 0) nl.amount = String(r2(n(nl.qty) * n(nl.rate)));
-        if ("amount" in patch && n(nl.qty) > 0) nl.rate = String(r2(n(nl.amount) / n(nl.qty)));
-        return nl;
-      }),
-    );
+  /** A new item's selling price starts the price; amount follows qty × price unless the amount itself was typed. */
+  const patch = (l: Line, p: Partial<Line>): Line => {
+    const nl = { ...l, ...p };
+    if ("productId" in p) {
+      const pr = prod(nl.productId);
+      if (pr?.rate && !nl.rate) nl.rate = String(pr.rate);
+    }
+    if (("qty" in p || "rate" in p || "productId" in p) && n(nl.rate) > 0) nl.amount = String(r2(n(nl.qty) * n(nl.rate)));
+    if ("amount" in p && n(nl.qty) > 0) nl.rate = String(r2(n(nl.amount) / n(nl.qty)));
+    return nl;
+  };
+  const [draft, setDraft] = useState<Line | null>(null);
+  const [showDiscount, setShowDiscount] = useState(!!n(initial.discount));
+  const setD = (p: Partial<Line>) => setDraft((d) => (d ? patch(d, p) : d));
+  const openNew = () => setDraft({ key: -1, productId: "", qty: "", rate: "", amount: "" });
+  const close = useCallback(() => setDraft(null), []);
+  const draftOk = !!draft && draft.productId !== "" && n(draft.qty) > 0;
+  const commit = (again: boolean) => {
+    if (!draft || !draftOk) return;
+    setLines((ls) => (draft.key === -1 ? [...ls, { ...draft, key: Math.max(0, ...ls.map((x) => x.key + 1)) }] : ls.map((l) => (l.key === draft.key ? draft : l))));
+    if (again) openNew();
+    else setDraft(null);
+  };
 
   const gross = r2(lines.reduce((a, l) => a + n(l.amount), 0));
   const total = r2(gross - n(discount));
@@ -72,7 +82,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const paid = r2(Object.values(pay).reduce((a, v) => a + n(v), 0));
   const credit = r2(total - paid);
   const modeBtn = (m: typeof mode, label: string) => (
-    <button type="button" onClick={() => (m === "split" && setTyped(pay), setMode(m))} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${mode === m ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>
+    <button type="button" onClick={() => (m === "split" && setTyped(pay), setMode(m))} className={chipBtn(mode === m)}>
       {label}
     </button>
   );
@@ -91,115 +101,145 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
   });
 
+  const dp = draft ? prod(draft.productId) : undefined;
+
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Date">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
-        </Field>
-        <Field label={wholesale ? "Customer (required)" : "Customer (only for credit)"} className="sm:col-span-2">
-          <SearchSelect
-            options={customers}
-            value={partyId}
-            onChange={setPartyId}
-            emptyLabel={wholesale ? undefined : "Walk-in customer"}
-            placeholder={wholesale ? "Search customer…" : "Walk-in customer (type to search)"}
-            required={wholesale}
-            ariaLabel="Customer"
-            add={{ kind: "customer", label: "customer" }}
-          />
-        </Field>
-      </div>
-
-      <div className="rounded-xl border border-line bg-white p-3">
-        <div className="mb-2 flex items-baseline justify-between">
-          <div className="font-semibold">Items sold</div>
-          {!wholesale && <div className="text-[13px] text-mute">One sale, or the whole day&apos;s retail item by item.</div>}
+      <Section>
+        <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+          <Field label="Date">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
+          </Field>
+          <Field label={wholesale ? "Customer" : "Customer (only for credit)"}>
+            <SearchSelect
+              options={customers}
+              value={partyId}
+              onChange={setPartyId}
+              emptyLabel={wholesale ? undefined : "Walk-in customer"}
+              placeholder={wholesale ? "Search customer…" : "Walk-in customer (type to search)"}
+              required={wholesale}
+              ariaLabel="Customer"
+              add={{ kind: "customer", label: "customer" }}
+            />
+          </Field>
         </div>
-        <div className="space-y-2">
-          {lines.map((l) => {
-            const p = prod(l.productId);
-            const lineProfit = p && n(l.qty) ? n(l.amount) - n(l.qty) * (p.cost ?? 0) : null;
-            return (
-              <div key={l.key} className="grid grid-cols-3 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-end">
-                <Field label="Group and item" className="col-span-3 sm:col-span-1">
-                  <ProductPicker products={products} groups={groups} value={l.productId} onChange={(id) => set(l.key, { productId: id })} />
-                </Field>
-                <Field label={`Qty${p ? ` (${p.unit})` : ""}`}>
-                  <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
-                </Field>
-                <Field label="Price">
-                  <input inputMode="decimal" value={l.rate} onChange={(e) => set(l.key, { rate: e.target.value })} className={`${inputCls} text-right`} />
-                </Field>
-                <Field label="Amount ₹">
-                  <input inputMode="decimal" value={l.amount} onChange={(e) => set(l.key, { amount: e.target.value })} className={`${inputCls} text-right font-semibold`} />
-                </Field>
-                <div className="col-span-3 flex items-center justify-between gap-2 text-[12px] text-mute sm:col-span-1 sm:block sm:pb-1 sm:text-right">
-                  {p && (
-                    <span className={p.stock !== undefined && n(l.qty) > p.stock ? "text-bad" : ""}>
-                      In stock {p.stock ?? 0}
-                      {lineProfit !== null && p.cost ? <> · profit ₹{fmt(lineProfit)}</> : null}
+      </Section>
+
+      <Section title={<>Items{lines.length > 0 && <span className="ml-1.5 rounded-full bg-tint px-2 py-0.5 text-xs text-navy">{lines.length}</span>}</>}>
+        {lines.length > 0 && (
+          <ul className="-mt-1 mb-3 divide-y divide-line">
+            {lines.map((l) => {
+              const p = prod(l.productId);
+              const short = p && p.stock !== undefined && n(l.qty) > p.stock;
+              return (
+                <li key={l.key} className="flex items-center gap-2">
+                  <button type="button" onClick={() => setDraft({ ...l })} className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{p?.name ?? "Choose item"}</span>
+                      <span className="block text-[13px] text-mute">
+                        {l.qty || 0} {p?.unit} × ₹{fmt(n(l.rate))}
+                        {short && <span className="text-bad"> · only {p!.stock} in stock</span>}
+                      </span>
                     </span>
-                  )}
-                  {lines.length > 1 && (
-                    <button type="button" className="ml-2 text-bad" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
-                      Remove
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <button type="button" className={`${btnGhost} mt-2`} onClick={() => setLines((ls) => [...ls, { key: Math.max(...ls.map((x) => x.key)) + 1, productId: "", qty: "", rate: "", amount: "" }])}>
-          + Add item
+                    <span className="num font-semibold">₹{fmt(n(l.amount))}</span>
+                  </button>
+                  <button type="button" aria-label="Remove item" title="Remove" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-red-50 hover:text-danger">
+                    <Icon name="trash" className="size-[18px]" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <button type="button" onClick={openNew} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navy/30 bg-tint/50 text-[15px] font-semibold text-navy hover:bg-tint">
+          <Icon name="plus" className="size-5" strokeWidth={2.2} /> Add item
         </button>
-      </div>
+        <div className="mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
+          <div className="flex justify-between"><span className="text-mute">Subtotal</span><span className="num">₹{fmt(gross)}</span></div>
+          {showDiscount ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-mute">Discount ₹</span>
+              <input inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} aria-label="Discount" className={`${inputCls} min-h-9! w-36 text-right`} autoFocus={!n(initial.discount)} />
+            </div>
+          ) : (
+            <button type="button" onClick={() => setShowDiscount(true)} className="text-[13px] font-semibold text-navy">+ Add discount</button>
+          )}
+          <div className="flex justify-between text-base font-semibold"><span>Total</span><span className="num">₹{fmt(total)}</span></div>
+        </div>
+      </Section>
 
-      <div className="rounded-xl border border-line bg-white p-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="font-semibold">Payment</span>
+      <Section title="Payment">
+        <div className="flex flex-wrap gap-2">
           {cash && modeBtn("cash", "Cash")}
           {bank && modeBtn("bank", "Bank / UPI")}
           {modeBtn("credit", "Credit")}
           {modeBtn("split", "Split")}
-          <span className="text-[13px] text-mute">Split: type each amount below; the rest is credit.</span>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {accounts.map((a) => (
-            <Field key={a.id} label={a.name}>
-              <input inputMode="decimal" value={pay[a.id] ?? ""} onChange={(e) => setPay((p) => ({ ...p, [a.id]: e.target.value }))} className={`${inputCls} text-right`} />
+        {mode === "split" && (
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {accounts.map((a) => (
+              <Field key={a.id} label={a.name}>
+                <input inputMode="decimal" value={pay[a.id] ?? ""} onChange={(e) => setPay((p) => ({ ...p, [a.id]: e.target.value }))} className={`${inputCls} text-right`} />
+              </Field>
+            ))}
+            <Field label="Credit (rest)">
+              <div className={`num flex min-h-11 items-center justify-end rounded-[10px] bg-bg px-3 font-semibold ${credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : ""}`}>{fmt(credit)}</div>
             </Field>
-          ))}
-          <Field label="Credit (on customer)">
-            <div className={`num flex min-h-11 items-center justify-end rounded-lg bg-tint px-3 font-semibold ${credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : ""}`}>{fmt(credit)}</div>
-          </Field>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Discount ₹ (optional)">
-          <input inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} className={`${inputCls} text-right`} />
-        </Field>
-        <Field label="Remarks (optional)" className="sm:col-span-2">
+          </div>
+        )}
+        <Field label="Remarks (optional)" className="mt-4">
           <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
         </Field>
-      </div>
+      </Section>
 
-      <div className="sticky bottom-24 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint p-3 md:bottom-2">
-        <div className="text-sm">
-          <div>
-            Total <span className="num text-lg font-bold">₹{fmt(total)}</span>
-            {cost > 0 && <span className="ml-2 text-mute">profit ≈ ₹{fmt(r2(total - cost))}</span>}
+      <SaveBar
+        summary={
+          <>
+            <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span>{cost > 0 && <span className="ml-2 text-[13px]">profit ≈ ₹{fmt(r2(total - cost))}</span>}</div>
+            <div className={`text-[13px] ${credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : "text-mute"}`}>
+              {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the customer` : `₹${fmt(credit)} on the customer's account`) : total > 0 ? "Fully paid" : "Add items to see the total"}
+            </div>
+          </>
+        }
+      >
+        <Submit busy={busy} className={btnBig}>{initial.id ? "Save changes" : wholesale ? "Save invoice" : "Save sale"}</Submit>
+      </SaveBar>
+
+      <Sheet
+        open={!!draft}
+        title={draft?.key === -1 ? "Add item" : "Edit item"}
+        onClose={close}
+        footer={
+          <div className="flex gap-2">
+            {draft?.key === -1 && <button type="button" disabled={!draftOk} onClick={() => commit(true)} className={`${btnGhost} min-h-12 flex-1`}>Add & next</button>}
+            <button type="button" disabled={!draftOk} onClick={() => commit(false)} className={`${btnPrimary} min-h-12 flex-1`}>
+              {draft?.key === -1 ? "Add" : "Update"}{draftOk ? ` · ₹${fmt(n(draft!.amount))}` : ""}
+            </button>
           </div>
-          <div className={credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : "text-mute"}>
-            {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the customer or enter the payment` : `₹${fmt(credit)} goes on the customer's account`) : "Fully paid"}
+        }
+      >
+        {draft && (
+          <div className="space-y-4">
+            <Field label="Group and item">
+              <ProductPicker products={products} groups={groups} value={draft.productId} onChange={(id) => setD({ productId: id })} />
+            </Field>
+            {dp && <div className={`-mt-2 text-[13px] ${dp.stock !== undefined && n(draft.qty) > dp.stock ? "text-bad" : "text-mute"}`}>In stock: {dp.stock ?? 0} {dp.unit}</div>}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Quantity${dp ? ` (${dp.unit})` : ""}`}>
+                <input inputMode="decimal" value={draft.qty} onChange={(e) => setD({ qty: e.target.value })} className={`${inputCls} text-right text-lg`} />
+              </Field>
+              <Field label="Price (₹)">
+                <input inputMode="decimal" value={draft.rate} onChange={(e) => setD({ rate: e.target.value })} className={`${inputCls} text-right text-lg`} />
+              </Field>
+            </div>
+            <Field label="Amount (₹)">
+              <input inputMode="decimal" value={draft.amount} onChange={(e) => setD({ amount: e.target.value })} className={`${inputCls} text-right text-lg font-semibold`} />
+            </Field>
           </div>
-        </div>
-        <Submit busy={busy}>{initial.id ? "Save changes" : wholesale ? "Save invoice" : "Save sale"}</Submit>
-      </div>
+        )}
+      </Sheet>
     </form>
   );
 }

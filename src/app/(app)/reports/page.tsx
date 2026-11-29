@@ -54,14 +54,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   return (
     <>
       <PageHead title="Reports" actions={<><ExportPdfButton href={`/api/pdf?doc=report&report=${tab}&${exportQs}`} /><LinkButton href={`/api/export?report=${tab}&${exportQs}`}>Excel</LinkButton><PrintButton /></>} />
-      <div className="no-print mb-3 flex flex-wrap gap-1">
+      <nav className="no-print -mx-4 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
         {Object.entries(REPORTS).map(([k, label]) => (
-          <Link key={k} href={`/reports?tab=${k}`} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>{label}</Link>
+          <Link key={k} href={`/reports?tab=${k}`} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white text-ink hover:bg-bg"}`}>{label}</Link>
         ))}
-      </div>
+      </nav>
       {tab === "groups" && (
-        <div className="no-print mb-2 flex flex-wrap gap-3 text-sm">
-          <span className="text-mute">Quick:</span>
+        <div className="no-print -mx-4 mb-3 flex gap-3 overflow-x-auto px-4 text-[13px] font-medium whitespace-nowrap md:mx-0 md:px-0">
           <Link className="text-navy" href={qs({ from: today, to: today, period: undefined })}>Today</Link>
           <Link className="text-navy" href={qs({ from: addDays(today, -1), to: addDays(today, -1), period: undefined })}>Yesterday</Link>
           <Link className="text-navy" href={qs({ from: addDays(today, -6), to: today, period: undefined })}>Last 7 days</Link>

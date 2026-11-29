@@ -7,15 +7,18 @@ import { Login } from "./Login";
 import { setGroups } from "./quick";
 import { VoucherTab } from "./VoucherTab";
 import { MoneyTab } from "./MoneyTab";
-import { Profile } from "./Profile";
+import { More } from "./More";
+import { Home, type Go } from "./Home";
+import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
 
-type Tab = "sales" | "purchase" | "money" | "profile";
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "sales", label: "Sales", icon: "M3 3h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 7H6.2M10 20.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm9 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z" },
-  { id: "purchase", label: "Purchase", icon: "M21 8 12 3 3 8v8l9 5 9-5V8Zm-9 5L3 8m9 5 9-5m-9 5v8" },
-  { id: "money", label: "Pay / Receive", icon: "M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" },
-  { id: "profile", label: "Profile", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9a8 8 0 0 1 16 0" },
+type Tab = "home" | "sales" | "purchase" | "money" | "more";
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: "home", label: "Home", icon: "home" },
+  { id: "sales", label: "Sales", icon: "sales" },
+  { id: "purchase", label: "Purchase", icon: "purchase" },
+  { id: "money", label: "Payments", icon: "payments" },
+  { id: "more", label: "More", icon: "more" },
 ];
 
 export default function App() {
@@ -23,7 +26,16 @@ export default function App() {
   const [state, setState] = useState<"boot" | "login" | "ready" | "offline">("boot");
   const [me, setMe] = useState<Me | null>(null);
   const [offlineMsg, setOfflineMsg] = useState("");
-  const [tab, setTab] = useState<Tab>("sales");
+  const [tab, setTab] = useState<Tab>("home");
+  // a quick action from Home or More: which tab, and a counter so the same action can be repeated
+  const [newSale, setNewSale] = useState(0);
+  const [newPurchase, setNewPurchase] = useState(0);
+  const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
+  const go: Go = (where) => {
+    if (where === "sale") (setNewSale((n) => n + 1), setTab("sales"));
+    else if (where === "purchase") (setNewPurchase((n) => n + 1), setTab("purchase"));
+    else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1 })), setTab("money"));
+  };
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -59,11 +71,11 @@ export default function App() {
     start().finally(() => SplashScreen.hide().catch(() => {}));
   }, [start, ui]);
 
-  // Android back button: close the open sheet/form first, then go to Sales, then leave the app.
+  // Android back button: close the open sheet/form first, then go to Home, then leave the app.
   useEffect(() => {
     const sub = CapApp.addListener("backButton", () => {
       if (runBack()) return;
-      if (tabRef.current !== "sales") setTab("sales");
+      if (tabRef.current !== "home") setTab("home");
       else CapApp.minimizeApp().catch(() => {});
     });
     return () => {
@@ -76,7 +88,7 @@ export default function App() {
     await clearToken();
     for (const k of ["hs_draft_sale", "hs_draft_purchase"]) localStorage.removeItem(k);
     setMe(null);
-    setTab("sales");
+    setTab("home");
     setState("login");
   };
 
@@ -102,25 +114,26 @@ export default function App() {
   return (
     <div className="app">
       <main className="tabs">
+        <section hidden={tab !== "home"}>
+          <Home me={me} active={tab === "home"} go={go} />
+        </section>
         <section hidden={tab !== "sales"}>
-          <VoucherTab mode="sale" me={me} active={tab === "sales"} />
+          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} />
         </section>
         <section hidden={tab !== "purchase"}>
-          <VoucherTab mode="purchase" me={me} active={tab === "purchase"} />
+          <VoucherTab mode="purchase" me={me} active={tab === "purchase"} openSignal={newPurchase} />
         </section>
         <section hidden={tab !== "money"}>
-          <MoneyTab me={me} active={tab === "money"} />
+          <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
         </section>
-        <section hidden={tab !== "profile"}>
-          <Profile me={me} onLogout={logout} />
+        <section hidden={tab !== "more"}>
+          <More me={me} onLogout={logout} go={go} />
         </section>
       </main>
       <nav className="bottom-nav">
         {TABS.map((t) => (
           <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <path d={t.icon} />
-            </svg>
+            <Icon name={t.icon} size={24} stroke={tab === t.id ? 2.2 : 1.8} />
             <span>{t.label}</span>
           </button>
         ))}

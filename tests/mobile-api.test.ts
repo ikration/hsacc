@@ -33,6 +33,7 @@ import * as Sales from "@/app/api/mobile/sales/route";
 import * as SaleOne from "@/app/api/mobile/sales/[id]/route";
 import * as Purchases from "@/app/api/mobile/purchases/route";
 import * as Money from "@/app/api/mobile/money/route";
+import * as Summary from "@/app/api/mobile/summary/route";
 
 const base = "https://hsacc.test/api/mobile";
 const get = (path: string) => new Request(base + path, { headers: { origin: "https://localhost" } });
@@ -225,5 +226,17 @@ describe("mobile API", () => {
     expect(r.body.error).toBe("Add at least one item");
     const r2 = await call(Sales.POST, post("/sales", { clientKey: key("s9"), date: today, received: 10, lines: [{ productId: bags, qty: 1, rate: 10 }] }));
     expect(r2.body.error).toMatch(/payment method/);
+  });
+
+  it("Home summary matches cash/bank and the day's sales", async () => {
+    const r = await call(Summary.GET, get("/summary"));
+    expect(r.status).toBe(200);
+    const accts = await accountBalances();
+    const cashNow = accts.filter((a) => a.account.type === "CASH").reduce((x, a) => x + a.balance.toNumber(), 0);
+    expect(r.body.cash).toBeCloseTo(cashNow, 2);
+    expect(r.body.sales.total).toBeGreaterThan(0);
+    expect(r.body.sales.total).toBeCloseTo(r.body.sales.retail + r.body.sales.wholesale, 2);
+    expect(r.body.week).toHaveLength(7);
+    expect(r.body.recent.length).toBeGreaterThan(0);
   });
 });

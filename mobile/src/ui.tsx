@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cleanNum } from "./format";
+import { Icon } from "./icons";
 
 // ---------- Android back button: the most recently opened sheet/form handles it first ----------
 const backStack: (() => void)[] = [];
@@ -37,7 +38,7 @@ export function Sheet({ open, title, onClose, children, footer }: { open: boolea
         <div className="sheet-head">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
-            ✕
+            <Icon name="close" size={22} />
           </button>
         </div>
         <div className="sheet-body">{children}</div>

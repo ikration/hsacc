@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { PageHead, LinkButton, Table, th, thR, Tag, Empty , SubNav, PURCHASE_TABS } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, MList, MRow, SubNav, PURCHASE_TABS } from "@/components/ui";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts } from "@/lib/options";
@@ -38,7 +38,27 @@ export default async function Purchases({ searchParams }: { searchParams: Promis
       {rows.length === 0 ? (
         <Empty>No purchases in this period. <Link className="text-navy underline" href="/purchases/new">Add your first purchase</Link>.</Empty>
       ) : (
-        <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Products</th><th className={th}>Supplier</th><th className={thR}>Total</th><th className={thR}>Paid</th><th className={th}>Status</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
+        <Table
+          mobile={
+            <MList>
+              {rows.map((r) => {
+                const due = D(r.amount).minus(D(r.paidAmount));
+                return (
+                  <MRow
+                    key={r.id}
+                    href={`/purchases/${r.id}`}
+                    off={r.status === "CANCELLED"}
+                    title={r.party?.name ?? r.lines.map((l) => l.product.name).join(", ")}
+                    sub={`${fmtDate(r.date)} · ${r.number} · ${r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}`}
+                    amount={fmtMoney(r.amount)}
+                    tone="purchase"
+                    tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Due {fmtMoney(due)}</Tag> : undefined}
+                  />
+                );
+              })}
+            </MList>
+          }
+          head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Products</th><th className={th}>Supplier</th><th className={thR}>Total</th><th className={thR}>Paid</th><th className={th}>Status</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
           {rows.map((r) => {
             const due = D(r.amount).minus(D(r.paidAmount));
             return (

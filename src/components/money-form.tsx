@@ -2,7 +2,8 @@
 import { useActionState, useState } from "react";
 import { saveMoney } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
-import { Field, inputCls } from "./ui";
+import { Field, inputCls, chipBtn, SaveBar, btnBig } from "./ui";
+import { Icon } from "./icons";
 import { SearchSelect } from "./search-select";
 
 type Opt = { id: number; name: string };
@@ -77,12 +78,25 @@ export function MoneyForm({
     note,
   });
 
+  const inflow = type === "RECEIPT";
+  const accent = type === "RECEIPT" ? "text-good" : type === "TRANSFER" ? "text-navy" : "text-bad";
+  const saveLabel = { RECEIPT: "Save receipt", PAYMENT: "Save payment", EXPENSE: "Save expense", TRANSFER: "Save transfer" }[type];
+  const accountChips = (val: number | "", set: (id: number) => void) => (
+    <div className="flex flex-wrap gap-2">
+      {accounts.map((a) => (
+        <button key={a.id} type="button" onClick={() => set(a.id)} className={chipBtn(val === a.id)}>
+          {a.name}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <form onSubmit={onSubmit} className="max-w-xl space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       {allowTypeSwitch && (
-        <div className="grid grid-cols-2 rounded-xl border border-line bg-white p-1">
+        <div className="grid grid-cols-2 rounded-xl bg-[#eef0f3] p-1">
           {(["PAYMENT", "RECEIPT"] as const).map((t) => (
             <button
               key={t}
@@ -91,17 +105,38 @@ export function MoneyForm({
                 setType(t);
                 setPartyId("");
               }}
-              className={`min-h-10 rounded-lg text-sm font-semibold ${type === t ? (t === "RECEIPT" ? "bg-good text-white" : "bg-navy text-white") : "text-mute"}`}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors ${type === t ? `bg-white shadow-[0_1px_2px_rgba(16,24,40,.12)] ${t === "RECEIPT" ? "text-good" : "text-bad"}` : "text-mute"}`}
             >
-              {t === "PAYMENT" ? "Payment out (to supplier)" : "Receipt in (from customer)"}
+              <Icon name={t === "RECEIPT" ? "arrowIn" : "arrowOut"} className="size-4" strokeWidth={2.2} />
+              {t === "PAYMENT" ? "Payment (money out)" : "Receipt (money in)"}
             </button>
           ))}
         </div>
       )}
 
-      {(type === "RECEIPT" || type === "PAYMENT") && (
-        <>
-          <Field label={type === "RECEIPT" ? "From customer" : "To supplier"}>
+      <section className="rounded-xl border border-line bg-white p-4 md:p-5">
+        <label className="block text-center">
+          <span className="text-[13px] font-medium text-mute">{inflow ? "Amount received" : type === "TRANSFER" ? "Amount moved" : "Amount paid"}</span>
+          <span className={`mt-1 flex items-center justify-center gap-1 ${accent}`}>
+            <span className="text-3xl font-semibold">₹</span>
+            <input
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0"
+              required
+              autoFocus={!initial.id}
+              aria-label="Amount"
+              style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.6}ch` }}
+              className="num min-w-0 bg-transparent text-left text-4xl font-semibold tracking-tight outline-none placeholder:text-[#d0d5dd]"
+            />
+          </span>
+        </label>
+      </section>
+
+      <section className="space-y-4 rounded-xl border border-line bg-white p-4 md:p-5">
+        {(type === "RECEIPT" || type === "PAYMENT") && (
+          <Field label={type === "RECEIPT" ? "Received from" : "Paid to"}>
             <SearchSelect
               key={type}
               options={parties}
@@ -112,75 +147,43 @@ export function MoneyForm({
               ariaLabel={type === "RECEIPT" ? "Customer" : "Supplier"}
               add={type === "RECEIPT" ? { kind: "customer", label: "customer" } : { kind: "supplier", label: "supplier" }}
             />
-          </Field>
-          {partyId !== "" && (
-            <div className="flex justify-between rounded-xl border border-line bg-white px-3 py-2.5 text-sm">
-              <span className="text-mute">Balance now</span>
-              <span className="num font-semibold">{describe(before, type === "PAYMENT")}</span>
-            </div>
-          )}
-        </>
-      )}
-
-      {type === "EXPENSE" && (
-        <Field label="Category">
-          <SearchSelect options={categories} value={cat} onChange={setCat} required placeholder="Search category…" ariaLabel="Category" add={{ kind: "category", label: "category" }} />
-        </Field>
-      )}
-
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Amount (₹)">
-          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} text-right`} required />
-        </Field>
-        <Field label="Date">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
-        </Field>
-      </div>
-
-      <div className={type === "TRANSFER" ? "grid grid-cols-2 gap-3" : ""}>
-        <Field label={type === "RECEIPT" ? "Received into" : type === "TRANSFER" ? "From account" : "Paid from"}>
-          <div className="flex flex-wrap gap-2">
-            {accounts.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => setAccountId(a.id)}
-                className={`min-h-10 rounded-full border px-4 text-sm font-semibold ${accountId === a.id ? "border-navy bg-tint text-navy" : "border-line bg-white"}`}
-              >
-                {a.name}
-              </button>
-            ))}
-          </div>
-        </Field>
-        {type === "TRANSFER" && (
-          <Field label="To account">
-            <div className="flex flex-wrap gap-2">
-              {accounts.map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => setToAccountId(a.id)}
-                  className={`min-h-10 rounded-full border px-4 text-sm font-semibold ${toAccountId === a.id ? "border-navy bg-tint text-navy" : "border-line bg-white"}`}
-                >
-                  {a.name}
-                </button>
-              ))}
-            </div>
+            {partyId !== "" && (
+              <span className="mt-1.5 flex justify-between text-[13px]">
+                <span className="text-mute">Balance now: {describe(before, type === "PAYMENT")}</span>
+                {amt > 0 && <span className={`font-medium ${Math.abs(after) < 0.005 ? "text-good" : "text-ink"}`}>After: {describe(after, type === "PAYMENT")}</span>}
+              </span>
+            )}
           </Field>
         )}
-      </div>
 
-      <Field label="Note">
-        <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} placeholder={type === "PAYMENT" ? "e.g. Khaad payment, Advance" : ""} />
-      </Field>
+        {type === "EXPENSE" && (
+          <Field label="Category">
+            <SearchSelect options={categories} value={cat} onChange={setCat} required placeholder="Search category…" ariaLabel="Category" add={{ kind: "category", label: "category" }} />
+          </Field>
+        )}
 
-      {(type === "RECEIPT" || type === "PAYMENT") && partyId !== "" && (
-        <div className="flex justify-between rounded-xl bg-tint px-3 py-2.5 text-sm">
-          <span>Balance after saving</span>
-          <span className={`num font-semibold ${Math.abs(after) < 0.005 ? "text-good" : ""}`}>{describe(after, type === "PAYMENT")}</span>
+        {type === "TRANSFER" ? (
+          <>
+            <Field label="From">{accountChips(accountId, setAccountId)}</Field>
+            <Field label="To">{accountChips(toAccountId, setToAccountId)}</Field>
+          </>
+        ) : (
+          <Field label={inflow ? "Received in" : "Paid from"}>{accountChips(accountId, setAccountId)}</Field>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
+          </Field>
+          <Field label={type === "EXPENSE" ? "Note (optional)" : "Purpose / ref. (optional)"}>
+            <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} placeholder={type === "PAYMENT" ? "e.g. Advance, UPI ref" : type === "RECEIPT" ? "e.g. UPI ref" : ""} />
+          </Field>
         </div>
-      )}
-      <Submit busy={busy}>Save</Submit>
+      </section>
+
+      <SaveBar summary={amt > 0 ? <span className={`num text-lg font-semibold ${accent}`}>{fmt(amt)}</span> : undefined}>
+        <Submit busy={busy} className={btnBig}>{saveLabel}</Submit>
+      </SaveBar>
     </form>
   );
 }
