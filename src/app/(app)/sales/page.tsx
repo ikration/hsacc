@@ -64,7 +64,8 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
         actions={
           <>
             <ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "sales", from, to, ...(channel ? { channel } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(groupId ? { group: String(groupId) } : {}), ...(item ? { item } : {}), ...(q ? { q } : {}) }).toString()} />
-            <LinkButton href="/sales/new?type=retail" kind="brand">+ Retail sale</LinkButton>
+            <LinkButton href="/sales/day-end" kind="brand">+ Day-end retail total</LinkButton>
+            <LinkButton href="/sales/new?type=retail">+ Retail sale</LinkButton>
             <LinkButton href="/sales/new?type=wholesale">+ Wholesale sale</LinkButton>
           </>
         }

@@ -54,7 +54,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     <>
       <PageHead
         title={wholesale ? "Wholesale sale" : "Retail sales"}
-        sub={wholesale ? "One customer's goods, by group" : "The day's counter sales, by group"}
+        sub={wholesale ? "One customer's goods, by group" : <>The day&apos;s counter sales, by group. One total for the whole day? Use <Link className="text-navy underline" href="/sales/day-end">Day-end retail total</Link>.</>}
         actions={switcher}
       />
       <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", lines: [], payments: [], credit: "" }} />

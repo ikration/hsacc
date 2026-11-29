@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Detail, type Me, type Row, type Saved } from "./api";
 import { dateText, money, qtyText } from "./format";
 import { hasDraft, VoucherForm } from "./VoucherForm";
+import { DayEndForm } from "./DayEndForm";
 import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
 import { Icon } from "./icons";
 
@@ -10,7 +11,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
   const ui = useUi();
   const sale = mode === "sale";
   const path = sale ? "/sales" : "/purchases";
-  const [view, setView] = useState<"list" | "form">("list");
+  const [view, setView] = useState<"list" | "form" | "dayend">("list");
   const [formKey, setFormKey] = useState(0);
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
@@ -86,6 +87,17 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
   }, [openSignal]);
 
   if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
+  if (view === "dayend")
+    return (
+      <DayEndForm
+        me={me}
+        active={active}
+        onDone={(s) => {
+          setView("list");
+          if (s) load();
+        }}
+      />
+    );
 
   return (
     <div className="screen">
@@ -101,6 +113,12 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
             {!draft && <Icon name="plus" size={22} stroke={2.2} />}
             {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
           </button>
+          {sale && (
+            <button type="button" className="btn big block dayend" onClick={() => setView("dayend")}>
+              <Icon name="calendar" size={21} /> Day-end retail total
+              <small>Whole day's sales in one entry</small>
+            </button>
+          )}
           <input className="input search" type="search" placeholder={sale ? "Search invoice, customer" : "Search purchase, supplier, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
         </div>
         {err && (

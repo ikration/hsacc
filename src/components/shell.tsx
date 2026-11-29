@@ -56,6 +56,7 @@ const TABS: NavItem[] = [
 
 const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
   { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/sales/day-end", label: "Day-end total", icon: "closing", c: "text-sale bg-blue-50" },
   { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
   { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
   { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },

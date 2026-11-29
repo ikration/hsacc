@@ -34,6 +34,7 @@ import * as SaleOne from "@/app/api/mobile/sales/[id]/route";
 import * as Purchases from "@/app/api/mobile/purchases/route";
 import * as Money from "@/app/api/mobile/money/route";
 import * as Summary from "@/app/api/mobile/summary/route";
+import * as DaySales from "@/app/api/mobile/day-sales/route";
 import * as Statement from "@/app/api/mobile/statement/[id]/route";
 import * as StatementPdf from "@/app/api/mobile/statement/[id]/pdf/route";
 
@@ -227,7 +228,11 @@ describe("mobile API", () => {
     // every sale line nets out-in to what it adds to the balance, so a sale paid in full leaves it unchanged
     const asc = [...c.body.rows].reverse();
     let bal = c.body.opening;
-    for (const r of asc) if (!r.cancelled) (bal += r.out - r.in, expect(r.balance).toBeCloseTo(bal));
+    for (const r of asc) {
+      if (r.cancelled) continue;
+      bal += r.out - r.in;
+      expect(r.balance).toBeCloseTo(bal);
+    }
     expect(c.body.totalIn - c.body.totalOut).toBeCloseTo(c.body.opening - c.body.closing);
     expect(JSON.stringify(c.body)).not.toMatch(/debit|credit"/i);
     const s = await call(Statement.GET, get(`/statement/${sup}`), p(sup));
@@ -248,6 +253,32 @@ describe("mobile API", () => {
     expect(Buffer.from(pdf.body.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
     const list = await call(Parties.GET, get("/parties?kind=SUPPLIER&limit=200"));
     expect(list.body.parties.map((x: { id: number }) => x.id)).toContain(sup);
+  });
+
+  it("day-end retail total: one amount and margin, bank part as given, the rest in cash", async () => {
+    const g = (await db.productGroup.findFirstOrThrow({ where: { name: "Bags" } })).id;
+    const cash0 = await accOf(cash), bank0 = await accOf(bank);
+    const body = { clientKey: key("day1"), date: today, groupId: g, sales: 10000, marginPct: 15, bank: [{ accountId: bank, amount: 2500 }] };
+    const r = await call(DaySales.POST, post("/day-sales", body));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ amount: 10000, paid: 10000 });
+    const again = await call(DaySales.POST, post("/day-sales", body));
+    expect(again.body.id).toBe(r.body.id); // a retry never saves twice
+    const v = await db.voucher.findUniqueOrThrow({ where: { id: r.body.id }, include: { valueLines: true } });
+    expect(v.channel).toBe("RETAIL");
+    expect(v.partyId).toBeNull();
+    expect(v.valueLines).toHaveLength(1);
+    expect(v.valueLines[0]).toMatchObject({ groupId: g, item: "Full day sales" });
+    expect(v.valueLines[0].qty?.toString()).toBe("1");
+    expect(v.valueLines[0].cost.toString()).toBe("8500");
+    expect(await accOf(cash)).toBe(cash0 + 7500);
+    expect(await accOf(bank)).toBe(bank0 + 2500);
+    const amt = await call(DaySales.POST, post("/day-sales", { clientKey: key("day2"), date: today, groupId: g, sales: 500, marginAmt: 600 }));
+    expect(amt.status).toBe(400);
+    expect(amt.body.error).toMatch(/margin is more/);
+    const none = await call(DaySales.POST, post("/day-sales", { clientKey: key("day3"), date: today, groupId: g, sales: 500 }));
+    expect(none.body.error).toMatch(/margin/);
+    await db.voucher.delete({ where: { id: r.body.id } }); // keep later balance checks as they were
   });
 
   it("three taps at once still save one sale, and all get its number", async () => {

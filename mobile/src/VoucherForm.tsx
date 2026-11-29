@@ -228,13 +228,23 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
               <NumInput label={sale ? "Amount received" : "Amount paid"} value={d.paid} onChange={(v) => set({ paid: v })} />
             </span>
           </div>
-          <div className="quick">
-            <button type="button" className="btn ghost small" onClick={() => set({ paid: total > 0 ? cleanNum(total.toFixed(2)) : "" })}>
-              Full amount
-            </button>
-            <button type="button" className="btn ghost small" onClick={() => set({ paid: "" })}>
-              Nothing {sale ? "received" : "paid"}
-            </button>
+          <div className="quick" role="radiogroup" aria-label={sale ? "Amount received" : "Amount paid"}>
+            {(() => {
+              const p = parseNum(d.paid) || 0;
+              const full = total > 0 && Math.abs(p - total) < 0.005;
+              const none = p === 0;
+              return (
+                <>
+                  {!full && !none && <span className="part-tag">Part {sale ? "received" : "paid"}</span>}
+                  <button type="button" role="radio" aria-checked={full} className={"btn small choice" + (full ? " on" : "")} onClick={() => set({ paid: total > 0 ? cleanNum(total.toFixed(2)) : "" })}>
+                    {full && <Icon name="check" size={16} stroke={2.6} />} Full amount
+                  </button>
+                  <button type="button" role="radio" aria-checked={none} className={"btn small choice" + (none ? " on" : "")} onClick={() => set({ paid: "" })}>
+                    {none && <Icon name="check" size={16} stroke={2.6} />} Nothing {sale ? "received" : "paid"}
+                  </button>
+                </>
+              );
+            })()}
           </div>
           <div className="field">
             <span>Payment method</span>

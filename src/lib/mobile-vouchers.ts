@@ -7,7 +7,7 @@ import type { VoucherType } from "@prisma/client";
 import { db } from "./db";
 import { D, money } from "./num";
 import { fromDate } from "./dates";
-import { saveSale, savePurchase, saveMoney } from "./actions";
+import { saveSale, savePurchase, saveMoney, saveValueSale } from "./actions";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
 import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
@@ -176,6 +176,47 @@ export async function createSale(user: CurrentUser, body: unknown) {
   }));
   if (d.partyId) await rememberPhone(user, d.partyId, d.mobile);
   return saved;
+}
+
+const dayEndS = z.object({
+  clientKey: clientKeyS,
+  date: dateS,
+  groupId: z.number().int().positive({ message: "Choose the group." }),
+  sales: z.number().finite().positive("Type the day's sales amount.").max(1e11),
+  // margin as an amount (marginAmt) or as % of the sales (marginPct)
+  marginAmt: amountS.nullable().optional(),
+  marginPct: z.number().finite().min(0).max(100, "Margin % must be 100 or less.").nullable().optional(),
+  // money received in bank / UPI accounts; the rest is cash
+  bank: z.array(z.object({ accountId: z.number().int().positive(), amount: amountS })).max(20).default([]),
+});
+
+/**
+ * Day-end retail total: the whole day's counter sales as one value line (qty 1, price = the day's
+ * sales) with its margin, saved through the portal's saveValueSale. Money: bank / UPI amounts as
+ * given, the rest in the cash account.
+ */
+export async function createDayEndSale(body: unknown) {
+  const d = dayEndS.parse(body);
+  const sales = money(D(d.sales));
+  const margin = money(d.marginAmt != null ? D(d.marginAmt) : d.marginPct != null ? sales.times(d.marginPct).div(100) : D(-1));
+  if (margin.lt(0)) throw new ApiError(400, "Type the margin.");
+  if (margin.gt(sales)) throw new ApiError(400, "The margin is more than the day's sales.");
+  const bank = d.bank.filter((b) => b.amount > 0);
+  const inBank = money(bank.reduce((a, b) => a.plus(D(b.amount)), D(0)));
+  const inCash = sales.minus(inBank);
+  if (inCash.lt(0)) throw new ApiError(400, "Bank / UPI is more than the day's sales.");
+  const cash = inCash.gt(0) ? await db.account.findFirst({ where: { active: true, type: "CASH" }, orderBy: { id: "asc" }, select: { id: true } }) : null;
+  if (inCash.gt(0) && !cash) throw new ApiError(400, "There is no cash account; put the amount in a bank account.");
+  return saveOnce(d.clientKey, () => callAction(saveValueSale, {
+    clientKey: d.clientKey,
+    channel: "RETAIL",
+    date: d.date,
+    partyId: null,
+    note: "Day-end retail total",
+    lines: [{ groupId: d.groupId, item: "Full day sales", qty: "1", unit: "", rate: sales.toString(), narration: "Full day sales", sales: sales.toString(), cost: sales.minus(margin).toString() }],
+    payments: [...(cash ? [{ accountId: cash.id, amount: inCash.toString() }] : []), ...bank.map((b) => ({ accountId: b.accountId, amount: money(D(b.amount)).toString() }))],
+    credit: "0",
+  }));
 }
 
 const purchaseS = z.object({
