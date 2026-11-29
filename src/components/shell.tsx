@@ -42,7 +42,7 @@ const MENU: { title?: string; items: NavItem[] }[] = [
 const OWNER: NavItem[] = [
   { href: "/settings", label: "Settings", icon: "settings", match: ["/settings"] },
   { href: "/settings/sales", label: "Narrations", icon: "note", match: ["/settings/sales"] },
-  { href: "/settings/import", label: "Import WhatsApp", icon: "import", match: ["/settings/import"] },
+  { href: "/settings/import", label: "Import", icon: "import", match: ["/settings/import"] },
   { href: "/history", label: "History", icon: "history", match: ["/history"] },
 ];
 
