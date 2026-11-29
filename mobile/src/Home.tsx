@@ -171,7 +171,8 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                         <div>
                           <b>{r.party ?? r.label}</b>
                           <small>
-                            {r.label} · {r.number} · {dateText(r.date)}
+                            {r.party ? `${r.label} · ` : ""}
+                            {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}
                           </small>
                         </div>
                         <span className="amt">{money(r.amount)}</span>

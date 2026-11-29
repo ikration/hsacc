@@ -114,7 +114,7 @@ function MoneyForm({ kind, me, active }: { kind: Kind; me: Me; active: boolean }
           <span>{rec ? "Amount received" : "Amount paid"}</span>
           <span className="amount-in">
             <b>₹</b>
-            <input type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
+            <input type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
           </span>
         </label>
         <div className="form-card">

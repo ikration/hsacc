@@ -84,6 +84,12 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     onDone(null);
   };
   useBack(active && !sheet, cancel);
+  // The bottom bar hides while the form is on screen, so Save sits at the bottom with nothing below it
+  useEffect(() => {
+    if (!active) return;
+    document.body.classList.add("in-form");
+    return () => document.body.classList.remove("in-form");
+  }, [active]);
 
   const removeLine = async (l: Line) => {
     if (await ui.confirm({ title: "Remove item?", text: `${l.name}, ${qtyText(l.qty)} × ${money(l.rate)}`, ok: "Remove", danger: true })) set({ lines: d.lines.filter((x) => x.key !== l.key) });

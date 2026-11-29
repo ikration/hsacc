@@ -71,7 +71,7 @@ h1, h2 { margin: 0; }
 .bottom-nav button.on { color: var(--navy); }
 .bottom-nav button.on svg { stroke-width: 2.2; }
 .ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-body.kb .bottom-nav { display: none; }
+body.kb .bottom-nav, body.in-form .bottom-nav { display: none; }
 
 /* ---------- controls ---------- */
 .btn {
@@ -245,7 +245,7 @@ small.bad { color: var(--bad) !important; }
 
 /* ---------- Home ---------- */
 .home-head { padding: calc(var(--top) + 14px) 16px 4px; display: flex; align-items: center; gap: 10px; }
-.home-head img { height: 30px; width: auto; }
+.home-head img { height: 30px; width: auto; mix-blend-mode: multiply; }
 .home-head .grow { flex: 1; }
 .home-title { padding: 6px 16px 0; }
 .home-title h1 { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
@@ -278,16 +278,16 @@ small.bad { color: var(--bad) !important; }
 .rrow .rdot svg { width: 17px; height: 17px; }
 .rrow > div { flex: 1; min-width: 0; }
 .rrow b { display: block; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rrow small { color: var(--muted); font-size: 12.5px; }
+.rrow small { display: block; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rrow .amt { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rrow.off { opacity: .5; text-decoration: line-through; }
 
 /* ---------- Big amount (payments) ---------- */
-.amount-box { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; text-align: center; margin-bottom: 14px; }
-.amount-box > span { font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.amount-box { display: block; margin-top: 10px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; text-align: center; margin-bottom: 14px; }
+.amount-box > span:first-child { font-size: 13.5px; font-weight: 600; color: var(--muted); }
 .amount-in { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 2px; }
 .amount-in b { font-size: 30px; font-weight: 600; }
-.amount-in input { border: 0; outline: none; background: transparent; font: inherit; font-size: 38px; font-weight: 650; letter-spacing: -.02em; text-align: center; width: 100%; max-width: 260px; color: inherit; font-variant-numeric: tabular-nums; }
+.amount-in input { border: 0; outline: none; background: transparent; font: inherit; font-size: 38px; font-weight: 650; letter-spacing: -.02em; text-align: left; min-width: 0; max-width: 260px; color: inherit; font-variant-numeric: tabular-nums; }
 .amount-in input::placeholder { color: #d0d5dd; }
 .amount-box.in { color: var(--good); } .amount-box.out { color: var(--out); }
 .form-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 2px; margin-bottom: 14px; }
@@ -307,3 +307,4 @@ small.bad { color: var(--bad) !important; }
 .foot-note { text-align: center; color: var(--muted); font-size: 12.5px; margin: 18px 16px 24px; }
 .login-card { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 22px 18px 8px; }
 .login-card h1 { font-size: 22px; font-weight: 700; }
+input[type=date].input { min-width: 0; max-width: 100%; }
