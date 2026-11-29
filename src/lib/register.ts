@@ -28,7 +28,7 @@ export async function salesRegister(from: string, to: string, f: { channel?: "RE
   const ch = f.channel ? Prisma.sql`AND x.channel = ${f.channel}::"Channel"` : Prisma.empty;
   const gf = f.groupId ? Prisma.sql`AND x.gid = ${f.groupId}` : Prisma.empty;
   return tx.$queryRaw<RegisterRow[]>`SELECT * FROM (
-      SELECT v."date", v."channel", v."id" AS vid, v."number", pa."name" AS customer, l."groupId" AS gid, g."name" AS grp, sl."name" AS ledger, l."item", l."qty", l."unit", l."rate", l."narration", l."sales", l."cost", v."amount" AS vamount, v."paidAmount" AS vpaid, l."id" AS lid
+      SELECT v."date", v."channel", v."id" AS vid, v."number", pa."name" AS customer, l."groupId" AS gid, g."name" AS grp, sl."name" AS ledger, l."item", l."qty", l."unit", l."rate", COALESCE(NULLIF(l."narration", ''), CASE WHEN l."id" = MIN(l."id") OVER (PARTITION BY l."voucherId") THEN v."note" END) AS narration, l."sales", l."cost", v."amount" AS vamount, v."paidAmount" AS vpaid, l."id" AS lid
       FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId" JOIN "ProductGroup" g ON g."id" = l."groupId"
       LEFT JOIN "Party" pa ON pa."id" = v."partyId" LEFT JOIN "SalesLedger" sl ON sl."id" = l."ledgerId"
       WHERE v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date

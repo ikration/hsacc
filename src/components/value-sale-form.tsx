@@ -35,6 +35,7 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
   const [date, setDate] = useState(initial.date);
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
   const [note, setNote] = useState(initial.note);
+  const [saveNote, setSaveNote] = useState(false);
   const [basis, setBasis] = useState<Basis>("margin");
   const blank = (key: number): Line => ({ key, groupId: "", item: "", qty: "", unit: "", rate: "", narration: "", save: false, sales: "", m: "" });
   const [lines, setLines] = useState<Line[]>(() =>
@@ -63,12 +64,6 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
       if (!l.rate && it.rate) patch.rate = String(it.rate);
       if (l.groupId === "" && it.groupId) patch.groupId = it.groupId;
     }
-    set(l.key, patch);
-  };
-  const setNarration = (l: Line, text: string) => {
-    const t = myNarr.find((x) => x.text.toLowerCase() === text.trim().toLowerCase());
-    const patch: Partial<Line> = { narration: text };
-    if (t?.groupId && l.groupId === "") patch.groupId = t.groupId;
     set(l.key, patch);
   };
   const changeBasis = (b: Basis) => {
@@ -104,7 +99,8 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
     date,
     partyId: partyId === "" ? null : partyId,
     note,
-    lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: String(costOf(l) ?? totalOf(l)), saveTemplate: l.save })),
+    saveNarration: saveNote,
+    lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: String(costOf(l) ?? totalOf(l)) })),
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
     credit: credit || "0",
   });
@@ -147,11 +143,10 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
             const t = totalOf(l);
             const p = c === null ? null : r2(t - c);
             const auto = !!(l.qty.trim() && l.rate.trim());
-            const list = myNarr.filter((x) => !x.groupId || l.groupId === "" || x.groupId === l.groupId);
             const its = items.filter((x) => l.groupId === "" || x.groupId === l.groupId);
             return (
-              <div key={l.key} className="space-y-2 border-b border-line pb-3 last:border-0">
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.8fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(0,0.8fr)_minmax(0,1fr)] lg:items-end">
+              <div key={l.key} className="border-b border-line pb-2 last:border-0">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.6fr)_minmax(0,0.55fr)_minmax(0,0.75fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_1.5rem] lg:items-start">
                   <Field label={`Group${i === 0 ? " *" : ""}`}>
                     <select value={l.groupId} onChange={(e) => setGroup(l, e.target.value ? Number(e.target.value) : "")} className={`${inputCls} ${l.groupId === "" ? "text-mute" : ""}`} autoFocus={!wholesale && i === 0 && !initial.id}>
                       <option value="">Group…</option>
@@ -181,29 +176,16 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
                       className={`${inputCls} text-right font-semibold ${auto ? "bg-tint" : ""}`}
                     />
                   </Field>
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[minmax(0,2.9fr)_minmax(0,0.8fr)_minmax(0,1fr)_auto] lg:items-end">
-                  <Field label="Narration" className="col-span-2 sm:col-span-3 lg:col-span-1">
-                    <input list={`narr-${l.key}`} value={l.narration} onChange={(e) => setNarration(l, e.target.value)} placeholder="Pick or type, e.g. Khaad maal" className={inputCls} />
-                    <datalist id={`narr-${l.key}`}>{list.map((x) => <option key={x.id} value={x.text} />)}</datalist>
-                    {l.narration.trim() && !known.has(l.narration.trim().toLowerCase()) && (
-                      <label className="mt-1 flex items-center gap-1 text-[12px] text-mute">
-                        <input type="checkbox" checked={l.save} onChange={(e) => set(l.key, { save: e.target.checked })} /> Save this narration for next time
-                      </label>
-                    )}
-                  </Field>
                   <Field label={mLabel}>
                     <input inputMode="decimal" value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
-                  </Field>
-                  <Field label="Profit">
-                    <div className={`num flex min-h-11 items-center justify-end rounded-lg bg-tint px-3 text-sm ${p !== null && p < 0 ? "text-bad" : ""}`}>
-                      {p === null ? "–" : `${fmt(p)}${t ? ` · ${((p / t) * 100).toFixed(1)}%` : ""}`}
+                    <div className={`num mt-0.5 text-right text-[12px] ${p !== null && p < 0 ? "text-bad" : "text-mute"}`} title="Profit and margin %">
+                      {p === null ? "Profit –" : `₹${fmt(p)} · ${t ? ((p / t) * 100).toFixed(1) : "0.0"}%`}
                     </div>
                   </Field>
-                  <div className="flex justify-end lg:pb-2">
+                  <div className="flex items-start justify-end lg:pt-8">
                     {lines.length > 1 && (
-                      <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="text-sm text-bad">
-                        Remove
+                      <button type="button" aria-label="Remove line" title="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="text-lg leading-none text-bad">
+                        ×
                       </button>
                     )}
                   </div>
@@ -245,9 +227,26 @@ export function ValueSaleForm({ groups, items, narrations, customers, accounts, 
         </div>
       </div>
 
-      <Field label="Remarks (optional)">
-        <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
-      </Field>
+      <div className="rounded-xl border border-line bg-white p-3">
+        <Field label="Narration (optional, for the whole entry)">
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="Write the narration here, e.g. Khaad maal, Saify Mhow…" className={`${inputCls} min-h-20 py-2`} />
+        </Field>
+        {myNarr.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[12px] text-mute">Saved:</span>
+            {myNarr.slice(0, 12).map((x) => (
+              <button key={x.id} type="button" onClick={() => setNote((v) => (v.trim() ? `${v.trim()}, ${x.text}` : x.text))} className="rounded-full border border-line px-2 py-0.5 text-[12px]">
+                {x.text}
+              </button>
+            ))}
+          </div>
+        )}
+        {note.trim() && note.trim().length <= 200 && !known.has(note.trim().toLowerCase()) && (
+          <label className="mt-2 flex items-center gap-1 text-[12px] text-mute">
+            <input type="checkbox" checked={saveNote} onChange={(e) => setSaveNote(e.target.checked)} /> Save this narration for next time
+          </label>
+        )}
+      </div>
 
       <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint p-3">
         <div className="text-sm">
