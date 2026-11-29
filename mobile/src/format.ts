@@ -40,3 +40,9 @@ export const newKey = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : "k" + Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+
+/** A customer's or supplier's balance in plain words, from the shop's side: + they owe us, - we owe them. */
+export function balanceWords(b: number) {
+  if (Math.abs(b) < 0.005) return "Settled";
+  return b > 0 ? `${money(b)} to receive` : `${money(-b)} to pay`;
+}

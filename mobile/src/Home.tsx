@@ -19,7 +19,7 @@ type Summary = {
   toReceive: number;
   toPay: number;
   stockValue: number;
-  week: { date: string; label: string; sales: number }[];
+  week: { date: string; label: string; sales: number; retail?: number; wholesale?: number }[];
   recent: { id: number; number: string; type: string; label: string; date: string; amount: number; party: string | null; cancelled: boolean }[];
 };
 
@@ -143,17 +143,34 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
             </div>
             <div className="panel">
               <div className="week">
-                {s.week.map((w, i) => (
-                  <div key={w.date} className={i === s.week.length - 1 ? "today" : ""} title={`${w.label}: ${money(w.sales)}`}>
-                    <small style={{ fontSize: 10.5, color: "var(--muted)" }}>{w.sales > 0 ? short(w.sales) : ""}</small>
-                    <i style={{ height: `${Math.max(2, (w.sales / max) * 78)}%` }} />
-                  </div>
-                ))}
+                {s.week.map((w, i) => {
+                  // older portals send only the day total: show it as one retail-coloured bar
+                  const r = w.retail ?? w.sales, ws = w.wholesale ?? 0;
+                  return (
+                    <div key={w.date} className={i === s.week.length - 1 ? "today" : ""} title={`${w.label}: retail ${money(r)} + wholesale ${money(ws)} = ${money(w.sales)}`}>
+                      <small style={{ fontSize: 10.5, color: "var(--muted)" }}>{w.sales > 0 ? short(w.sales) : ""}</small>
+                      <span className="stack" style={{ height: `${Math.max(2, (w.sales / max) * 78)}%` }}>
+                        {r > 0 && <i className="r" style={{ height: `${(r / Math.max(w.sales, 1)) * 100}%` }} />}
+                        {ws > 0 && <i className="w" style={{ height: `${(ws / Math.max(w.sales, 1)) * 100}%` }} />}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               <div className="week-l">
                 {s.week.map((w) => (
                   <span key={w.date}>{dayName(w.date)}</span>
                 ))}
+              </div>
+              <div className="week-key">
+                <span>
+                  <i className="r" />
+                  Retail {short(s.week.reduce((a, w) => a + (w.retail ?? w.sales), 0))}
+                </span>
+                <span>
+                  <i className="w" />
+                  Wholesale {short(s.week.reduce((a, w) => a + (w.wholesale ?? 0), 0))}
+                </span>
               </div>
             </div>
 
@@ -182,7 +199,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 </div>
               </>
             )}
-            <div className="foot-note">Reports, inventory and edits are in More → Open portal.</div>
+            <div className="foot-note">Customer and supplier statements are in More. Reports, inventory and edits are in More → Open portal.</div>
           </>
         )}
       </div>

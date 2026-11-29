@@ -127,7 +127,7 @@ export default function App() {
           <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
         </section>
         <section hidden={tab !== "more"}>
-          <More me={me} onLogout={logout} go={go} />
+          <More me={me} onLogout={logout} go={go} active={tab === "more"} />
         </section>
       </main>
       <nav className="bottom-nav">

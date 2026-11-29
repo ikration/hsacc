@@ -50,7 +50,7 @@ export const GET = withUser(async () => {
     toReceive: num(toReceive),
     toPay: num(toPay),
     stockValue: num(totalStockValue(stock)),
-    week: trend.map((t) => ({ date: t.to, label: t.label, sales: num(t.retail.plus(t.wholesale)) })),
+    week: trend.map((t) => ({ date: t.to, label: t.label, sales: num(t.retail.plus(t.wholesale)), retail: num(t.retail), wholesale: num(t.wholesale) })),
     recent: recent.map((v) => ({ id: v.id, number: v.number, type: v.type, label: LABEL[v.type], date: fromDate(v.date), amount: num(v.amount), party: v.party?.name ?? null, cancelled: v.status === "CANCELLED" })),
   };
 });
