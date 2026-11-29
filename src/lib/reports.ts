@@ -2,11 +2,12 @@
 import { db } from "./db";
 import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook } from "./ledger";
 import { groupReport, type Period } from "./group-reports";
+import { salesRegister } from "./register";
 import { ensureStock } from "./stock";
 import { Prisma } from "@prisma/client";
 import { D, Decimal, ZERO } from "./num";
 import { marginPct, markupPct } from "./costing";
-import { fmtDate } from "./dates";
+import { fmtDate, fromDate } from "./dates";
 
 export type Col = { key: string; label: string; kind?: "money" | "qty" | "pct" | "text" | "date" };
 export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null> };
@@ -15,6 +16,8 @@ const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 
 export const REPORTS = {
   groups: "Group-wise",
+  register: "Sales register",
+  customers: "Customer-wise wholesale",
   daily: "Daily sales & profit",
   monthly: "Monthly summary",
   products: "Profit by item",
@@ -151,6 +154,63 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         columns: [{ key: "name", label: "Party" }, { key: "type", label: "Type" }, { key: "town", label: "Town" }, { key: "receive", label: "To receive / advance", kind: "money" }, { key: "pay", label: "To pay", kind: "money" }, { key: "last", label: "Last activity", kind: "date" }],
         rows: rows.map((r) => ({ name: r.party.name, type: r.party.type, town: r.party.town ?? "", receive: r.balance.gt(0) ? r.balance : null, pay: r.balance.lt(0) ? r.balance.neg() : null, last: r.lastActivity })),
         total: { name: "Total", receive: rows.filter((r) => r.balance.gt(0)).reduce((a, r) => a.plus(r.balance), ZERO), pay: rows.filter((r) => r.balance.lt(0)).reduce((a, r) => a.plus(r.balance.neg()), ZERO) },
+      };
+    }
+    case "register": {
+      const raw = await salesRegister(p.from, p.to, { channel: p.channel, groupId: p.group });
+      const rows = raw.map((r) => {
+        const sales = D(r.sales), cost = r.cost === null ? null : D(r.cost), profit = cost === null ? null : sales.minus(cost);
+        return { date: fromDate(r.date), channel: r.channel === "WHOLESALE" ? "Wholesale" : "Retail", number: r.number ?? "", customer: r.customer ?? "", group: r.grp ?? "No group", ledger: r.ledger ?? "", narration: r.narration ?? "", sales, cost, profit, margin: profit === null ? null : pct(marginPct(profit, sales)) };
+      });
+      const ts = rows.reduce((a, r) => a.plus(r.sales), ZERO), tc = rows.reduce((a, r) => a.plus(r.cost ?? ZERO), ZERO);
+      return {
+        title: `Sales register${p.channel ? (p.channel === "RETAIL" ? " (retail)" : " (wholesale)") : ""} ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        columns: [
+          { key: "date", label: "Date", kind: "date" },
+          { key: "channel", label: "Type" },
+          { key: "number", label: "No." },
+          { key: "customer", label: "Customer" },
+          { key: "group", label: "Group" },
+          { key: "ledger", label: "Ledger" },
+          { key: "narration", label: "Narration" },
+          { key: "sales", label: "Sales value", kind: "money" },
+          { key: "cost", label: "Cost", kind: "money" },
+          { key: "profit", label: "Gross profit", kind: "money" },
+          { key: "margin", label: "Margin %", kind: "pct" },
+        ],
+        rows,
+        total: { date: null, narration: "Total", sales: ts, cost: tc, profit: ts.minus(tc), margin: pct(marginPct(ts.minus(tc), ts)) },
+      };
+    }
+    case "customers": {
+      type R = { pid: number | null; name: string | null; n: bigint; sales: Prisma.Decimal; received: Prisma.Decimal; cost: Prisma.Decimal | null };
+      const raw = await db.$queryRaw<R[]>`
+        SELECT v."partyId" AS pid, pa."name", COUNT(*) AS n, SUM(v."amount") AS sales, SUM(v."paidAmount") AS received,
+          SUM(COALESCE((SELECT SUM(l."cost") FROM "SaleValueLine" l WHERE l."voucherId" = v."id"), 0) + COALESCE((SELECT SUM(l."cost") FROM "VoucherLine" l WHERE l."voucherId" = v."id"), 0)) AS cost
+        FROM "Voucher" v LEFT JOIN "Party" pa ON pa."id" = v."partyId"
+        WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."channel" = 'WHOLESALE' AND v."date" BETWEEN ${p.from}::date AND ${p.to}::date
+        GROUP BY v."partyId", pa."name" ORDER BY SUM(v."amount") DESC`;
+      const bal = new Map((await partyBalances()).map((b) => [b.party.id, b.balance]));
+      const rows = raw.map((r) => {
+        const sales = D(r.sales), cost = D(r.cost ?? 0), profit = sales.minus(cost), received = D(r.received);
+        return { customer: r.name ?? "-", invoices: Number(r.n), sales, cost, profit, margin: pct(marginPct(profit, sales)), received, outstanding: sales.minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
+      });
+      const t = (k: "sales" | "cost" | "profit" | "received" | "outstanding") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
+      return {
+        title: `Customer-wise wholesale ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        columns: [
+          { key: "customer", label: "Customer" },
+          { key: "invoices", label: "Sales", kind: "qty" },
+          { key: "sales", label: "Sales value", kind: "money" },
+          { key: "cost", label: "Cost", kind: "money" },
+          { key: "profit", label: "Gross profit", kind: "money" },
+          { key: "margin", label: "Margin %", kind: "pct" },
+          { key: "received", label: "Received at sale", kind: "money" },
+          { key: "outstanding", label: "Credit from these sales", kind: "money" },
+          { key: "balance", label: "Balance now (all)", kind: "money" },
+        ],
+        rows,
+        total: { customer: "Total", sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))), received: t("received"), outstanding: t("outstanding") },
       };
     }
     case "expenses": {

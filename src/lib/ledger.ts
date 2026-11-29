@@ -392,7 +392,7 @@ function fromDateMinus1(s: string) {
 export async function dailySummary(from: string, to: string, tx: Tx = db) {
   await ensureStock();
   const range = { gte: toDate(from), lte: toDate(to) };
-  const [sales, purchases, expenses, closings, totals, invoices] = await Promise.all([
+  const [sales, purchases, expenses, closings, totals, invoices, valueSales] = await Promise.all([
     tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
       SELECT d."date", s."channel", SUM(s."sales") AS sales, SUM(s."cost") AS cost
       FROM "SaleLine" s JOIN "DayClosing" d ON d."id" = s."dayClosingId"
@@ -405,6 +405,10 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
       SELECT v."date", v."channel", SUM(l."amount") AS sales, SUM(l."cost") AS cost
       FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY v."date", v."channel"`,
+    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
+      SELECT v."date", v."channel", SUM(l."sales") AS sales, SUM(l."cost") AS cost
+      FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
+      WHERE v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY v."date", v."channel"`,
   ]);
 
   type Row = {
@@ -436,7 +440,7 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     r.holiday = c.holiday;
   }
   // day totals (from the WhatsApp sales chat) carry sales and profit; cost is the difference
-  const all = [...sales, ...invoices, ...totals.map((t) => ({ date: t.date, channel: t.channel, sales: t.sales, cost: D(t.sales).minus(D(t.profit)) as unknown as Prisma.Decimal }))];
+  const all = [...sales, ...invoices, ...valueSales, ...totals.map((t) => ({ date: t.date, channel: t.channel, sales: t.sales, cost: D(t.sales).minus(D(t.profit)) as unknown as Prisma.Decimal }))];
   for (const x of all) {
     const r = get(fromDate(x.date));
     const sa = D(x.sales ?? 0), co = D(x.cost ?? 0), pr = sa.minus(co);

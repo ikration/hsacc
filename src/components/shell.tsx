@@ -20,13 +20,14 @@ const NAV = [
 // Rarely used, owner only: kept out of the main menu
 const MORE = [
   { href: "/settings/import", label: "Import WhatsApp" },
+  { href: "/settings/sales", label: "Ledgers & narrations" },
   { href: "/settings", label: "Settings" },
   { href: "/history", label: "History" },
 ];
 
 const QUICK = [
-  { href: "/sales/new?type=retail", label: "New retail sale", sub: "One sale or the whole day, item-wise", c: "bg-good", k: "R" },
-  { href: "/sales/new?type=wholesale", label: "New wholesale sale", sub: "Invoice for a customer", c: "bg-navy", k: "W" },
+  { href: "/sales/new?type=retail", label: "New retail sale", sub: "Day's counter sales by group and value", c: "bg-good", k: "R" },
+  { href: "/sales/new?type=wholesale", label: "New wholesale sale", sub: "Customer, goods by narration, value", c: "bg-navy", k: "W" },
   { href: "/money/new?type=RECEIPT", label: "Receive payment", sub: "Customer pays their balance", c: "bg-good", k: "+" },
   { href: "/money/new?type=PAYMENT", label: "Supplier payment", sub: "Includes advances", c: "bg-bad", k: "−" },
   { href: "/purchases/new", label: "Add purchase", sub: "Item, qty and total amount", c: "bg-navy", k: "P" },
@@ -43,18 +44,18 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
   return (
     <div className="min-h-screen md:grid md:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="no-print sticky top-0 hidden h-screen flex-col gap-0.5 overflow-y-auto bg-navy p-3 text-white md:flex">
-        <Link href="/" className="mb-3 rounded-lg bg-white p-1.5">
+        <Link prefetch={false} href="/" className="mb-3 rounded-lg bg-white p-1.5">
           <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-auto w-full" priority />
         </Link>
         {nav.map((n) => (
-          <Link key={n.href} href={n.href} className={`rounded-lg px-3 py-2 text-sm font-medium ${active(n.match) ? "bg-white/15 text-white" : "text-blue-100 hover:bg-white/10"}`}>
+          <Link prefetch={false} key={n.href} href={n.href} className={`rounded-lg px-3 py-2 text-sm font-medium ${active(n.match) ? "bg-white/15 text-white" : "text-blue-100 hover:bg-white/10"}`}>
             {n.label}
           </Link>
         ))}
         <div className="mt-auto border-t border-white/15 pt-3 text-sm text-blue-100">
           {more.length > 0 && (
             <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-              {more.map((m) => <Link key={m.href} href={m.href} className="underline-offset-2 hover:underline">{m.label}</Link>)}
+              {more.map((m) => <Link prefetch={false} key={m.href} href={m.href} className="underline-offset-2 hover:underline">{m.label}</Link>)}
             </div>
           )}
           <div className="font-semibold text-white">{user.name}</div>
@@ -66,19 +67,19 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
       </aside>
 
       <header className="no-print sticky top-0 z-20 flex items-center justify-between border-b border-line bg-white px-4 py-2 md:hidden">
-        <Link href="/">
+        <Link prefetch={false} href="/">
           <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-8 w-auto" priority />
         </Link>
         <details className="relative">
           <summary className="cursor-pointer list-none rounded-lg border border-line px-3 py-1.5 text-sm font-semibold">Menu</summary>
           <div className="absolute right-0 mt-2 w-56 rounded-xl border border-line bg-white p-2 shadow-lg">
             {nav.map((n) => (
-              <Link key={n.href} href={n.href} className={`block rounded-lg px-3 py-2 text-sm ${active(n.match) ? "bg-tint font-semibold text-navy" : ""}`}>
+              <Link prefetch={false} key={n.href} href={n.href} className={`block rounded-lg px-3 py-2 text-sm ${active(n.match) ? "bg-tint font-semibold text-navy" : ""}`}>
                 {n.label}
               </Link>
             ))}
             {more.map((m) => (
-              <Link key={m.href} href={m.href} className="block rounded-lg px-3 py-1.5 text-xs text-mute">{m.label}</Link>
+              <Link prefetch={false} key={m.href} href={m.href} className="block rounded-lg px-3 py-1.5 text-xs text-mute">{m.label}</Link>
             ))}
             <form action={logoutAction} className="border-t border-line px-3 pt-2">
               <button className="text-sm text-mute">Log out ({user.name})</button>
@@ -104,7 +105,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
           <div className="absolute inset-x-0 bottom-0 rounded-t-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
             <div className="mb-2 font-semibold">Add</div>
             {QUICK.map((q) => (
-              <Link key={q.href} href={q.href} onClick={() => setOpen(false)} className="flex items-center gap-3 border-b border-line py-3 last:border-0">
+              <Link prefetch={false} key={q.href} href={q.href} onClick={() => setOpen(false)} className="flex items-center gap-3 border-b border-line py-3 last:border-0">
                 <span className={`flex h-9 w-9 items-center justify-center rounded-lg font-bold text-white ${q.c}`}>{q.k}</span>
                 <span>
                   <span className="block font-semibold">{q.label}</span>

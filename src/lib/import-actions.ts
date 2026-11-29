@@ -5,7 +5,6 @@
 // chat again only adds new messages. A whole import can be undone if nothing in it was edited.
 
 import { z } from "zod";
-import { revalidatePath } from "next/cache";
 import { db } from "./db";
 import { requireOwner } from "./auth";
 import { audit } from "./audit";
@@ -248,7 +247,6 @@ export async function runImport(input: unknown): Promise<ImportResult> {
       },
       { timeout: 120000, maxWait: 20000 },
     );
-    revalidatePath("/", "layout");
     const total = added.purchases + added.sales + added.receipts + added.payments;
     return {
       ok: total
@@ -289,6 +287,5 @@ export async function undoImport(_: unknown, fd: FormData): Promise<{ error?: st
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Undo failed" };
   }
-  revalidatePath("/", "layout");
   return { ok: "Import undone." };
 }

@@ -5,7 +5,6 @@
 
 import { z } from "zod";
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
 import { Prisma, type VoucherType } from "@prisma/client";
 import { db } from "./db";
 import { requireUser, requireOwner, createSession, destroySession, verifyLogin, hashPassword, type CurrentUser } from "./auth";
@@ -16,7 +15,9 @@ import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
 import { refreshStock, ensureStock } from "./stock";
 
-export type FormState = { error?: string; ok?: string } | undefined;
+// goto: where the browser should go after a successful save (done on the client; a server-side
+// redirect from an action sometimes left the form stuck on "Saving…").
+export type FormState = { error?: string; ok?: string; goto?: string } | undefined;
 
 const dateS = z.string().refine(isDateStr, "Enter a valid date");
 const amountS = z.coerce.number().finite().nonnegative().max(1e11);
@@ -40,9 +41,10 @@ const msg = (e: unknown) =>
         ? e.message
         : "Something went wrong";
 
-function refresh() {
-  revalidatePath("/", "layout");
-}
+// Pages are all dynamic, so nothing is cached on the server. The form shows fresh figures by calling
+// router.refresh() after a successful save (FormMessage); revalidating inside the action response
+// sometimes left the form stuck on "Saving…".
+function refresh() {}
 
 async function assertUnlocked(date: string, what = "This date") {
   if (await isDateLocked(date)) throw new Error(`${what} (${date}) is in a closed day. Ask the owner to reopen that day first.`);
@@ -156,8 +158,7 @@ export async function saveProduct(_: FormState, fd: FormData): Promise<FormState
   } catch (e) {
     return { error: msg(e) };
   }
-  refresh();
-  redirect(`/stock/products/${id}?saved=1`);
+  return { goto: `/stock/products/${id}?saved=1` };
 }
 
 export async function saveGroup(_: FormState, fd: FormData): Promise<FormState> {
@@ -297,8 +298,7 @@ export async function saveParty(_: FormState, fd: FormData): Promise<FormState> 
   } catch (e) {
     return { error: msg(e) };
   }
-  refresh();
-  redirect(`/parties/${id}`);
+  return { goto: `/parties/${id}` };
 }
 
 export async function saveAccount(_: FormState, fd: FormData): Promise<FormState> {
@@ -467,8 +467,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
   } catch (e) {
     return { error: msg(e) };
   }
-  refresh();
-  redirect(`/purchases/${id}?saved=1`);
+  return { goto: `/purchases/${id}?saved=1` };
 }
 
 const saleS = z.object({
@@ -556,8 +555,203 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
   } catch (e) {
     return { error: msg(e) };
   }
+  return { goto: `/sales/${id}?saved=1` };
+}
+
+const valueSaleS = z.object({
+  id: optId,
+  clientKey: z.string().min(8).max(64).optional(),
+  channel: z.enum(["RETAIL", "WHOLESALE"]),
+  date: dateS,
+  partyId: optId,
+  note: optStr,
+  lines: z
+    .array(
+      z.object({
+        groupId: z.preprocess((v) => (v === "" ? undefined : v), idS.optional()),
+        ledgerId: optId.optional(),
+        narration: z.string().trim().max(200).default(""),
+        sales: posAmountS,
+        cost: amountS,
+        saveTemplate: z.boolean().optional(),
+      }),
+    )
+    .min(1, "Add at least one line"),
+  payments: z.array(z.object({ accountId: idS, amount: amountS })).default([]),
+  credit: amountS.default(0),
+});
+
+/**
+ * Value-based sale: one or more lines of group + narration + sales value + cost (no items or quantities).
+ * Retail is usually the whole day's counter sales; wholesale is one customer's goods.
+ * Money received goes to the accounts; credit goes on the customer's account.
+ */
+export async function saveValueSale(_: FormState, fd: FormData): Promise<FormState> {
+  let id: number;
+  try {
+    const user = await requireUser();
+    const d = valueSaleS.parse(parseJson(fd));
+    d.lines.forEach((l, i) => {
+      if (!l.groupId) throw new Error(`Line ${i + 1}: choose the inventory group.`);
+      if (D(l.cost).gt(D(l.sales))) throw new Error(`Line ${i + 1}: cost (${l.cost}) is more than the sales value (${l.sales}). Check the margin.`);
+    });
+    const total = money(d.lines.reduce((a, l) => a.plus(D(l.sales)), D(0)));
+    const pays = d.payments.filter((p) => p.amount > 0);
+    if (new Set(pays.map((p) => p.accountId)).size !== pays.length) throw new Error("Each account can appear only once in the payment.");
+    const paid = money(pays.reduce((a, p) => a.plus(D(p.amount)), D(0)));
+    const credit = money(D(d.credit));
+    const diff = total.minus(paid).minus(credit);
+    if (!diff.isZero()) throw new Error(`Cash + bank + credit (${paid.plus(credit).toFixed(2)}) must equal the sales value (${total.toFixed(2)}). Difference ${diff.toFixed(2)}.`);
+    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the customer for a wholesale sale.");
+    if (credit.gt(0) && !d.partyId) throw new Error(`₹${credit.toFixed(2)} is on credit, so choose the customer it goes on.`);
+    await assertUnlocked(d.date, "The sale date");
+    const groups = new Set((await db.productGroup.findMany({ where: { id: { in: d.lines.map((l) => l.groupId!) } }, select: { id: true } })).map((g) => g.id));
+    if (d.lines.some((l) => !groups.has(l.groupId!))) throw new Error("A chosen group no longer exists.");
+    const lines = d.lines.map((l) => ({ groupId: l.groupId!, ledgerId: l.ledgerId ?? null, narration: l.narration, sales: money(D(l.sales)).toString(), cost: money(D(l.cost)).toString() }));
+    const payments = pays.map((p) => ({ accountId: p.accountId, amount: money(D(p.amount)).toString() }));
+    const data = {
+      type: "SALE" as VoucherType,
+      channel: d.channel,
+      date: toDate(d.date),
+      partyId: d.partyId,
+      accountId: null,
+      amount: total.toString(),
+      paidAmount: paid.toString(),
+      discount: "0",
+      note: d.note ?? null,
+    };
+    id = await db.$transaction(async (tx) => {
+      // narrations: count uses of saved ones (most used come first), save new ones when asked
+      const texts = [...new Set(d.lines.map((l) => l.narration).filter(Boolean))];
+      if (texts.length) {
+        const known = await tx.narrationTemplate.findMany({ where: { text: { in: texts, mode: "insensitive" } }, select: { id: true, text: true } });
+        if (known.length) await tx.narrationTemplate.updateMany({ where: { id: { in: known.map((k) => k.id) } }, data: { useCount: { increment: 1 } } });
+        const knownT = new Set(known.map((k) => k.text.toLowerCase()));
+        for (const l of d.lines)
+          if (l.saveTemplate && l.narration && !knownT.has(l.narration.toLowerCase())) {
+            await tx.narrationTemplate.create({ data: { text: l.narration, groupId: l.groupId, useCount: 1 } });
+            knownT.add(l.narration.toLowerCase());
+          }
+      }
+      if (d.id) {
+        const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { valueLines: true, lines: true, payments: true } });
+        if (before.type !== "SALE" || before.status !== "ACTIVE") throw new Error("This sale can't be edited.");
+        if (before.lines.length) throw new Error("This sale was entered item by item; edit it on the item-wise screen.");
+        await assertUnlocked(fromDate(before.date), "The original sale date");
+        await assertEditable(user, fromDate(before.date));
+        await tx.saleValueLine.deleteMany({ where: { voucherId: d.id } });
+        await tx.voucherPayment.deleteMany({ where: { voucherId: d.id } });
+        await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, valueLines: { create: lines }, payments: { create: payments } } });
+        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})`, before, { ...data, valueLines: lines, payments });
+        return d.id;
+      }
+      if (d.clientKey) {
+        const dup = await tx.voucher.findUnique({ where: { clientKey: d.clientKey } });
+        if (dup) return dup.id;
+      }
+      const number = await nextNumber(tx, "SALE");
+      const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, valueLines: { create: lines }, payments: { create: payments } } });
+      await audit(tx, user, "voucher", v.id, "create", `${number} ${d.channel === "RETAIL" ? "retail" : "wholesale"} sale ${total.toFixed(2)}`, undefined, { ...data, valueLines: lines, payments });
+      return v.id;
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { goto: `/sales/${id}?saved=1` };
+}
+
+// ---------- Narrations, sales ledgers, group stock counts (Settings / Stock) ----------
+
+const channelOpt = z.preprocess((v) => (v === "" || v === null || v === undefined ? null : v), z.enum(["RETAIL", "WHOLESALE"]).nullable());
+
+export async function saveNarration(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const d = z.object({ id: optId, text: z.string().trim().min(1, "Type the narration").max(200), groupId: optId, channel: channelOpt, active: z.boolean() }).parse({
+      id: fd.get("id"),
+      text: fd.get("text"),
+      groupId: fd.get("groupId"),
+      channel: fd.get("channel"),
+      active: fd.get("hasActive") ? fd.get("active") === "on" : true,
+    });
+    await db.$transaction(async (tx) => {
+      const data = { text: d.text, groupId: d.groupId, channel: d.channel, active: d.active };
+      if (d.id) {
+        const before = await tx.narrationTemplate.findUniqueOrThrow({ where: { id: d.id } });
+        await tx.narrationTemplate.update({ where: { id: d.id }, data });
+        await audit(tx, user, "narration", d.id, "edit", `Narration "${d.text}" changed`, before, data);
+      } else {
+        const n = await tx.narrationTemplate.create({ data });
+        await audit(tx, user, "narration", n.id, "create", `Narration "${d.text}" added`, undefined, data);
+      }
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
   refresh();
-  redirect(`/sales/${id}?saved=1`);
+  return { ok: "Saved." };
+}
+
+export async function saveLedger(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const d = z.object({ id: optId, name: z.string().trim().min(1, "Type the ledger name").max(80), groupId: optId, channel: channelOpt, active: z.boolean() }).parse({
+      id: fd.get("id"),
+      name: fd.get("name"),
+      groupId: fd.get("groupId"),
+      channel: fd.get("channel"),
+      active: fd.get("hasActive") ? fd.get("active") === "on" : true,
+    });
+    await db.$transaction(async (tx) => {
+      const data = { name: d.name, groupId: d.groupId, channel: d.channel, active: d.active };
+      if (d.id) {
+        const before = await tx.salesLedger.findUniqueOrThrow({ where: { id: d.id } });
+        await tx.salesLedger.update({ where: { id: d.id }, data });
+        await audit(tx, user, "ledger", d.id, "edit", `Sales ledger "${d.name}" changed`, before, data);
+      } else {
+        const n = await tx.salesLedger.create({ data });
+        await audit(tx, user, "ledger", n.id, "create", `Sales ledger "${d.name}" added`, undefined, data);
+      }
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  return { ok: "Saved." };
+}
+
+/** Physically counted stock value of a group on a date. Later stock values start from this figure. */
+export async function saveGroupCount(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireUser();
+    const d = z.object({ groupId: idS, date: dateS, value: amountS, note: optStr }).parse({ groupId: fd.get("groupId"), date: fd.get("date"), value: fd.get("value"), note: fd.get("note") });
+    if (d.date > todayStr()) throw new Error("The count date can't be in the future.");
+    await db.$transaction(async (tx) => {
+      const g = await tx.productGroup.findUniqueOrThrow({ where: { id: d.groupId } });
+      const c = await tx.groupStockCount.create({ data: { groupId: d.groupId, date: toDate(d.date), value: money(D(d.value)).toString(), note: d.note ?? null, createdById: user.id } });
+      await audit(tx, user, "stockcount", c.id, "create", `Stock count ${g.name} on ${d.date}: ${money(D(d.value)).toFixed(2)}`, undefined, d);
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  return { ok: "Stock count saved." };
+}
+
+export async function deleteGroupCount(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const id = idS.parse(fd.get("id"));
+    await db.$transaction(async (tx) => {
+      const c = await tx.groupStockCount.findUniqueOrThrow({ where: { id }, include: { group: { select: { name: true } } } });
+      await tx.groupStockCount.delete({ where: { id } });
+      await audit(tx, user, "stockcount", id, "delete", `Stock count ${c.group.name} on ${fromDate(c.date)} removed`, c);
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  refresh();
+  return { ok: "Removed." };
 }
 
 const moneyS = z.object({
@@ -614,8 +808,7 @@ export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> 
   } catch (e) {
     return { error: msg(e) };
   }
-  refresh();
-  redirect(path + "?saved=1");
+  return { goto: path + "?saved=1" };
 }
 
 const adjS = z.object({
@@ -674,8 +867,7 @@ export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormSt
   } catch (e) {
     return { error: msg(e) };
   }
-  refresh();
-  redirect(`/stock/adjust/${id}?saved=1`);
+  return { goto: `/stock/adjust/${id}?saved=1` };
 }
 
 export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormState> {

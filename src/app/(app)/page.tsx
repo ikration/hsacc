@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, stockPosition, salesSummary } from "@/lib/ledger";
+import { accountBalances, partyBalances, salesSummary } from "@/lib/ledger";
+import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { PageHead, Stat, Card, LinkButton, Notice, btnBrand } from "@/components/ui";
 import { DailyReportButton } from "@/components/daily-report-button";
 import { fmtMoney, fmtPct, D, ZERO } from "@/lib/num";
@@ -17,7 +18,7 @@ export default async function Dashboard() {
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
     partyBalances(),
-    stockPosition(today),
+    groupStockValues(today),
     db.voucher.findMany({ orderBy: { id: "desc" }, take: 8, select: { id: true, number: true, type: true, date: true, amount: true, status: true, party: { select: { name: true } } } }),
     db.product.count(),
   ]);
@@ -29,7 +30,7 @@ export default async function Dashboard() {
   const bank = accts.filter((a) => a.account.type !== "CASH").reduce((x, a) => x.plus(a.balance), ZERO);
   const custOut = parties.filter((p) => p.balance.gt(0) && p.party.type !== "SUPPLIER").reduce((a, p) => a.plus(p.balance), ZERO);
   const suppOut = parties.filter((p) => p.balance.lt(0)).reduce((a, p) => a.plus(p.balance.abs()), ZERO);
-  const stockValue = stock.reduce((a, s) => a.plus(s.value), ZERO);
+  const stockValue = totalStockValue(stock);
 
   return (
     <>
@@ -69,7 +70,7 @@ export default async function Dashboard() {
         <Stat label="Bank balance" value={fmtMoney(bank)} sub="bank + UPI" href="/accounts" />
         <Stat label="Customer outstanding" value={fmtMoney(custOut)} tone="good" href="/customers?due=1" />
         <Stat label="Supplier outstanding" value={fmtMoney(suppOut)} tone="bad" href="/suppliers?due=1" />
-        <Stat label="Inventory value" value={fmtMoney(stockValue)} href="/stock" />
+        <Stat label="Inventory value" value={fmtMoney(stockValue)} sub="estimated at cost" href="/stock" />
       </div>
 
       <Card className="mt-4">

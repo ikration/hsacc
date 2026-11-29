@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useMemo, useState } from "react";
 import { savePurchase } from "@/lib/actions";
-import { FormMessage, Submit } from "./forms";
+import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, btnGhost } from "./ui";
 import { ProductPicker, type ProductOpt } from "./product-picker";
 
@@ -34,7 +34,8 @@ export function PurchaseForm({
   accounts: Opt[];
   initial: PurchaseInitial;
 }) {
-  const [state, action] = useActionState(savePurchase, undefined);
+  const [state, action, busy] = useActionState(savePurchase, undefined);
+  const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
   const [mode, setMode] = useState<"quick" | "bill">("quick");
   const [date, setDate] = useState(initial.date);
@@ -75,7 +76,7 @@ export function PurchaseForm({
   });
 
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       <div className="grid gap-3 sm:grid-cols-3">
@@ -183,7 +184,7 @@ export function PurchaseForm({
           </div>
           <div className={due > 0 ? "text-bad" : "text-mute"}>{due > 0 ? `₹${fmt(due)} goes on the supplier's account` : due < 0 ? "Paid is more than total" : "Fully paid"}</div>
         </div>
-        <Submit>Save purchase</Submit>
+        <Submit busy={busy}>Save purchase</Submit>
       </div>
     </form>
   );

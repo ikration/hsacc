@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useMemo, useState } from "react";
 import { saveClosing } from "@/lib/actions";
-import { FormMessage, Submit } from "./forms";
+import { FormMessage, Submit, useKeepForm } from "./forms";
 import { inputCls, btnGhost, btnBrand } from "./ui";
 import { ProductPicker, type ProductOpt, type GroupOpt } from "./product-picker";
 
@@ -68,7 +68,8 @@ export function ClosingForm({
   holiday: boolean;
   note: string;
 }) {
-  const [state, action] = useActionState(saveClosing, undefined);
+  const [state, action, busy] = useActionState(saveClosing, undefined);
+  const onSubmit = useKeepForm(action);
   const [groupF, setGroupF] = useState<number | "">("");
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState<RowState[]>(() =>
@@ -162,7 +163,7 @@ export function ClosingForm({
   const firstAcc = accounts[0]?.id;
 
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
 
@@ -392,10 +393,10 @@ export function ClosingForm({
           {Math.abs(diff) >= 0.01 ? <span className="ml-2 font-semibold text-bad">Difference ₹{f2(diff)}</span> : <span className="ml-2 font-semibold text-good">Balanced</span>}
         </div>
         <div className="flex gap-2">
-          <Submit className={btnGhost} name="intent" value="save">
+          <Submit busy={busy} className={btnGhost} name="intent" value="save">
             Save draft
           </Submit>
-          <Submit className={btnBrand} name="intent" value="close">
+          <Submit busy={busy} className={btnBrand} name="intent" value="close">
             Close day
           </Submit>
         </div>

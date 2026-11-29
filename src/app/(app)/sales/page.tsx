@@ -28,7 +28,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
     ...(channel ? { channel } : {}),
     ...(partyId ? { partyId } : {}),
     ...(q ? { number: { contains: q, mode: "insensitive" } } : {}),
-    ...(groupId || item ? { lines: { some: { ...(groupId ? { groupId } : {}), ...(item ? { product: { name: { contains: item, mode: "insensitive" } } } : {}) } } } : {}),
+    ...(item ? { OR: [{ lines: { some: { ...(groupId ? { groupId } : {}), product: { name: { contains: item, mode: "insensitive" } } } } }, { valueLines: { some: { ...(groupId ? { groupId } : {}), narration: { contains: item, mode: "insensitive" } } } }] } : groupId ? { OR: [{ lines: { some: { groupId } } }, { valueLines: { some: { groupId } } }] } : {}),
   };
   // imported day totals and old daily closings have no customer, item or invoice number
   const showDays = !partyId && !groupId && !item && !q;
@@ -36,7 +36,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
   const [rows, count, sum, customers, groups, dayTotals, closings] = await Promise.all([
     db.voucher.findMany({
       where,
-      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 } },
+      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 }, valueLines: { select: { narration: true, sales: true, group: { select: { name: true } } }, take: 4 } },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: (page - 1) * PAGE,
       take: PAGE,
@@ -95,7 +95,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </label>
-            <label className="flex flex-col text-[13px] text-mute">Item<input name="item" defaultValue={item} placeholder="Item name" className={`${inputCls} mt-1 w-40!`} /></label>
+            <label className="flex flex-col text-[13px] text-mute">Item / narration<input name="item" defaultValue={item} placeholder="e.g. Khaad maal" className={`${inputCls} mt-1 w-40!`} /></label>
             <label className="flex flex-col text-[13px] text-mute">Invoice no.<input name="q" defaultValue={q} placeholder="S-…" className={`${inputCls} mt-1 w-32!`} /></label>
           </>
         }
@@ -116,7 +116,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                     <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/sales/${r.id}`}>{r.number}</Link></td>
                     <td>{r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</td>
                     <td>{r.party?.name ?? "Walk-in"}</td>
-                    <td className="max-w-[260px] truncate">{r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}</td>
+                    <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>
                     <td className="num text-right">{fmtMoney(r.amount)}</td>
                     <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
                   </tr>
