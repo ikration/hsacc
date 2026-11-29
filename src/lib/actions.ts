@@ -564,7 +564,8 @@ const valueSaleS = z.object({
   channel: z.enum(["RETAIL", "WHOLESALE"]),
   date: dateS,
   partyId: optId,
-  note: optStr,
+  saveNarration: z.boolean().optional(),
+  note: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? null : v), z.string().trim().max(2000, "Narration is too long (2,000 letters at most)").nullable().optional()),
   lines: z
     .array(
       z.object({
@@ -649,6 +650,12 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
             await tx.narrationTemplate.create({ data: { text: l.narration, groupId: l.groupId, useCount: 1 } });
             knownT.add(l.narration.toLowerCase());
           }
+      }
+      // the narration box of the whole sale: count a saved one, or save it when asked
+      if (d.note && d.note.length <= 200) {
+        const t = await tx.narrationTemplate.findFirst({ where: { text: { equals: d.note, mode: "insensitive" } }, select: { id: true } });
+        if (t) await tx.narrationTemplate.update({ where: { id: t.id }, data: { useCount: { increment: 1 } } });
+        else if (d.saveNarration) await tx.narrationTemplate.create({ data: { text: d.note, channel: d.channel, useCount: 1 } });
       }
       if (d.id) {
         const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { valueLines: true, lines: true, payments: true } });

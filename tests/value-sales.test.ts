@@ -202,4 +202,31 @@ describe("value-based wholesale", () => {
     const pdf = await PDFDocument.load(await dailyReportPdf(r));
     expect(pdf.getPageCount()).toBe(4);
   });
+
+  it("one narration for the whole entry shows once, on the first line; it can be saved for next time", async () => {
+    const D2 = "2026-11-21";
+    expect(
+      await run(
+        A.saveValueSale(
+          undefined,
+          fd({
+            channel: "RETAIL",
+            date: D2,
+            note: "Saify Mhow maal",
+            saveNarration: true,
+            lines: [
+              { groupId: bags, item: "School Bag", qty: 2, unit: "pcs", rate: 100, sales: 200, cost: 160 },
+              { groupId: khaad, sales: 100, cost: 80 },
+            ],
+            payments: [{ accountId: cash, amount: 300 }],
+          }),
+        ),
+      ),
+    ).toBeNull();
+    const reg = await buildReport("register", { from: D2, to: D2 });
+    expect(reg.rows.map((r) => r.narration)).toEqual(["Saify Mhow maal", ""]);
+    const r = await dailyReport(D2);
+    expect(r.retail.rows.map((x) => x.narration)).toEqual(["Saify Mhow maal", ""]);
+    expect((await db.narrationTemplate.findUniqueOrThrow({ where: { text: "Saify Mhow maal" } })).channel).toBe("RETAIL");
+  });
 });
