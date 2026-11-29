@@ -57,6 +57,19 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 - Report totals are added up in the database. Lists only send the columns they show.
 - Put the Vercel functions in the same region as the database (Vercel → Settings → Functions → Function Region). A database in Asia with functions in the US adds a delay to every query.
 
+## Android app
+
+`mobile/` is the Husaini Shop Android app (React + Capacitor). It has Sales, Purchase, Payment / Receipt and Profile, and works on the same database as the portal through `/api/mobile/*`:
+
+- Login uses the portal's users and passwords. The app gets a session token (same `Session` table, 30 days, removed on logout) and sends it as `Authorization: Bearer …`. Only the app's own origin is allowed by CORS.
+- Saving calls the portal's own `saveSale` (item-wise, so item stock goes down), `savePurchase` and `saveMoney`, so stock, customer/supplier accounts, cash & bank, closing locks, staff limits, history and reports work exactly as in the portal. Each entry carries a key, so a double tap or a retry never saves twice.
+- Item and customer/supplier search happen on the server (50/40 results at a time); the phone never downloads the whole list.
+- An unsaved invoice is kept on the phone until it is saved or discarded.
+
+Build: GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push that changes `mobile/` and puts it on the `android-latest` release. Locally: `cd mobile && npm ci && npm run android`, then open `mobile/android` in Android Studio. `VITE_API_URL` sets the server (default `https://hsacc.vercel.app`).
+
+For Google Play and stable updates, add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; the workflow then builds a signed release APK and an `.aab` for Play. Without them it builds a debug-signed APK for testing.
+
 ## Local development
 
 Requirements: Node 20+, PostgreSQL 14+.

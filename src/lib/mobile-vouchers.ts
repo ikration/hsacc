@@ -1,0 +1,222 @@
+import "server-only";
+// Lists, details and saving of sales, purchases, receipts and payments for the Android app.
+// Saving goes through the portal's own server actions (saveSale, savePurchase, saveMoney), so stock,
+// customer/supplier accounts, cash & bank and reports are updated exactly as when saving in the portal.
+import { z } from "zod";
+import type { VoucherType } from "@prisma/client";
+import { db } from "./db";
+import { D, money } from "./num";
+import { fromDate } from "./dates";
+import { saveSale, savePurchase, saveMoney } from "./actions";
+import { audit } from "./audit";
+import type { CurrentUser } from "./auth";
+import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
+
+const PAGE = 30;
+
+/** Recent entries of one type, newest first, with search (number, customer/supplier, remarks, bill no.). */
+export async function listVouchers(type: VoucherType, url: string) {
+  const u = new URL(url);
+  const q = (u.searchParams.get("q") ?? "").trim().slice(0, 60);
+  const before = parseInt(u.searchParams.get("before") ?? "", 10) || null;
+  const rows = await db.voucher.findMany({
+    where: {
+      type,
+      ...(before ? { id: { lt: before } } : {}),
+      ...(q
+        ? {
+            OR: [
+              { number: { contains: q, mode: "insensitive" as const } },
+              { party: { name: { contains: q, mode: "insensitive" as const } } },
+              { note: { contains: q, mode: "insensitive" as const } },
+              { billNo: { contains: q, mode: "insensitive" as const } },
+            ],
+          }
+        : {}),
+    },
+    select: { id: true, number: true, date: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, party: { select: { name: true } }, account: { select: { name: true } } },
+    orderBy: { id: "desc" },
+    take: PAGE,
+  });
+  return {
+    rows: rows.map((v) => ({
+      id: v.id,
+      number: v.number,
+      date: fromDate(v.date),
+      party: v.party?.name ?? null,
+      amount: num(v.amount),
+      paid: type === "SALE" || type === "PURCHASE" ? num(v.paidAmount) : num(v.amount),
+      status: type === "SALE" || type === "PURCHASE" ? payStatus(v.status, D(v.amount), D(v.paidAmount)) : v.status === "ACTIVE" ? "Saved" : "Cancelled",
+      channel: v.channel,
+      billNo: v.billNo,
+      note: v.note,
+      account: v.account?.name ?? null,
+    })),
+    more: rows.length === PAGE,
+  };
+}
+
+/** One sale or purchase with its lines, for the invoice view. */
+export async function voucherDetail(type: VoucherType, id: number) {
+  const v = await db.voucher.findFirst({
+    where: { id, type },
+    include: {
+      party: { select: { id: true, name: true, phone: true } },
+      account: { select: { name: true } },
+      lines: { orderBy: { id: "asc" }, include: { product: { select: { name: true, unit: true } } } },
+      valueLines: { orderBy: { id: "asc" }, include: { group: { select: { name: true } } } },
+      payments: { include: { account: { select: { name: true } } } },
+    },
+  });
+  if (!v) throw new ApiError(404, "Not found. It may have been removed.");
+  const groupIds = [...new Set(v.lines.map((l) => l.groupId).filter((g): g is number => g != null))];
+  const groups = new Map((await db.productGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })).map((g) => [g.id, g.name]));
+  const amount = D(v.amount);
+  const paid = D(v.paidAmount);
+  return {
+    id: v.id,
+    number: v.number,
+    date: fromDate(v.date),
+    channel: v.channel,
+    party: v.party,
+    billNo: v.billNo,
+    note: v.note,
+    status: payStatus(v.status, amount, paid),
+    discount: num(v.discount),
+    subtotal: num(amount.plus(D(v.discount))),
+    amount: num(amount),
+    paid: num(paid),
+    outstanding: num(amount.minus(paid)),
+    lines: [
+      ...v.lines.map((l) => ({
+        name: l.product.name,
+        unit: l.product.unit,
+        group: l.groupId ? groups.get(l.groupId) ?? "" : "",
+        qty: num(l.qty),
+        rate: l.rate != null ? num(l.rate) : num(l.qty) ? Math.round((num(l.amount) / num(l.qty)) * 100) / 100 : 0,
+        // quantity × price as typed; an invoice discount is shown once below, not spread over the lines
+        amount: l.rate != null ? num(money(D(l.qty).times(D(l.rate)))) : num(l.amount),
+      })),
+      ...v.valueLines.map((l) => ({ name: l.narration || "Sales value", unit: "", group: l.group.name, qty: null, rate: null, amount: num(l.sales) })),
+    ],
+    payments: v.payments.length
+      ? v.payments.map((p) => ({ account: p.account.name, amount: num(p.amount) }))
+      : v.account && paid.gt(0)
+        ? [{ account: v.account.name, amount: num(paid) }]
+        : [],
+  };
+}
+
+const lineS = z.object({
+  productId: z.number().int().positive(),
+  qty: z.number().finite().positive("Quantity must be more than zero").max(1e9),
+  rate: z.number().finite().nonnegative("Price can't be negative").max(1e9),
+});
+const lineAmount = (l: z.infer<typeof lineS>) => money(D(l.qty).times(D(l.rate)));
+const amountS = z.number().finite().nonnegative().max(1e11);
+
+/** The entry saved with this key (so a retried or double-tapped save never makes a second one). */
+async function savedByKey(clientKey: string) {
+  const v = await db.voucher.findUnique({ where: { clientKey }, select: { id: true, number: true, amount: true, paidAmount: true } });
+  if (!v) throw new ApiError(500, "Saved, but could not read it back. Please check the list.");
+  return { id: v.id, number: v.number, amount: num(v.amount), paid: num(v.paidAmount) };
+}
+
+/**
+ * Runs the portal's save. If the same entry was already saved (a double tap or a retry after a lost
+ * reply reaching the server at the same moment), that one is returned instead of an error.
+ */
+async function saveOnce(clientKey: string, run: () => Promise<void>) {
+  try {
+    await run();
+  } catch (e) {
+    if (!(await db.voucher.findUnique({ where: { clientKey }, select: { id: true } }))) throw e;
+  }
+  return savedByKey(clientKey);
+}
+
+/** Saves the customer's mobile number on their account if they had none. */
+async function rememberPhone(user: CurrentUser, partyId: number, phone: string | null) {
+  if (!phone) return;
+  const p = await db.party.findUnique({ where: { id: partyId }, select: { phone: true, name: true } });
+  if (!p || p.phone) return;
+  await db.$transaction(async (tx) => {
+    await tx.party.update({ where: { id: partyId }, data: { phone } });
+    await audit(tx, user, "party", partyId, "edit", `${p.name}: mobile number added from the app`, { phone: null }, { phone });
+  });
+}
+
+const saleS = z.object({
+  clientKey: clientKeyS,
+  date: dateS,
+  channel: z.enum(["RETAIL", "WHOLESALE"]).default("RETAIL"),
+  partyId: z.number().int().positive().nullable().optional(),
+  mobile: optText(20),
+  note: optText(),
+  discount: amountS.default(0),
+  received: amountS.default(0),
+  accountId: z.number().int().positive().nullable().optional(),
+  lines: z.array(lineS).min(1, "Add at least one item").max(200),
+});
+
+export async function createSale(user: CurrentUser, body: unknown) {
+  const d = saleS.parse(body);
+  if (d.received > 0 && !d.accountId) throw new ApiError(400, "Choose the payment method (cash or bank).");
+  if (d.mobile && !/^[0-9+\-\s]{6,20}$/.test(d.mobile)) throw new ApiError(400, "Mobile number looks wrong.");
+  const note = [d.note, !d.partyId && d.mobile ? `Mobile: ${d.mobile}` : null].filter(Boolean).join(" · ") || null;
+  const saved = await saveOnce(d.clientKey, () => callAction(saveSale, {
+    clientKey: d.clientKey,
+    channel: d.channel,
+    date: d.date,
+    partyId: d.partyId ?? null,
+    note,
+    discount: d.discount,
+    lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, amount: lineAmount(l).toNumber() })),
+    payments: d.received > 0 ? [{ accountId: d.accountId, amount: d.received }] : [],
+  }));
+  if (d.partyId) await rememberPhone(user, d.partyId, d.mobile);
+  return saved;
+}
+
+const purchaseS = z.object({
+  clientKey: clientKeyS,
+  date: dateS,
+  partyId: z.number().int().positive().nullable().optional(),
+  billNo: optText(60),
+  note: optText(),
+  paid: amountS.default(0),
+  accountId: z.number().int().positive().nullable().optional(),
+  lines: z.array(lineS).min(1, "Add at least one item").max(200),
+});
+
+export async function createPurchase(body: unknown) {
+  const d = purchaseS.parse(body);
+  if (d.paid > 0 && !d.accountId) throw new ApiError(400, "Choose the payment method (cash or bank).");
+  return saveOnce(d.clientKey, () => callAction(savePurchase, {
+    clientKey: d.clientKey,
+    date: d.date,
+    partyId: d.partyId ?? null,
+    billNo: d.billNo,
+    note: d.note,
+    paidAmount: d.paid,
+    accountId: d.paid > 0 ? d.accountId : null,
+    lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, amount: lineAmount(l).toNumber() })),
+  }));
+}
+
+const moneyS = z.object({
+  clientKey: clientKeyS,
+  type: z.enum(["RECEIPT", "PAYMENT"]),
+  date: dateS,
+  partyId: z.number({ message: "Choose the customer or supplier." }).int().positive(),
+  amount: z.number().finite().positive("Amount must be more than zero").max(1e11),
+  accountId: z.number({ message: "Choose cash or bank." }).int().positive(),
+  reference: optText(60),
+  note: optText(),
+});
+
+export async function createMoney(body: unknown) {
+  const d = moneyS.parse(body);
+  const note = [d.reference ? `Ref: ${d.reference}` : null, d.note].filter(Boolean).join(" · ") || null;
+  return saveOnce(d.clientKey, () => callAction(saveMoney, { clientKey: d.clientKey, type: d.type, date: d.date, partyId: d.partyId, accountId: d.accountId, amount: d.amount, note }));
+}

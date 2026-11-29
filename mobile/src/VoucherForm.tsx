@@ -1,0 +1,265 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type Me, type Party, type Saved } from "./api";
+import { cleanNum, money, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
+import { ItemSheet, type Line } from "./ItemSheet";
+import { PartyPicker } from "./PartyPicker";
+import { AccountChips } from "./AccountChips";
+import { NumInput, useBack, useUi } from "./ui";
+
+type Draft = {
+  clientKey: string;
+  date: string;
+  channel: "RETAIL" | "WHOLESALE";
+  party: Party | null;
+  mobile: string;
+  billNo: string;
+  note: string;
+  lines: Line[];
+  discount: string;
+  paid: string;
+  accountId: number | null;
+};
+
+const draftKey = (mode: string) => `hs_draft_${mode}`;
+const blank = (me: Me): Draft => ({
+  clientKey: newKey(),
+  date: todayLocal(),
+  channel: "RETAIL",
+  party: null,
+  mobile: "",
+  billNo: "",
+  note: "",
+  lines: [],
+  discount: "",
+  paid: "",
+  accountId: me.accounts.find((a) => a.type === "CASH")?.id ?? me.accounts[0]?.id ?? null,
+});
+function loadDraft(mode: string): Draft | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(draftKey(mode)) ?? "null") as Draft | null;
+    return d && Array.isArray(d.lines) ? d : null;
+  } catch {
+    return null;
+  }
+}
+export const hasDraft = (mode: string) => !!loadDraft(mode)?.lines.length;
+
+/** New sale invoice or new purchase: items added one by one through the Add Item sheet. */
+export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purchase"; me: Me; active: boolean; onDone: (saved: Saved | null) => void }) {
+  const ui = useUi();
+  const sale = mode === "sale";
+  const [d, setD] = useState<Draft>(() => loadDraft(mode) ?? blank(me));
+  const [sheet, setSheet] = useState<{ edit: Line | null } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false); // blocks a second tap before the screen updates
+  const [error, setError] = useState("");
+  const set = (p: Partial<Draft>) => {
+    setError("");
+    setD((x) => ({ ...x, ...p }));
+  };
+
+  // Keep the unsaved invoice on the phone, so closing the app or a crash doesn't lose the items
+  useEffect(() => {
+    try {
+      if (d.lines.length || d.party || d.note) localStorage.setItem(draftKey(mode), JSON.stringify(d));
+      else localStorage.removeItem(draftKey(mode));
+    } catch {
+      /* storage full or blocked: the form still works */
+    }
+  }, [d, mode]);
+
+  const subtotal = useMemo(() => round2(d.lines.reduce((a, l) => a + round2(l.qty * l.rate), 0)), [d.lines]);
+  const discount = sale ? parseNum(d.discount) || 0 : 0;
+  const total = round2(subtotal - discount);
+  const paidN = parseNum(d.paid) || 0;
+  const outstanding = round2(total - paidN);
+
+  const cancel = async () => {
+    if (saving) return;
+    const dirty = d.lines.length > 0 || !!d.party || !!d.note.trim();
+    if (dirty && !(await ui.confirm({ title: sale ? "Discard this invoice?" : "Discard this purchase?", text: `${d.lines.length} item${d.lines.length === 1 ? "" : "s"} entered will be lost.`, ok: "Discard", cancel: "Keep editing", danger: true }))) return;
+    localStorage.removeItem(draftKey(mode));
+    onDone(null);
+  };
+  useBack(active && !sheet, cancel);
+
+  const removeLine = async (l: Line) => {
+    if (await ui.confirm({ title: "Remove item?", text: `${l.name}, ${qtyText(l.qty)} × ${money(l.rate)}`, ok: "Remove", danger: true })) set({ lines: d.lines.filter((x) => x.key !== l.key) });
+  };
+
+  const save = async () => {
+    if (busy.current) return;
+    let problem = "";
+    if (!d.date) problem = "Choose the date.";
+    else if (!d.lines.length) problem = "Add at least one item.";
+    else if (discount < 0 || discount > subtotal) problem = "Discount can't be more than the subtotal.";
+    else if (paidN > total + 0.001) problem = `${sale ? "Amount received" : "Amount paid"} can't be more than the total.`;
+    else if (paidN > 0 && !d.accountId) problem = "Choose the payment method.";
+    else if (outstanding > 0.001 && !d.party) problem = sale ? `${money(outstanding)} is unpaid. Choose the customer to put it on their account, or enter the full amount received.` : `${money(outstanding)} is unpaid. Choose the supplier, or enter the full amount paid.`;
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    busy.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const body = sale
+        ? { clientKey: d.clientKey, date: d.date, channel: d.channel, partyId: d.party?.id ?? null, mobile: d.mobile.trim() || null, note: d.note.trim() || null, discount, received: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) }
+        : { clientKey: d.clientKey, date: d.date, partyId: d.party?.id ?? null, billNo: d.billNo.trim() || null, note: d.note.trim() || null, paid: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) };
+      const saved = await api<Saved>(sale ? "/sales" : "/purchases", { method: "POST", body, timeoutMs: 45000 });
+      localStorage.removeItem(draftKey(mode));
+      onDone(saved);
+    } catch (e) {
+      // The same entry key is sent again on retry, so a save that did reach the server is never made twice.
+      setError((e as Error).message);
+      ui.toast((e as Error).message, "error");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="screen form-screen">
+      <header className="bar">
+        <button type="button" className="icon-btn" aria-label="Back" onClick={cancel}>
+          ←
+        </button>
+        <h1>{sale ? "New sale" : "New purchase"}</h1>
+      </header>
+      <div className="scroll pad">
+        <div className="row2">
+          <label className="field">
+            <span>{sale ? "Date" : "Purchase date"}</span>
+            <input className="input" type="date" value={d.date} max="2099-12-31" onChange={(e) => set({ date: e.target.value })} />
+          </label>
+          {sale ? (
+            <div className="field">
+              <span>Sale type</span>
+              <div className="seg">
+                {(["RETAIL", "WHOLESALE"] as const).map((c) => (
+                  <button type="button" key={c} className={d.channel === c ? "on" : ""} onClick={() => set({ channel: c })}>
+                    {c === "RETAIL" ? "Retail" : "Wholesale"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <label className="field">
+              <span>Supplier invoice no.</span>
+              <input className="input" value={d.billNo} placeholder="Optional" maxLength={60} onChange={(e) => set({ billNo: e.target.value })} />
+            </label>
+          )}
+        </div>
+
+        <div className="field">
+          <span>{sale ? "Customer" : "Supplier"}</span>
+          <PartyPicker
+            kind={sale ? "CUSTOMER" : "SUPPLIER"}
+            label={sale ? "Customer" : "Supplier"}
+            value={d.party}
+            onChange={(p) => set({ party: p, mobile: p?.phone ?? (sale && !p ? d.mobile : "") })}
+            none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No supplier (cash purchase)", hint: "Must be paid in full." }}
+          />
+        </div>
+        {sale && (
+          <label className="field">
+            <span>Customer mobile</span>
+            <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
+          </label>
+        )}
+        <label className="field">
+          <span>Narration / remarks</span>
+          <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
+        </label>
+
+        <div className="section-head">
+          <h2>Items {d.lines.length > 0 && <span className="count">{d.lines.length}</span>}</h2>
+        </div>
+        {d.lines.length === 0 && <div className="empty small">No items yet. Tap “Add item” below.</div>}
+        <ul className="lines">
+          {d.lines.map((l) => (
+            <li key={l.key} className="line">
+              <button type="button" className="line-main" onClick={() => setSheet({ edit: l })} aria-label={`Edit ${l.name}`}>
+                <b>{l.name}</b>
+                <small>
+                  {l.group} · {qtyText(l.qty)} {l.unit} × {money(l.rate)}
+                </small>
+              </button>
+              <div className="line-amt">{money(round2(l.qty * l.rate))}</div>
+              <button type="button" className="icon-btn del" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l)}>
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button type="button" className="btn add big block" onClick={() => setSheet({ edit: null })}>
+          + Add item
+        </button>
+
+        <div className="summary">
+          <div>
+            <span>Subtotal</span>
+            <b>{money(subtotal)}</b>
+          </div>
+          {sale && (
+            <div>
+              <span>Discount</span>
+              <span className="sum-input">
+                <NumInput label="Discount" value={d.discount} onChange={(v) => set({ discount: v })} />
+              </span>
+            </div>
+          )}
+          <div className="grand">
+            <span>{sale ? "Invoice total" : "Purchase total"}</span>
+            <b>{money(total)}</b>
+          </div>
+          <div>
+            <span>{sale ? "Amount received" : "Amount paid"}</span>
+            <span className="sum-input">
+              <NumInput label={sale ? "Amount received" : "Amount paid"} value={d.paid} onChange={(v) => set({ paid: v })} />
+            </span>
+          </div>
+          <div className="quick">
+            <button type="button" className="btn ghost small" onClick={() => set({ paid: total > 0 ? cleanNum(total.toFixed(2)) : "" })}>
+              Full amount
+            </button>
+            <button type="button" className="btn ghost small" onClick={() => set({ paid: "" })}>
+              Nothing {sale ? "received" : "paid"}
+            </button>
+          </div>
+          <div className="field">
+            <span>Payment method</span>
+            <AccountChips accounts={me.accounts} value={d.accountId} onChange={(id) => set({ accountId: id })} />
+          </div>
+          <div className={"grand " + (outstanding > 0.001 ? "bad" : "")}>
+            <span>{sale ? "Outstanding balance" : "Outstanding payable"}</span>
+            <b>{money(outstanding)}</b>
+          </div>
+        </div>
+        {error && (
+          <div className="error-box" role="alert">
+            {error}
+          </div>
+        )}
+      </div>
+      <div className="save-bar">
+        <button type="button" className="btn primary big block" disabled={saving} onClick={save}>
+          {saving ? "Saving…" : sale ? `SAVE INVOICE · ${money(total)}` : `SAVE PURCHASE · ${money(total)}`}
+        </button>
+      </div>
+      <ItemSheet
+        open={!!sheet}
+        mode={mode}
+        groups={me.groups}
+        edit={sheet?.edit ?? null}
+        onClose={() => setSheet(null)}
+        onSave={(l) => {
+          set({ lines: sheet?.edit ? d.lines.map((x) => (x.key === l.key ? l : x)) : [...d.lines, l] });
+          setSheet(null);
+        }}
+      />
+    </div>
+  );
+}
