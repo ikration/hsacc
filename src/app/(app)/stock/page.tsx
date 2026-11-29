@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { stockPosition } from "@/lib/ledger";
-import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost, Card , SubNav, PURCHASE_TABS } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, Card, SubNav, PURCHASE_TABS, statsRow, MList, MRow, btnPrimary } from "@/components/ui";
 import { fmtMoney, fmtQty, D, ZERO, Decimal } from "@/lib/num";
 import { todayStr, isDateStr, fmtDateLong, fmtDate } from "@/lib/dates";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
@@ -55,25 +55,44 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
           <Link className="font-semibold text-bad underline" href="/stock/unassigned">{noGroup} item{noGroup === 1 ? "" : "s"} without a group</Link> can&apos;t be bought or sold until fixed.
         </Card>
       )}
-      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className={statsRow(4)}>
         <Stat label={itemView ? "Item stock value" : "Stock value"} value={fmtMoney(itemView ? value : totalStockValue(gStock))} sub={itemView ? undefined : "estimated, after value-based sales"} tone="tint" />
         <Stat label="Items" value={rows.length} />
         <Stat label="Low stock" value={rows.filter((r) => r.low).length} tone={rows.some((r) => r.low) ? "bad" : undefined} href={keep({ ...(groupParam ? { group: String(groupParam) } : {}), show: "low" })} />
         <Stat label="Below zero" value={rows.filter((r) => r.negative).length} tone={rows.some((r) => r.negative) ? "bad" : undefined} href={keep({ ...(groupParam ? { group: String(groupParam) } : {}), show: "low" })} />
       </div>
-      <form className="no-print mb-3 flex flex-wrap items-end gap-2">
-        <label className="flex flex-col text-[13px] text-mute">As at<input type="date" name="date" defaultValue={date} className={`${inputCls} mt-1 w-40!`} /></label>
-        <label className="flex flex-col text-[13px] text-mute">Group<SearchSelectField name="group" defaultValue={groupParam === "none" ? -1 : groupParam} options={[...groups.map((g) => ({ id: g.id, name: g.name })), { id: -1, name: "No group" }]} emptyLabel="All groups" placeholder="All groups" className="mt-1 w-44" ariaLabel="Group" /></label>
-        <label className="flex flex-col text-[13px] text-mute">Show<select name="show" defaultValue={sp.show ?? ""} className={`${inputCls} mt-1 w-40!`}><option value="">All</option><option value="low">Low or below zero</option></select></label>
-        <label className="flex flex-col text-[13px] text-mute">Search item<input name="q" defaultValue={sp.q} placeholder="Name or code" className={`${inputCls} mt-1 w-44!`} /></label>
-        <button className={btnGhost}>Show</button>
+      <form className="no-print mb-4 grid grid-cols-2 items-end gap-2 sm:flex sm:flex-wrap">
+        <label className="flex flex-col text-[13px] text-mute">As at<input type="date" name="date" defaultValue={date} className={`${inputCls} mt-1 sm:w-40!`} /></label>
+        <label className="flex flex-col text-[13px] text-mute">Group<SearchSelectField name="group" defaultValue={groupParam === "none" ? -1 : groupParam} options={[...groups.map((g) => ({ id: g.id, name: g.name })), { id: -1, name: "No group" }]} emptyLabel="All groups" placeholder="All groups" className="mt-1 sm:w-44" ariaLabel="Group" /></label>
+        <label className="flex flex-col text-[13px] text-mute">Show<select name="show" defaultValue={sp.show ?? ""} className={`${inputCls} mt-1 sm:w-40!`}><option value="">All</option><option value="low">Low or below zero</option></select></label>
+        <label className="flex flex-col text-[13px] text-mute">Search item<input name="q" defaultValue={sp.q} placeholder="Name or code" className={`${inputCls} mt-1 sm:w-44!`} /></label>
+        <button className={`${btnPrimary} min-h-11`}>Show</button>
         {itemView ? <Link className="pb-3 text-sm text-navy" href={keep({})}>← By group</Link> : <Link className="pb-3 text-sm text-navy" href={keep({ view: "all" })}>All items →</Link>}
       </form>
 
       {!itemView ? (
         gRows.length === 0 ? <Empty>No groups yet. <Link className="text-navy underline" href="/stock/groups">Add your groups</Link>, then items.</Empty> : (
           <>
-          <Table head={<tr><th className={th}>Group</th><th className={thR}>Items</th><th className={thR}>Items value</th><th className={thR}>Value-based sales cost</th><th className={thR}>Stock value</th><th className={th}>Basis</th></tr>} foot={<tr><td>Total</td><td className="num text-right">{rows.length}</td><td className="num text-right">{fmtMoney(value)}</td><td /><td className="num text-right">{fmtMoney(totalStockValue(gStock))}</td><td /></tr>}>
+          <Table
+            mobile={
+              <MList>
+                {gRows.map((g) => {
+                  const x = gStock.get(g.id);
+                  return (
+                    <MRow
+                      key={g.id ?? 0}
+                      href={keep({ group: g.id === null ? "none" : String(g.id) })}
+                      title={g.name}
+                      sub={`${g.items} items · ${x?.count ? `counted ${fmtDate(x.count.date)}` : "estimated"}${g.short > 0 ? ` · ${g.short} short` : ""}${g.low > 0 ? ` · ${g.low} low` : ""}`}
+                      amount={fmtMoney(x?.value ?? g.value)}
+                      tone={x?.value.isNegative() ? "bad" : undefined}
+                    />
+                  );
+                })}
+                <MRow title="Total" amount={fmtMoney(totalStockValue(gStock))} />
+              </MList>
+            }
+            head={<tr><th className={th}>Group</th><th className={thR}>Items</th><th className={thR}>Items value</th><th className={thR}>Value-based sales cost</th><th className={thR}>Stock value</th><th className={th}>Basis</th></tr>} foot={<tr><td>Total</td><td className="num text-right">{rows.length}</td><td className="num text-right">{fmtMoney(value)}</td><td /><td className="num text-right">{fmtMoney(totalStockValue(gStock))}</td><td /></tr>}>
             {gRows.map((g) => {
               const x = gStock.get(g.id);
               return (
@@ -95,7 +114,22 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
         <p className="mb-2 rounded-lg border border-blue-200 bg-tint px-3 py-2 text-sm text-navy">Item quantities below include purchases, adjustments and item-wise sales only. Value-based sales in this group ({fmtMoney(gs.valueSalesCost)} at cost) lower the group&apos;s value to {fmtMoney(gs.value)}, not these quantities. Count the stock and adjust items when you need exact quantities.</p>
       ) : null)}
       {itemView && (rows.length === 0 ? <Empty>No items here. <Link className="text-navy underline" href="/stock/products/new">Add an item</Link>.</Empty> : (
-        <Table head={<tr><th className={th}>Item</th><th className={th}>Group</th><th className={thR}>Qty</th><th className={thR}>Avg cost</th><th className={thR}>Value</th><th className={th}></th></tr>}
+        <Table
+          mobile={
+            <MList>
+              {rows.map((r) => (
+                <MRow
+                  key={r.product.id}
+                  href={`/stock/products/${r.product.id}`}
+                  title={r.product.name}
+                  sub={`${r.product.group?.name ?? "No group"} · ${fmtQty(r.qty)} ${r.product.unit} · avg ${fmtMoney(r.avgCost)}`}
+                  amount={fmtMoney(r.value)}
+                  tag={r.negative ? <Tag tone="bad">Short</Tag> : r.low ? <Tag tone="brand">Low</Tag> : undefined}
+                />
+              ))}
+            </MList>
+          }
+          head={<tr><th className={th}>Item</th><th className={th}>Group</th><th className={thR}>Qty</th><th className={thR}>Avg cost</th><th className={thR}>Value</th><th className={th}></th></tr>}
           foot={<tr><td colSpan={4}>Total</td><td className="num text-right">{fmtMoney(value)}</td><td /></tr>}>
           {rows.map((r) => (
             <tr key={r.product.id}>

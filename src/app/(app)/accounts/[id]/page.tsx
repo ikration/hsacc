@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { accountBook } from "@/lib/ledger";
-import { PageHead, Table, th, thR, Stat, LinkButton } from "@/components/ui";
+import { PageHead, Table, th, thR, Stat, LinkButton, statsRow } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
@@ -18,7 +18,7 @@ export default async function Book({ params, searchParams }: { params: Promise<{
     <>
       <PageHead title={`${b.account.name}: day book`} actions={<LinkButton href={`/api/export?report=account&account=${b.account.id}&from=${from}&to=${to}`}>Excel</LinkButton>} />
       <Filters from={from} to={to} />
-      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className={statsRow(4)}>
         <Stat label="Opening" value={fmtMoney(b.opening)} />
         <Stat label="In" value={fmtMoney(tin)} tone="good" />
         <Stat label="Out" value={fmtMoney(tout)} tone="bad" />

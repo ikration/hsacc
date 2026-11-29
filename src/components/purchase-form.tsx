@@ -1,8 +1,10 @@
 "use client";
-import { useActionState, useMemo, useState } from "react";
+import { useActionState, useCallback, useMemo, useState } from "react";
 import { savePurchase } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
-import { Field, inputCls, btnGhost } from "./ui";
+import { Field, inputCls, btnGhost, btnPrimary, btnBig, Section, SaveBar, chipBtn, segWrap, segBtn } from "./ui";
+import { Sheet } from "./sheet";
+import { Icon } from "./icons";
 import { ProductPicker, findProduct, type ProductOpt } from "./product-picker";
 import { SearchSelect } from "./search-select";
 
@@ -48,27 +50,34 @@ export function PurchaseForm({
   const [lines, setLines] = useState<Line[]>(
     initial.lines.length
       ? initial.lines.map((l, i) => ({ key: i, productId: l.productId, qty: l.qty, amount: l.amount, rate: n(l.qty) ? String(r2(n(l.amount) / n(l.qty))) : "" }))
-      : [{ key: 0, productId: "", qty: "", rate: "", amount: "" }],
+      : [],
   );
+  // the item being added or edited in the popup (key -1 = a new one)
+  const [draft, setDraft] = useState<Line | null>(null);
   const unit = (pid: number | "") => findProduct(products, pid)?.unit ?? "";
 
-  const set = (key: number, patch: Partial<Line>) =>
-    setLines((ls) =>
-      ls.map((l) => {
-        if (l.key !== key) return l;
-        const nl = { ...l, ...patch };
-        // a new item's typed purchase price starts the rate
-        if ("productId" in patch && !nl.rate) {
-          const pp = findProduct(products, nl.productId)?.purchasePrice;
-          if (pp) {
-            nl.rate = String(pp);
-            if (mode === "bill" && n(nl.qty)) nl.amount = String(r2(n(nl.qty) * pp));
-          }
-        }
-        if (mode === "bill" && ("qty" in patch || "rate" in patch)) nl.amount = String(r2(n(nl.qty) * n(nl.rate)));
-        return nl;
-      }),
-    );
+  /** Applies a change to a line: a new item's purchase price starts the rate; qty × rate gives the amount. */
+  const patch = (l: Line, p: Partial<Line>): Line => {
+    const nl = { ...l, ...p };
+    if ("productId" in p && !nl.rate) {
+      const pp = findProduct(products, nl.productId)?.purchasePrice;
+      if (pp) {
+        nl.rate = String(pp);
+        if (mode === "bill" && n(nl.qty)) nl.amount = String(r2(n(nl.qty) * pp));
+      }
+    }
+    if (mode === "bill" && ("qty" in p || "rate" in p)) nl.amount = String(r2(n(nl.qty) * n(nl.rate)));
+    return nl;
+  };
+  const setD = (p: Partial<Line>) => setDraft((d) => (d ? patch(d, p) : d));
+  const openNew = () => setDraft({ key: -1, productId: "", qty: "", rate: "", amount: "" });
+  const close = useCallback(() => setDraft(null), []);
+  const commit = (again: boolean) => {
+    if (!draft || draft.productId === "" || !(n(draft.qty) > 0)) return;
+    setLines((ls) => (draft.key === -1 ? [...ls, { ...draft, key: Math.max(0, ...ls.map((x) => x.key + 1)) }] : ls.map((l) => (l.key === draft.key ? draft : l))));
+    if (again) openNew();
+    else setDraft(null);
+  };
   const total = useMemo(() => r2(lines.reduce((a, l) => a + n(l.amount), 0)), [lines]);
   const due = r2(total - n(paid));
 
@@ -83,105 +92,142 @@ export function PurchaseForm({
     accountId: accountId || null,
     lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, groupId: findProduct(products, l.productId)?.groupId ?? null, qty: l.qty, amount: l.amount || "0" })),
   });
+  const dp = draft ? findProduct(products, draft.productId) : undefined;
+  const draftOk = !!draft && draft.productId !== "" && n(draft.qty) > 0;
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Date">
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
-        </Field>
-        <Field label="Supplier (needed if not fully paid)">
-          <SearchSelect options={suppliers} value={partyId} onChange={setPartyId} emptyLabel="No supplier / several" placeholder="Search supplier…" ariaLabel="Supplier" add={{ kind: "supplier", label: "supplier" }} />
-        </Field>
-        <Field label="Bill no. (optional)">
-          <input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={inputCls} />
-        </Field>
-      </div>
+      <Section>
+        <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)_200px]">
+          <Field label="Date">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
+          </Field>
+          <Field label="Supplier">
+            <SearchSelect options={suppliers} value={partyId} onChange={setPartyId} emptyLabel="No supplier / several" placeholder="Search supplier…" ariaLabel="Supplier" add={{ kind: "supplier", label: "supplier" }} />
+          </Field>
+          <Field label="Bill no. (optional)">
+            <input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={inputCls} />
+          </Field>
+        </div>
+      </Section>
 
-      <div className="rounded-xl border border-line bg-white p-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold">Products</div>
-          <div className="inline-flex rounded-lg border border-line p-0.5 text-sm" role="tablist">
-            {(["quick", "bill"] as const).map((m) => (
-              <button key={m} type="button" onClick={() => setMode(m)} className={`rounded-md px-3 py-1.5 font-semibold ${mode === m ? "bg-navy text-white" : "text-mute"}`}>
-                {m === "quick" ? "Qty + total" : "Qty × rate"}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="space-y-2">
-          {lines.map((l) => {
-            const avg = n(l.qty) ? n(l.amount) / n(l.qty) : 0;
-            return (
-              <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                <Field label="Group and item" className="col-span-2 sm:col-span-1">
-                  <ProductPicker products={products} value={l.productId} onChange={(id) => set(l.key, { productId: id })} />
-                </Field>
-                <Field label={`Qty${unit(l.productId) ? " (" + unit(l.productId) + ")" : ""}`}>
-                  <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
-                </Field>
-                {mode === "bill" ? (
-                  <Field label="Rate">
-                    <input inputMode="decimal" value={l.rate} onChange={(e) => set(l.key, { rate: e.target.value })} className={`${inputCls} text-right`} />
-                  </Field>
-                ) : (
-                  <Field label="Total amount">
-                    <input inputMode="decimal" value={l.amount} onChange={(e) => set(l.key, { amount: e.target.value })} className={`${inputCls} text-right`} />
-                  </Field>
-                )}
-                <div className="text-right text-sm sm:pb-2.5">
-                  <div className="text-[13px] text-mute">{mode === "bill" ? "Amount" : "Avg rate"}</div>
-                  <div className="num font-semibold">{mode === "bill" ? fmt(n(l.amount)) : avg ? fmt(avg) : "–"}</div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Remove line"
-                  onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls))}
-                  className="col-span-2 min-h-9 text-sm text-mute hover:text-bad sm:col-span-1 sm:pb-2.5"
-                >
-                  Remove
-                </button>
-              </div>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          className={`${btnGhost} mt-2`}
-          onClick={() => setLines((ls) => [...ls, { key: Math.max(...ls.map((x) => x.key)) + 1, productId: "", qty: "", rate: "", amount: "" }])}
-        >
-          + Add product
+      <Section title={<>Items{lines.length > 0 && <span className="ml-1.5 rounded-full bg-tint px-2 py-0.5 text-xs text-navy">{lines.length}</span>}</>}>
+        {lines.length > 0 && (
+          <ul className="-mt-1 mb-3 divide-y divide-line">
+            {lines.map((l) => {
+              const p = findProduct(products, l.productId);
+              return (
+                <li key={l.key} className="flex items-center gap-2">
+                  <button type="button" onClick={() => setDraft({ ...l })} className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{p?.name ?? "Choose item"}</span>
+                      <span className="block text-[13px] text-mute">
+                        {p?.group ? `${p.group} · ` : ""}
+                        {l.qty || 0} {unit(l.productId)}
+                        {n(l.qty) ? ` × ₹${fmt(n(l.amount) / n(l.qty))}` : ""}
+                      </span>
+                    </span>
+                    <span className="num font-semibold">₹{fmt(n(l.amount))}</span>
+                  </button>
+                  <button type="button" aria-label="Remove item" title="Remove" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-red-50 hover:text-danger">
+                    <Icon name="trash" className="size-[18px]" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <button type="button" onClick={openNew} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navy/30 bg-tint/50 text-[15px] font-semibold text-navy hover:bg-tint">
+          <Icon name="plus" className="size-5" strokeWidth={2.2} /> Add item
         </button>
-      </div>
+      </Section>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Paid now">
-          <input inputMode="decimal" value={paid} onChange={(e) => setPaid(e.target.value)} className={`${inputCls} text-right`} />
-        </Field>
-        <Field label="Paid from">
-          <SearchSelect options={accounts} value={accountId} onChange={setAccountId} placeholder="Cash or bank…" ariaLabel="Paid from" add={{ kind: "account", label: "account" }} />
-        </Field>
-        <div className="flex items-end">
-          <button type="button" className={btnGhost} onClick={() => setPaid(String(total))}>
-            Paid in full
-          </button>
+      <Section title="Payment">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Paid now (₹)">
+            <div className="flex gap-2">
+              <input inputMode="decimal" value={paid} onChange={(e) => setPaid(e.target.value)} placeholder="0" className={`${inputCls} text-right text-lg font-semibold`} />
+              <button type="button" className={`${btnGhost} min-h-11 shrink-0`} onClick={() => setPaid(String(total))}>Full</button>
+            </div>
+          </Field>
+          <Field label="Paid from">
+            {accounts.length <= 4 ? (
+              <div className="flex flex-wrap gap-2">
+                {accounts.map((a) => (
+                  <button key={a.id} type="button" onClick={() => setAccountId(a.id)} className={chipBtn(accountId === a.id)}>{a.name}</button>
+                ))}
+              </div>
+            ) : (
+              <SearchSelect options={accounts} value={accountId} onChange={setAccountId} placeholder="Cash or bank…" ariaLabel="Paid from" add={{ kind: "account", label: "account" }} />
+            )}
+          </Field>
         </div>
-      </div>
-      <Field label="Note (optional)">
-        <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
-      </Field>
+        <Field label="Note (optional)" className="mt-3">
+          <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
+        </Field>
+      </Section>
 
-      <div className="sticky bottom-24 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint p-3 md:bottom-2">
-        <div className="text-sm">
-          <div>
-            Total <span className="num text-lg font-bold">₹{fmt(total)}</span>
+      <SaveBar
+        summary={
+          <>
+            <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span></div>
+            <div className={`text-[13px] ${due > 0 ? "text-bad" : "text-mute"}`}>{due > 0 ? `₹${fmt(due)} on credit` : due < 0 ? "Paid is more than total" : total > 0 ? "Fully paid" : "Add items to see the total"}</div>
+          </>
+        }
+      >
+        <Submit busy={busy} className={btnBig}>Save purchase</Submit>
+      </SaveBar>
+
+      <Sheet
+        open={!!draft}
+        title={draft?.key === -1 ? "Add item" : "Edit item"}
+        onClose={close}
+        footer={
+          <div className="flex gap-2">
+            {draft?.key === -1 && <button type="button" disabled={!draftOk} onClick={() => commit(true)} className={`${btnGhost} min-h-12 flex-1`}>Add & next</button>}
+            <button type="button" disabled={!draftOk} onClick={() => commit(false)} className={`${btnPrimary} min-h-12 flex-1`}>
+              {draft?.key === -1 ? "Add" : "Update"}{draftOk ? ` · ₹${fmt(n(draft!.amount))}` : ""}
+            </button>
           </div>
-          <div className={due > 0 ? "text-bad" : "text-mute"}>{due > 0 ? `₹${fmt(due)} goes on the supplier's account` : due < 0 ? "Paid is more than total" : "Fully paid"}</div>
-        </div>
-        <Submit busy={busy}>Save purchase</Submit>
-      </div>
+        }
+      >
+        {draft && (
+          <div className="space-y-4">
+            <Field label="Group and item">
+              <ProductPicker products={products} value={draft.productId} onChange={(id) => setD({ productId: id })} />
+            </Field>
+            <div className={segWrap} role="tablist">
+              {(["quick", "bill"] as const).map((m) => (
+                <button key={m} type="button" onClick={() => setMode(m)} className={segBtn(mode === m)}>
+                  {m === "quick" ? "Qty + total" : "Qty × rate"}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Quantity${dp?.unit ? " (" + dp.unit + ")" : ""}`}>
+                <input inputMode="decimal" value={draft.qty} onChange={(e) => setD({ qty: e.target.value })} className={`${inputCls} text-right text-lg`} />
+              </Field>
+              {mode === "bill" ? (
+                <Field label="Rate (₹)">
+                  <input inputMode="decimal" value={draft.rate} onChange={(e) => setD({ rate: e.target.value })} className={`${inputCls} text-right text-lg`} />
+                </Field>
+              ) : (
+                <Field label="Total amount (₹)">
+                  <input inputMode="decimal" value={draft.amount} onChange={(e) => setD({ amount: e.target.value })} className={`${inputCls} text-right text-lg`} />
+                </Field>
+              )}
+            </div>
+            <div className="flex items-center justify-between rounded-xl bg-bg px-4 py-3">
+              <span className="text-sm text-mute">{mode === "bill" ? "Amount" : "Average rate"}</span>
+              <span className="num text-lg font-semibold">
+                {mode === "bill" ? `₹${fmt(n(draft.amount))}` : n(draft.qty) ? `₹${fmt(n(draft.amount) / n(draft.qty))}` : "–"}
+              </span>
+            </div>
+          </div>
+        )}
+      </Sheet>
     </form>
   );
 }

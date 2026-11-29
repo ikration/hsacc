@@ -1,8 +1,10 @@
 "use client";
-import { useActionState, useMemo, useState } from "react";
+import { useActionState, useCallback, useMemo, useState } from "react";
 import { saveValueSale } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
-import { Field, inputCls, btnGhost } from "./ui";
+import { Field, inputCls, btnGhost, btnPrimary, btnBig, Section, SaveBar, segWrap, segBtn } from "./ui";
+import { Sheet } from "./sheet";
+import { Icon } from "./icons";
 import { GroupsProvider, SearchSelect, useCreated, useMerged, type QuickRecord } from "./search-select";
 import { useGroups } from "./product-picker";
 
@@ -46,8 +48,16 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   const [lines, setLines] = useState<Line[]>(() =>
     initial.lines.length
       ? initial.lines.map((l, i) => ({ key: i, groupId: l.groupId, item: l.item, qty: l.qty, unit: l.unit, rate: l.rate, narration: l.narration, save: false, sales: l.sales, m: String(r2(n(l.sales) - n(l.cost))) }))
-      : [blank(0)],
+      : [],
   );
+  // the line open in the popup
+  const [editing, setEditing] = useState<number | null>(null);
+  const edit = editing === null ? undefined : lines.find((l) => l.key === editing);
+  const addLine = () => {
+    const key = Math.max(-1, ...lines.map((x) => x.key)) + 1;
+    setLines((ls) => [...ls, blank(key)]);
+    setEditing(key);
+  };
   const [pay, setPay] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   const [credit, setCredit] = useState(initial.credit);
 
@@ -109,6 +119,11 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
     setBasis(b);
   };
 
+  // closing the popup drops a line left completely empty
+  const closeEdit = useCallback(() => {
+    setLines((ls) => ls.filter((l) => l.key !== editing || l.groupId !== "" || l.sales.trim() || l.qty.trim() || l.item.trim() || l.m.trim()));
+    setEditing(null);
+  }, [editing]);
   const used = lines.filter((l) => l.groupId !== "" || totalOf(l) || l.narration.trim() || l.item.trim() || l.m.trim());
   const total = r2(used.reduce((a, l) => a + totalOf(l), 0));
   const cost = r2(used.reduce((a, l) => a + (costOf(l) ?? 0), 0));
@@ -142,6 +157,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
     <form onSubmit={onSubmit} className="space-y-4">
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
+      <Section>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Date">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
@@ -160,101 +176,129 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
           />
         </Field>
       </div>
+      </Section>
 
-      <div className="rounded-xl border border-line bg-white p-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold">{wholesale ? "Goods sold" : "Sales by group"}</div>
-          <div className="flex items-center gap-1 text-[13px]">
-            <span className="text-mute">I&apos;ll type:</span>
-            {(["margin", "cost", "pct"] as Basis[]).map((b) => (
-              <button key={b} type="button" onClick={() => changeBasis(b)} className={`rounded-full border px-2.5 py-1 font-semibold ${basis === b ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>
-                {b === "margin" ? "Margin ₹" : b === "cost" ? "Cost ₹" : "Margin %"}
-              </button>
-            ))}
+      <Section
+        title={<>{wholesale ? "Goods sold" : "Sales by group"}{used.length > 0 && <span className="ml-1.5 rounded-full bg-tint px-2 py-0.5 text-xs text-navy">{used.length}</span>}</>}
+        right={used.length > 0 && <span className="num text-sm text-mute">Profit ₹{fmt(profit)} · {total ? ((profit / total) * 100).toFixed(1) : "0.0"}%</span>}
+      >
+        {used.length > 0 && (
+          <ul className="-mt-1 mb-3 divide-y divide-line">
+            {used.map((l) => {
+              const c = costOf(l);
+              const t = totalOf(l);
+              const p = c === null ? null : r2(t - c);
+              const g = groups.find((x) => x.id === l.groupId);
+              return (
+                <li key={l.key} className="flex items-center gap-2">
+                  <button type="button" onClick={() => setEditing(l.key)} className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{g?.name ?? <span className="text-bad">Choose group</span>}{l.item.trim() ? <span className="font-normal text-mute"> · {l.item.trim()}</span> : ""}</span>
+                      <span className="block text-[13px] text-mute">
+                        {l.qty.trim() && l.rate.trim() ? `${l.qty} ${l.unit} × ₹${fmt(n(l.rate))} · ` : ""}
+                        {p === null ? "Margin not entered" : <span className={p < 0 ? "text-bad" : ""}>Profit ₹{fmt(p)} · {t ? ((p / t) * 100).toFixed(1) : "0.0"}%</span>}
+                      </span>
+                    </span>
+                    <span className="num font-semibold">₹{fmt(t)}</span>
+                  </button>
+                  <button type="button" aria-label="Remove line" title="Remove" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank(Math.max(...ls.map((x) => x.key)) + 1)]))} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-mute hover:bg-red-50 hover:text-danger">
+                    <Icon name="trash" className="size-[18px]" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <button type="button" onClick={addLine} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navy/30 bg-tint/50 text-[15px] font-semibold text-navy hover:bg-tint">
+          <Icon name="plus" className="size-5" strokeWidth={2.2} /> {used.length ? "Add another group" : wholesale ? "Add goods" : "Add group sale"}
+        </button>
+      </Section>
+
+      <Sheet
+        open={!!edit}
+        title={wholesale ? "Goods sold" : "Sale by group"}
+        onClose={closeEdit}
+        footer={
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { closeEdit(); addLine(); }} disabled={!edit || edit.groupId === "" || !totalOf(edit)} className={`${btnGhost} min-h-12 flex-1`}>Save & add next</button>
+            <button type="button" onClick={closeEdit} className={`${btnPrimary} min-h-12 flex-1`}>Done{edit && totalOf(edit) ? ` · ₹${fmt(totalOf(edit))}` : ""}</button>
           </div>
-        </div>
-        <div className="space-y-2">
-          {lines.map((l, i) => {
-            const c = costOf(l);
-            const t = totalOf(l);
-            const p = c === null ? null : r2(t - c);
-            const auto = !!(l.qty.trim() && l.rate.trim());
-            return (
-              <div key={l.key} className="border-b border-line pb-2 last:border-0">
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.6fr)_minmax(0,0.55fr)_minmax(0,0.75fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_1.5rem] lg:items-start">
-                  <Field label={`Group${i === 0 ? " *" : ""}`}>
-                    <SearchSelect options={groups} value={l.groupId} onChange={(g) => setGroup(l, g)} placeholder="Group…" ariaLabel="Group" autoFocus={!wholesale && i === 0 && !initial.id} add={{ kind: "group", label: "group" }} />
-                  </Field>
-                  <Field label="Item (optional)" className="sm:col-span-2 lg:col-span-1">
-                    <SearchSelect
-                      options={itemOpts(l)}
-                      value={itemValue(l) === "" && l.item.trim() ? -1e9 : itemValue(l)}
-                      onChange={(id) => pickItem(l, id)}
-                      emptyLabel="(no item)"
-                      placeholder="Search item…"
-                      ariaLabel="Item"
-                      add={{ kind: "item", label: "item", defaults: l.groupId === "" ? undefined : { groupId: l.groupId }, onAdded: (r) => r.groupId && setItem({ ...l, groupId: l.groupId }, r.name, r) }}
-                    />
-                  </Field>
-                  <Field label="Qty">
-                    <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
-                  </Field>
-                  <Field label="Unit">
-                    <input value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value })} placeholder="pcs" className={inputCls} />
-                  </Field>
-                  <Field label="Price ₹">
-                    <input inputMode="decimal" value={l.rate} onChange={(e) => set(l.key, { rate: e.target.value })} className={`${inputCls} text-right`} />
-                  </Field>
-                  <Field label="Total ₹">
-                    <input
-                      inputMode="decimal"
-                      value={auto ? String(t) : l.sales}
-                      readOnly={auto}
-                      title={auto ? "Qty × price" : undefined}
-                      onChange={(e) => set(l.key, { sales: e.target.value })}
-                      className={`${inputCls} text-right font-semibold ${auto ? "bg-tint" : ""}`}
-                    />
-                  </Field>
-                  <Field label={mLabel}>
-                    <input inputMode="decimal" value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
-                    <div className={`num mt-0.5 text-right text-[12px] ${p !== null && p < 0 ? "text-bad" : "text-mute"}`} title="Profit and margin %">
-                      {p === null ? "Profit –" : `₹${fmt(p)} · ${t ? ((p / t) * 100).toFixed(1) : "0.0"}%`}
-                    </div>
-                  </Field>
-                  <div className="flex items-start justify-end lg:pt-8">
-                    {lines.length > 1 && (
-                      <button type="button" aria-label="Remove line" title="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="text-lg leading-none text-bad">
-                        ×
+        }
+      >
+        {edit && (() => {
+          const l = edit;
+          const c = costOf(l);
+          const t = totalOf(l);
+          const p = c === null ? null : r2(t - c);
+          const auto = !!(l.qty.trim() && l.rate.trim());
+          return (
+            <div className="space-y-4">
+              <Field label="Group">
+                <SearchSelect options={groups} value={l.groupId} onChange={(g) => setGroup(l, g)} placeholder="Choose group…" ariaLabel="Group" autoFocus={l.groupId === ""} add={{ kind: "group", label: "group" }} />
+              </Field>
+              <Field label="Item (optional)">
+                <SearchSelect
+                  options={itemOpts(l)}
+                  value={itemValue(l) === "" && l.item.trim() ? -1e9 : itemValue(l)}
+                  onChange={(id) => pickItem(l, id)}
+                  emptyLabel="(no item)"
+                  placeholder="Search item…"
+                  ariaLabel="Item"
+                  add={{ kind: "item", label: "item", defaults: l.groupId === "" ? undefined : { groupId: l.groupId }, onAdded: (r) => r.groupId && setItem({ ...l, groupId: l.groupId }, r.name, r) }}
+                />
+              </Field>
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="Qty">
+                  <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
+                </Field>
+                <Field label="Unit">
+                  <input value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value })} placeholder="pcs" className={inputCls} />
+                </Field>
+                <Field label="Price ₹">
+                  <input inputMode="decimal" value={l.rate} onChange={(e) => set(l.key, { rate: e.target.value })} className={`${inputCls} text-right`} />
+                </Field>
+              </div>
+              <Field label={auto ? "Sales value ₹ (qty × price)" : "Sales value ₹"}>
+                <input
+                  inputMode="decimal"
+                  value={auto ? String(t) : l.sales}
+                  readOnly={auto}
+                  onChange={(e) => set(l.key, { sales: e.target.value })}
+                  className={`${inputCls} text-right text-lg font-semibold ${auto ? "bg-bg" : ""}`}
+                />
+              </Field>
+              <div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-mute">{mLabel}</span>
+                  <div className={segWrap}>
+                    {(["margin", "cost", "pct"] as Basis[]).map((b) => (
+                      <button key={b} type="button" onClick={() => changeBasis(b)} className={`${segBtn(basis === b)} min-h-8! px-2.5! text-[13px]`}>
+                        {b === "margin" ? "Margin ₹" : b === "cost" ? "Cost ₹" : "Margin %"}
                       </button>
-                    )}
+                    ))}
                   </div>
                 </div>
+                <input inputMode="decimal" aria-label={mLabel} value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
               </div>
-            );
-          })}
-        </div>
-        <button type="button" className={`${btnGhost} mt-2`} onClick={() => setLines((ls) => [...ls, blank(Math.max(...ls.map((x) => x.key)) + 1)])}>
-          + Add line
-        </button>
-        <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-          <div>Sales <b className="num">₹{fmt(total)}</b></div>
-          <div>Cost <b className="num">₹{fmt(cost)}</b></div>
-          <div>Profit <b className={`num ${profit < 0 ? "text-bad" : ""}`}>₹{fmt(profit)}</b></div>
-          <div>Margin <b className="num">{total ? ((profit / total) * 100).toFixed(1) : "0.0"}%</b></div>
-        </div>
-      </div>
+              <div className="flex items-center justify-between rounded-xl bg-bg px-4 py-3 text-sm">
+                <span className="text-mute">Profit</span>
+                <span className={`num font-semibold ${p !== null && p < 0 ? "text-bad" : ""}`}>{p === null ? "–" : `₹${fmt(p)} · ${t ? ((p / t) * 100).toFixed(1) : "0.0"}%`}</span>
+              </div>
+            </div>
+          );
+        })()}
+      </Sheet>
 
-      <div className="rounded-xl border border-line bg-white p-3">
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="font-semibold">{wholesale ? "Payment received" : "Payment breakup"}</span>
-          {diff !== 0 && (
-            <>
-              {cashAcc && <button type="button" onClick={() => fillRest(cashAcc.id)} className="rounded-full border border-line px-2.5 py-1 text-[13px] font-semibold">Rest in {cashAcc.name}</button>}
-              <button type="button" onClick={() => fillRest("credit")} className="rounded-full border border-line px-2.5 py-1 text-[13px] font-semibold">Rest on credit</button>
-            </>
-          )}
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Section
+        title={wholesale ? "Payment received" : "How it was paid"}
+        right={diff !== 0 && (
+          <div className="flex gap-1.5">
+            {cashAcc && <button type="button" onClick={() => fillRest(cashAcc.id)} className="min-h-8 rounded-full border border-line px-3 text-[13px] font-semibold hover:bg-bg">Rest in {cashAcc.name}</button>}
+            <button type="button" onClick={() => fillRest("credit")} className="min-h-8 rounded-full border border-line px-3 text-[13px] font-semibold hover:bg-bg">Rest on credit</button>
+          </div>
+        )}
+      >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {accounts.map((a) => (
             <Field key={a.id} label={`${a.name}${a.type === "CASH" ? " (cash)" : " (bank)"}`}>
               <input inputMode="decimal" value={pay[a.id] ?? ""} onChange={(e) => setPay((p) => ({ ...p, [a.id]: e.target.value }))} className={`${inputCls} text-right`} />
@@ -264,11 +308,11 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
             <input inputMode="decimal" value={credit} onChange={(e) => setCredit(e.target.value)} className={`${inputCls} text-right ${n(credit) > 0 && partyId === "" ? "border-bad" : ""}`} />
           </Field>
         </div>
-      </div>
+      </Section>
 
-      <div className="rounded-xl border border-line bg-white p-3">
-        <Field label="Narration (optional, for the whole entry)">
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="Write the narration here, e.g. Khaad maal, Saify Mhow…" className={`${inputCls} min-h-20 py-2`} />
+      <Section>
+        <Field label="Narration (optional)">
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Write the narration here, e.g. Khaad maal, Saify Mhow…" className={`${inputCls} min-h-20 py-2`} />
         </Field>
         <div className="mt-2 max-w-md">
           <SearchSelect
@@ -287,7 +331,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[12px] text-mute">Saved:</span>
             {myNarr.slice(0, 12).map((x) => (
-              <button key={x.id} type="button" onClick={() => addNarration(x.text)} className="rounded-full border border-line px-2 py-0.5 text-[12px]">
+              <button key={x.id} type="button" onClick={() => addNarration(x.text)} className="min-h-8 rounded-full border border-line px-3 text-[12.5px] hover:bg-bg">
                 {x.text}
               </button>
             ))}
@@ -298,24 +342,24 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
             <input type="checkbox" checked={saveNote} onChange={(e) => setSaveNote(e.target.checked)} /> Save this narration for next time
           </label>
         )}
-      </div>
+      </Section>
 
-      <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint p-3">
-        <div className="text-sm">
-          <div>
-            Total <span className="num text-lg font-bold">₹{fmt(total)}</span>
-            <span className="ml-2 text-mute">paid ₹{fmt(paid)} · credit ₹{fmt(n(credit))}</span>
-          </div>
-          <div className={diff !== 0 || (n(credit) > 0 && partyId === "") ? "text-bad" : "text-good"}>
-            {diff !== 0
-              ? `Difference ₹${fmt(diff)}: cash + bank + credit must equal the sales value`
-              : n(credit) > 0 && partyId === ""
-                ? "Choose the customer the credit goes on"
-                : "Payment matches the sales value"}
-          </div>
-        </div>
-        <Submit busy={busy}>{initial.id ? "Save changes" : wholesale ? "Save wholesale sale" : "Save retail sales"}</Submit>
-      </div>
+      <SaveBar
+        summary={
+          <>
+            <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span></div>
+            <div className={`text-[13px] ${diff !== 0 || (n(credit) > 0 && partyId === "") ? "text-bad" : "text-good"}`}>
+              {diff !== 0
+                ? `₹${fmt(diff)} not yet split into cash / bank / credit`
+                : n(credit) > 0 && partyId === ""
+                  ? "Choose the customer for the credit"
+                  : total > 0 ? `Paid ₹${fmt(paid)}${n(credit) ? ` · credit ₹${fmt(n(credit))}` : ""}` : "Add a group sale to start"}
+            </div>
+          </>
+        }
+      >
+        <Submit busy={busy} className={btnBig}>{initial.id ? "Save changes" : wholesale ? "Save sale" : "Save sales"}</Submit>
+      </SaveBar>
     </form>
     </GroupsProvider>
   );

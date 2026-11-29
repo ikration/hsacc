@@ -4,13 +4,23 @@ import { accountBalances, partyBalances, salesSummary } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
 import { buckets, cashFlow, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
-import { Card, LinkButton, Notice, PageHead, btnBrand } from "@/components/ui";
+import { Notice, Stat, Stats, btnGhost } from "@/components/ui";
+import { Icon, type IconName } from "@/components/icons";
 import { Bars, C, ChartCard, Columns, Donut, Figure, Legend, fmtShort } from "@/components/charts";
 import { DailyReportButton } from "@/components/daily-report-button";
 import { D, fmtMoney, fmtPct, sum, ZERO } from "@/lib/num";
 import { marginPct } from "@/lib/costing";
 import { fmtDate, fmtDateLong, toDate, todayStr } from "@/lib/dates";
 
+const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
+  { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
+  { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },
+  { href: "/money/new?type=PAYMENT", label: "Payment", icon: "arrowOut", c: "text-bad bg-orange-50" },
+  { href: "/expenses/new", label: "Expense", icon: "expense", c: "text-bad bg-orange-50" },
+];
+const DOT = { SALE: "bg-sale", PURCHASE: "bg-purchase", RECEIPT: "bg-good", PAYMENT: "bg-bad", EXPENSE: "bg-bad", TRANSFER: "bg-mute", ADJUSTMENT: "bg-mute", OPENING_STOCK: "bg-mute" } as const;
 const TYPE = { SALE: ["Sale", "/sales"], PURCHASE: ["Purchase", "/purchases"], RECEIPT: ["Receipt", "/money"], PAYMENT: ["Payment", "/money"], EXPENSE: ["Expense", "/expenses"], TRANSFER: ["Transfer", "/accounts/transfer"], ADJUSTMENT: ["Adjustment", "/stock/adjust"], OPENING_STOCK: ["Opening stock", "/stock/adjust"] } as const;
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -59,27 +69,87 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     const rest = groups.slice(7);
     topGroups.push({ name: `Other (${rest.length} groups)`, sales: sum(rest.map((g) => g.sales)), profit: sum(rest.map((g) => g.profit)) });
   }
-  const holdMax = Math.max(1, ...[cash, bank, stockValue, custOut, suppOut].map((v) => v.toNumber()));
+
+  const moneyIn = sales.cash.plus(sales.bank).plus(receipts);
+  const moneyOut = supplierPaid.plus(expenses);
+  const rangeNav = (
+    <nav className="no-print inline-flex rounded-[10px] bg-[#eef0f3] p-1 text-[13px]" aria-label="Period">
+      {Object.entries(RANGES).map(([k, l]) => (
+        <Link key={k} href={k === "30" ? "/" : `/?days=${k}`} scroll={false} className={`rounded-lg px-3 py-1.5 font-medium ${String(days) === k ? "bg-white text-ink shadow-[0_1px_2px_rgba(16,24,40,.12)]" : "text-mute hover:text-ink"}`}>
+          {l}
+        </Link>
+      ))}
+    </nav>
+  );
 
   return (
     <>
-      <PageHead title="Dashboard" sub={fmtDateLong(today)} actions={<DailyReportButton today={today} className={`${btnBrand} min-h-11 px-5 text-base`} />} />
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight md:text-2xl">Home</h1>
+          <div className="mt-0.5 text-sm text-mute">{fmtDateLong(today)}</div>
+        </div>
+        <DailyReportButton today={today} label={<><Icon name="download" className="size-4" />Daily report</>} className={btnGhost} />
+      </div>
       {products === 0 && accts.length === 0 && (
-        <Notice tone="info">No records available yet. Start by adding your <Link className="underline" href="/settings">cash and bank accounts</Link>, then record a <Link className="underline" href="/purchases/new">purchase</Link> or <Link className="underline" href="/sales/new?type=retail">sale</Link>.</Notice>
+        <Notice tone="info">No records yet. Start by adding your <Link className="underline" href="/settings">cash and bank accounts</Link>, then record a <Link className="underline" href="/purchases/new">purchase</Link> or <Link className="underline" href="/sales/new?type=retail">sale</Link>.</Notice>
       )}
 
-      <div className="no-print mb-4 flex flex-wrap gap-2">
-        <LinkButton href="/sales/new?type=retail" kind="brand">+ New Retail Sale</LinkButton>
-        <LinkButton href="/sales/new?type=wholesale" kind="primary">+ New Wholesale Sale</LinkButton>
-        <LinkButton href="/money/new?type=RECEIPT">Receive Payment</LinkButton>
-        <LinkButton href="/money/new?type=PAYMENT">Supplier Payment</LinkButton>
-        <LinkButton href="/purchases/new">Add Purchase</LinkButton>
-        <LinkButton href="/expenses/new">Add Expense</LinkButton>
+      {/* one-tap entries (phones use the New button at the top) */}
+      <div className="no-print mb-5 hidden grid-cols-6 gap-2 md:grid">
+        {QUICK.map((q) => (
+          <Link key={q.href} href={q.href} className="flex items-center gap-2.5 rounded-xl border border-line bg-white px-3 py-2.5 text-sm font-medium transition-colors hover:border-[#d0d5dd] hover:bg-bg">
+            <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${q.c}`}><Icon name={q.icon} className="size-[18px]" /></span>
+            {q.label}
+          </Link>
+        ))}
+      </div>
+
+      <h2 className="mb-2 text-[13px] font-semibold text-mute">Today</h2>
+      <Stats cols={4}>
+        <Stat bare label="Sales" value={fmtMoney(sales.total)} tone="sale" sub={`Profit ${fmtMoney(sales.profit)} · ${fmtPct(marginPct(sales.profit, sales.total))}`} href={`/sales?from=${today}&to=${today}`} />
+        <Stat bare label="Money in" value={fmtMoney(moneyIn)} tone="good" sub={`Receipts ${fmtMoney(receipts)}`} href={`/receipts?from=${today}&to=${today}`} />
+        <Stat bare label="Money out" value={fmtMoney(moneyOut)} tone="bad" sub={`Expenses ${fmtMoney(expenses)}`} href={`/payments?from=${today}&to=${today}`} />
+        <Stat bare label="Purchases" value={fmtMoney(sumOf("PURCHASE"))} tone="purchase" sub={`Paid ${fmtMoney(sumOf("PURCHASE", "paidAmount"))}`} href={`/purchases?from=${today}&to=${today}`} />
+      </Stats>
+
+      <h2 className="mb-2 text-[13px] font-semibold text-mute">Right now</h2>
+      <Stats cols={5}>
+        <Stat bare label="Cash in hand" value={fmtMoney(cash)} href="/accounts" />
+        <Stat bare label="In bank / UPI" value={fmtMoney(bank)} href="/accounts" />
+        <Stat bare label="To receive" value={fmtMoney(custOut)} tone="good" href="/customers?due=1" />
+        <Stat bare label="To pay" value={fmtMoney(suppOut)} tone="bad" href="/suppliers?due=1" />
+        <Stat bare label="Stock value" value={fmtMoney(stockValue)} href="/stock" />
+      </Stats>
+
+      <div className="mt-6 mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[13px] font-semibold text-mute">Trends · {period}</h2>
+        {rangeNav}
       </div>
 
       <div className="grid gap-3 lg:grid-cols-3">
-        <ChartCard title="Today" sub="How today's sales were paid">
-          <div className="flex items-center gap-4">
+        <ChartCard className="lg:col-span-2" title="Sales">
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Figure label="Total" value={fmtMoney(salesP)} />
+            <Figure label="Retail" value={fmtMoney(retailP)} color={C.retail} />
+            <Figure label="Wholesale" value={fmtMoney(wholesaleP)} color={C.wholesale} />
+            <Figure label={`Profit · ${fmtPct(marginPct(profitP, salesP))}`} value={fmtMoney(profitP)} tone={profitP.isNegative() ? "bad" : "good"} />
+          </div>
+          <Columns
+            empty="No sales in this period yet"
+            cols={trend.map((t) => ({
+              label: t.label,
+              up: [
+                { name: "Retail", value: t.retail, color: C.retail },
+                { name: "Wholesale", value: t.wholesale, color: C.wholesale },
+              ],
+              extra: [{ name: "Gross profit", value: t.profit }],
+            }))}
+          />
+        </ChartCard>
+
+        <ChartCard title="Today's sales by payment">
+          <div className="flex items-center gap-5">
             <Donut
               parts={[
                 { name: "Cash", value: sales.cash, color: C.cash },
@@ -93,7 +163,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 </>
               }
             />
-            <div className="min-w-0 flex-1 space-y-1 text-[13px]">
+            <div className="min-w-0 flex-1 space-y-2 text-[13px]">
               {[
                 ["Cash", sales.cash, C.cash],
                 ["Bank / UPI", sales.bank, C.bank],
@@ -101,7 +171,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               ].map(([l, v, c]) => (
                 <div key={l as string} className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-mute"><span className="inline-block size-2.5 rounded-sm" style={{ background: c as string }} />{l as string}</span>
-                  <span className="num">{fmtMoney(v as typeof ZERO)}</span>
+                  <span className="num font-medium">{fmtMoney(v as typeof ZERO)}</span>
                 </div>
               ))}
             </div>
@@ -109,125 +179,76 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line pt-3 text-[13px]">
             <TodayRow label="Retail" value={sales.retail} href={`/sales?channel=RETAIL&from=${today}&to=${today}`} />
             <TodayRow label="Wholesale" value={sales.wholesale} href={`/sales?channel=WHOLESALE&from=${today}&to=${today}`} />
-            <TodayRow label={`Gross profit (${fmtPct(marginPct(sales.profit, sales.total))})`} value={sales.profit} tone={sales.profit.isNegative() ? "bad" : "good"} />
-            <TodayRow label="Receipts" value={receipts} href={`/receipts?from=${today}&to=${today}`} />
-            <TodayRow label="Supplier paid" value={supplierPaid} href={`/payments?from=${today}&to=${today}`} />
-            <TodayRow label="Expenses" value={expenses} href={`/expenses?from=${today}&to=${today}`} />
           </div>
-          {sales.unlinked.gt(0) && <p className="mt-2 text-[12px] text-mute">{fmtMoney(sales.unlinked)} of day totals not posted to cash/bank (shown as credit).</p>}
         </ChartCard>
 
-        <ChartCard
-          className="lg:col-span-2"
-          title="Sales trend"
-          sub={`Retail and wholesale, ${period}`}
-          right={
-            <nav className="no-print flex rounded-lg border border-line p-0.5 text-[13px]">
-              {Object.entries(RANGES).map(([k, l]) => (
-                <Link key={k} href={k === "30" ? "/" : `/?days=${k}`} scroll={false} className={`rounded-md px-2.5 py-1 ${String(days) === k ? "bg-navy font-medium text-white" : "text-mute hover:bg-tint"}`}>
-                  {l}
-                </Link>
-              ))}
-            </nav>
-          }
-        >
-          <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Figure label="Total sales" value={fmtMoney(salesP)} />
-            <Figure label="Retail" value={fmtMoney(retailP)} color={C.retail} />
-            <Figure label="Wholesale" value={fmtMoney(wholesaleP)} color={C.wholesale} />
-            <Figure label={`Gross profit · ${fmtPct(marginPct(profitP, salesP))}`} value={fmtMoney(profitP)} tone={profitP.isNegative() ? "bad" : "good"} />
-          </div>
-          <Columns
-            empty="No sales in this period yet"
-            cols={trend.map((t) => ({
-              label: t.label,
-              up: [
-                { name: "Retail", value: t.retail, color: C.retail },
-                { name: "Wholesale", value: t.wholesale, color: C.wholesale },
-              ],
-              extra: [{ name: "Gross profit", value: t.profit }],
-            }))}
-          />
-          <div className="mt-2"><Legend items={[{ label: "Retail", color: C.retail }, { label: "Wholesale", color: C.wholesale }]} /></div>
-        </ChartCard>
-
-        <ChartCard className="lg:col-span-2" title="Cash flow" sub={`Money in (above the line) and out (below), ${period}. Transfers between your accounts are left out.`}>
-          <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Figure label="Money in" value={fmtMoney(inP)} />
-            <Figure label="Money out" value={fmtMoney(outP)} />
-            <Figure label="Net" value={fmtMoney(netP)} tone={netP.isNegative() ? "bad" : "good"} />
+        <ChartCard className="lg:col-span-2" title="Cash flow" right={<Legend items={[{ label: "In", color: C.inCash }, { label: "Out", color: C.outCash }]} />}>
+          <div className="mb-4 grid grid-cols-3 gap-3">
+            <Figure label="Money in" value={fmtMoney(inP)} tone="good" />
+            <Figure label="Money out" value={fmtMoney(outP)} tone="bad" />
+            <Figure label="Net" value={fmtMoney(netP)} />
           </div>
           <Columns
             empty="No money in or out in this period yet"
             cols={flow.map((f) => ({
               label: f.label,
               up: [
-                { name: "Cash in", value: f.cashIn, color: C.cash },
-                { name: "Bank / UPI in", value: f.bankIn, color: C.bank },
+                { name: "Cash in", value: f.cashIn, color: C.inCash },
+                { name: "Bank / UPI in", value: f.bankIn, color: C.inBank },
               ],
               down: [
-                { name: "Cash out", value: f.cashOut, color: C.cash },
-                { name: "Bank / UPI out", value: f.bankOut, color: C.bank },
+                { name: "Cash out", value: f.cashOut, color: C.outCash },
+                { name: "Bank / UPI out", value: f.bankOut, color: C.outBank },
               ],
             }))}
           />
-          <div className="mt-2"><Legend items={[{ label: "Cash", color: C.cash }, { label: "Bank / UPI", color: C.bank }]} /></div>
+          <p className="mt-2 text-[12px] text-mute">Darker: cash · lighter: bank / UPI</p>
         </ChartCard>
 
-        <ChartCard title="Balances now" sub="On one scale, so you can compare">
-          <Bars
-            empty=""
-            max={holdMax}
-            rows={[
-              { label: "Cash", value: cash, color: C.cash, href: "/accounts" },
-              { label: "Bank / UPI", value: bank, color: C.bank, href: "/accounts" },
-              { label: "Stock (at cost)", value: stockValue, color: C.retail, href: "/stock" },
-              { label: "Customers owe you", value: custOut, color: C.wholesale, href: "/customers?due=1" },
-              { label: "You owe suppliers", value: suppOut, color: C.credit, href: "/suppliers?due=1" },
-            ]}
-          />
+        <ChartCard title="Outstanding">
+          <h3 className="mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>To receive</span><span className="num text-good">{fmtMoney(custOut)}</span></h3>
+          <Bars empty="Nothing to receive" rows={owing.slice(0, 4).map((p) => ({ label: p.party.name, value: p.balance, color: C.inCash, href: `/parties/${p.party.id}` }))} />
+          <h3 className="mt-5 mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>To pay</span><span className="num text-bad">{fmtMoney(suppOut)}</span></h3>
+          <Bars empty="Nothing to pay" rows={owed.slice(0, 4).map((p) => ({ label: p.party.name, value: p.balance.abs(), color: C.outCash, href: `/parties/${p.party.id}` }))} />
         </ChartCard>
 
-        <ChartCard className="lg:col-span-2" title="Sales and profit by group" sub={`${period.replace(", by week", "")}; margin % on the right`}>
+        <ChartCard className="lg:col-span-2" title="Sales by group" right={topGroups.length > 0 && <Legend items={[{ label: "Sales", color: "#c7d7f5" }, { label: "Profit", color: C.wholesale }]} />}>
           <Bars
             empty="No sales in this period yet"
             rows={topGroups.map((g) => ({
               label: g.name,
               value: g.sales,
-              color: "#c9d9ea",
+              color: "#c7d7f5",
               note: fmtPct(marginPct(g.profit, g.sales)),
               inner: { name: "Gross profit", value: g.profit, color: C.wholesale },
             }))}
           />
-          {topGroups.length > 0 && <div className="mt-3"><Legend items={[{ label: "Sales", color: "#c9d9ea" }, { label: "Gross profit", color: C.wholesale }]} /></div>}
         </ChartCard>
 
-        <ChartCard title="Who owes whom" sub="Largest balances">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-mute">Customers owe you · {fmtMoney(custOut)}</h3>
-          <Bars empty="Nothing outstanding" rows={owing.slice(0, 5).map((p) => ({ label: p.party.name, value: p.balance, color: C.wholesale, href: `/parties/${p.party.id}` }))} />
-          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-mute">You owe suppliers · {fmtMoney(suppOut)}</h3>
-          <Bars empty="Nothing outstanding" rows={owed.slice(0, 5).map((p) => ({ label: p.party.name, value: p.balance.abs(), color: C.retail, href: `/parties/${p.party.id}` }))} />
+        <ChartCard title="Recent entries">
+          {recent.length === 0 ? (
+            <p className="text-sm text-mute">Nothing yet.</p>
+          ) : (
+            <ul className="-my-2 divide-y divide-line text-sm">
+              {recent.map((v) => {
+                const [label, base] = TYPE[v.type];
+                return (
+                  <li key={v.id}>
+                    <Link href={`${base}/${v.id}`} className={`flex items-center gap-3 py-2.5 ${v.status === "CANCELLED" ? "text-mute line-through" : ""}`}>
+                      <span className={`size-2 shrink-0 rounded-full ${DOT[v.type]}`} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{v.party?.name ?? label}</span>
+                        <span className="block text-[12px] text-mute">{label} · {v.number} · {fmtDate(v.date)}</span>
+                      </span>
+                      <span className="num font-semibold">{fmtMoney(v.amount)}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </ChartCard>
       </div>
-
-      <Card className="mt-3">
-        <h2 className="mb-2 font-semibold">Recent entries</h2>
-        {recent.length === 0 ? (
-          <p className="text-sm text-mute">No records available yet. Add your first record using the buttons above.</p>
-        ) : (
-          <ul className="text-sm">
-            {recent.map((v) => {
-              const [label, base] = TYPE[v.type];
-              return (
-                <li key={v.id} className={`flex flex-wrap justify-between gap-2 border-b border-line py-1.5 last:border-0 ${v.status === "CANCELLED" ? "text-mute line-through" : ""}`}>
-                  <span><span className="num text-mute">{fmtDate(v.date)}</span> <Link className="font-medium text-navy" href={`${base}/${v.id}`}>{v.number}</Link> {label}{v.party ? ` · ${v.party.name}` : ""}</span>
-                  <span className="num">{fmtMoney(v.amount)}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
     </>
   );
 }
