@@ -127,7 +127,8 @@ export function MoneyForm({
               required
               autoFocus={!initial.id}
               aria-label="Amount"
-              className="num w-full max-w-[240px] bg-transparent text-center text-4xl font-semibold tracking-tight outline-none placeholder:text-[#d0d5dd]"
+              style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.6}ch` }}
+              className="num min-w-0 bg-transparent text-left text-4xl font-semibold tracking-tight outline-none placeholder:text-[#d0d5dd]"
             />
           </span>
         </label>
