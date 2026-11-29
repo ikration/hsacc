@@ -1,6 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
@@ -25,6 +25,26 @@ export async function createSession(userId: number) {
   });
 }
 
+/** Session for the Android app: the same Session table, but the token is returned instead of set as a cookie. */
+export async function createAppToken(userId: number) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + DAYS * 86400_000);
+  await db.session.create({ data: { id: hash(token), userId, expiresAt } });
+  return { token, expiresAt };
+}
+
+/** The app sends its token as "Authorization: Bearer <token>". */
+async function bearerToken() {
+  const h = (await headers()).get("authorization") ?? "";
+  const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(h.trim());
+  return m?.[1] ?? null;
+}
+
+export async function destroyAppToken() {
+  const token = await bearerToken();
+  if (token) await db.session.deleteMany({ where: { id: hash(token) } });
+}
+
 export async function destroySession() {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
@@ -34,7 +54,8 @@ export async function destroySession() {
 
 // cache(): the layout and the page both ask for the user; one database read per request is enough.
 export const getUser = cache(async (): Promise<CurrentUser | null> => {
-  const token = (await cookies()).get(COOKIE)?.value;
+  // Browser: session cookie. Android app: bearer token (same sessions, same users).
+  const token = (await cookies()).get(COOKIE)?.value ?? (await bearerToken());
   if (!token) return null;
   const s = await db.session.findUnique({ where: { id: hash(token) }, select: { expiresAt: true, user: { select: { id: true, name: true, username: true, role: true, active: true } } } });
   if (!s || s.expiresAt < new Date() || !s.user.active) return null;
