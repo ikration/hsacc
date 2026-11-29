@@ -4,7 +4,7 @@ import { Share } from "@capacitor/share";
 import { api, type Party, type PartyKind, type Statement } from "./api";
 import { balanceWords, dateText, money } from "./format";
 import { Icon } from "./icons";
-import { Empty, Spinner, useBack, useUi } from "./ui";
+import { Empty, PullScroll, Spinner, useBack, useUi } from "./ui";
 
 const WHO = { CUSTOMER: { one: "customer", many: "Customers" }, SUPPLIER: { one: "supplier", many: "Suppliers" } } as const;
 const tone = (b: number) => (Math.abs(b) < 0.005 ? "" : b > 0 ? "t-in" : "t-out");
@@ -56,7 +56,7 @@ export function PartyList({ kind, active, onClose }: { kind: PartyKind; active: 
             <Icon name="refresh" size={21} />
           </button>
         </header>
-        <div className="scroll">
+        <PullScroll onRefresh={load}>
           {rows && (
             <div className="panel figs" style={{ marginTop: 14 }}>
               <div>
@@ -108,7 +108,7 @@ export function PartyList({ kind, active, onClose }: { kind: PartyKind; active: 
               </li>
             ))}
           </ul>
-        </div>
+        </PullScroll>
       </div>
       {open && <StatementView party={open} active={active} onClose={() => setOpen(null)} />}
     </div>
@@ -162,7 +162,7 @@ export function StatementView({ party, active, onClose }: { party: Party; active
             <Icon name="share" size={21} />
           </button>
         </header>
-        <div className="scroll">
+        <PullScroll onRefresh={load}>
           {err && (
             <div className="pad" style={{ marginTop: 14 }}>
               <div className="error-box">
@@ -233,7 +233,7 @@ export function StatementView({ party, active, onClose }: { party: Party; active
               </ul>
             </>
           )}
-        </div>
+        </PullScroll>
       </div>
     </div>
   );

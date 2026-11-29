@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me } from "./api";
 import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
-import { Spinner } from "./ui";
+import { PullScroll, Spinner } from "./ui";
 
 export type Go = (where: "sale" | "purchase" | "receipt" | "payment") => void;
 
@@ -81,7 +81,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
 
   return (
     <div className="screen">
-      <div className="scroll">
+      <PullScroll onRefresh={load}>
         <div className="home-head">
           <img src="logo.png" alt="Husaini Shop" />
           <span className="grow" />
@@ -202,7 +202,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
             <div className="foot-note">Customer and supplier statements are in More. Reports, inventory and edits are in More → Open portal.</div>
           </>
         )}
-      </div>
+      </PullScroll>
     </div>
   );
 }

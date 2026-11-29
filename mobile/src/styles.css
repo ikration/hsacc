@@ -330,3 +330,11 @@ input[type=date].input { min-width: 0; max-width: 100%; }
 .stmt .lr-top { align-items: flex-start; }
 .stmt .lr-top > .lr-mid { flex: 1; min-width: 0; white-space: normal; font-weight: 500; }
 .stmt .lr-top > b, .stmt .lr-bot > span:last-child { flex-shrink: 0; white-space: nowrap; }
+
+/* ---------- pull down to refresh ---------- */
+.ptr { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.ptr.settle { transition: height .2s ease; }
+.ptr-dot { width: 38px; height: 38px; border-radius: 50%; background: #fff; color: var(--navy); display: grid; place-items: center; box-shadow: 0 1px 4px rgba(16,24,40,.16); }
+.ptr-dot.spin svg { animation: ptr-spin .8s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
