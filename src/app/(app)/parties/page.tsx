@@ -3,6 +3,7 @@ import { partyBalances } from "@/lib/ledger";
 import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, btnGhost } from "@/components/ui";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate } from "@/lib/dates";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 
 export default async function Parties({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
@@ -17,7 +18,7 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
     <>
       <PageHead
         title={type === "CUSTOMER" ? "Customer accounts" : type === "SUPPLIER" ? "Supplier accounts" : "Customers & Suppliers"}
-        actions={<LinkButton href={`/parties/new${type ? `?type=${type}` : ""}`} kind="brand">{type === "CUSTOMER" ? "+ Customer" : type === "SUPPLIER" ? "+ Supplier" : "+ Party"}</LinkButton>}
+        actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "parties", ...(type ? { type } : {}), ...(sp.due === "1" ? { due: "1" } : {}), ...(sp.q ? { q: sp.q } : {}) }).toString()} label={sp.due === "1" && type === "CUSTOMER" ? "Receivables PDF" : sp.due === "1" && type === "SUPPLIER" ? "Payables PDF" : "Export PDF"} /><LinkButton href={`/parties/new${type ? `?type=${type}` : ""}`} kind="brand">{type === "CUSTOMER" ? "+ Customer" : type === "SUPPLIER" ? "+ Supplier" : "+ Party"}</LinkButton></>}
       />
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {type !== "SUPPLIER" && <Stat label="Customers owe us" value={fmtMoney(receivable)} tone="good" />}

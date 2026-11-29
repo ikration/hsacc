@@ -42,6 +42,15 @@ Sales are recorded by value, the way the shop works: no need to list every walk-
 
 Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.
 
+## PDF export
+
+Every PDF comes from one shared template (`src/lib/pdf/template.ts`): the shop header (logo, name, address, phone, WhatsApp, email, website, GSTIN) on every page, the document title, number and date, tables that continue over pages with their column headings repeated, totals, the footer note / terms, and "Page x of y".
+
+- **Settings → Shop Profile / Business Details** (owner): shop name, address, phone, WhatsApp, email, website, GST number, other details and footer note, plus upload / replace / remove the logo (PNG or JPG, up to 1 MB, kept in the database). Without an uploaded logo the default `public/logo.png` is used. Changes apply to every PDF made afterwards.
+- **Export PDF** buttons: sales, purchases, payments & receipts, expenses (lists with the screen's filters, plus a PDF link on every row), each sale/purchase invoice and receipt/payment/expense/transfer voucher, stock (with group summary), item stock movement, stock adjustments, customer/supplier balances (receivables, payables), customer/supplier statements, cash & bank summary, cash/bank books, and every Reports tab with its dates and filters. The daily report uses the same header and footer.
+- File names: `HusainiShop_SalesInvoice_S-0001.pdf`, `HusainiShop_Sales_2026-11.pdf`, `HusainiShop_StockReport_2026-11-29.pdf` (from the shop name in Settings).
+- All of them are served by `/api/pdf?doc=…` and need a logged-in user.
+
 ## WhatsApp import
 
 Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and Receipts & Payments chats (.zip or .txt). The review screen shows what was found, the messages that are unclear (not imported, never guessed), the items with suggested groups, the customer/supplier names (similar spellings suggested as one), and which account the money went to.

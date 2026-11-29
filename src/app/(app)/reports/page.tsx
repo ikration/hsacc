@@ -3,6 +3,7 @@ import { buildReport, REPORTS, type Col } from "@/lib/reports";
 import { PageHead, LinkButton, Table, Empty } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { PrintButton } from "@/components/print-button";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, fmtQty, Decimal } from "@/lib/num";
 import { todayStr, monthStart, isDateStr, fmtDate, addDays } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -52,7 +53,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
   return (
     <>
-      <PageHead title="Reports" actions={<><LinkButton href={`/api/export?report=${tab}&${exportQs}`}>Excel</LinkButton><PrintButton /></>} />
+      <PageHead title="Reports" actions={<><ExportPdfButton href={`/api/pdf?doc=report&report=${tab}&${exportQs}`} /><LinkButton href={`/api/export?report=${tab}&${exportQs}`}>Excel</LinkButton><PrintButton /></>} />
       <div className="no-print mb-3 flex flex-wrap gap-1">
         {Object.entries(REPORTS).map(([k, label]) => (
           <Link key={k} href={`/reports?tab=${k}`} className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white"}`}>{label}</Link>
@@ -63,6 +64,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           <span className="text-mute">Quick:</span>
           <Link className="text-navy" href={qs({ from: today, to: today, period: undefined })}>Today</Link>
           <Link className="text-navy" href={qs({ from: addDays(today, -1), to: addDays(today, -1), period: undefined })}>Yesterday</Link>
+          <Link className="text-navy" href={qs({ from: addDays(today, -6), to: today, period: undefined })}>Last 7 days</Link>
           <Link className="text-navy" href={qs({ from: monthStart(today), to: today, period: undefined })}>This month</Link>
           <Link className="text-navy" href={qs({ from: monthStart(today), to: today, period: "day" })}>This month by day</Link>
           <Link className="text-navy" href={qs({ from: today.slice(0, 4) + "-01-01", to: today, period: "month" })}>This year by month</Link>

@@ -6,6 +6,7 @@ import { fmtMoney, fmtQty, D, ZERO, Decimal } from "@/lib/num";
 import { todayStr, isDateStr, fmtDateLong, fmtDate } from "@/lib/dates";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { SearchSelectField } from "@/components/search-select";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
@@ -48,7 +49,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
       <PageHead
         title={groupName ? `Stock · ${groupName}` : "Stock"}
         sub={`As at end of ${fmtDateLong(date)}`}
-        actions={<><LinkButton href="/stock/groups">Groups</LinkButton><LinkButton href="/stock/count">Group stock count</LinkButton><LinkButton href="/stock/adjust/new">Adjust / count</LinkButton><LinkButton href={`/stock/products/new${typeof groupParam === "number" ? `?group=${groupParam}` : ""}`} kind="brand">+ Item</LinkButton></>}
+        actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "stock", date, ...(groupParam !== undefined ? { group: String(groupParam) } : {}), ...(sp.show === "low" ? { show: "low" } : {}), ...(sp.q ? { q: sp.q } : {}) }).toString()} label="Export stock PDF" /><LinkButton href="/stock/groups">Groups</LinkButton><LinkButton href="/stock/count">Group stock count</LinkButton><LinkButton href="/stock/adjust/new">Adjust / count</LinkButton><LinkButton href={`/stock/products/new${typeof groupParam === "number" ? `?group=${groupParam}` : ""}`} kind="brand">+ Item</LinkButton></>}
       />
       {noGroup > 0 && !groupParam && (
         <Card className="mb-3 border-red-200 bg-red-50 py-3 text-sm">

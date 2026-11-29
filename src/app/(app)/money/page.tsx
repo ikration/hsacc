@@ -5,6 +5,7 @@ import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts } from "@/lib/options";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 
 export default async function MoneyList({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
@@ -39,12 +40,12 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
           : sp.dir === "out" ? <>Paid to suppliers, including advances: <span className="text-bad">{fmtMoney(tout)}</span></>
           : <>Received <span className="text-good">{fmtMoney(tin)}</span> · Paid <span className="text-bad">{fmtMoney(tout)}</span></>
         }
-        actions={<>{sp.dir !== "out" && <LinkButton href="/money/new?type=RECEIPT" kind={sp.dir === "in" ? "brand" : "ghost"}>+ Receive payment</LinkButton>}{sp.dir !== "in" && <LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Supplier payment</LinkButton>}</>}
+        actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "money", from, to, ...(sp.dir === "in" || sp.dir === "out" ? { dir: sp.dir } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(q ? { q } : {}) }).toString()} />{sp.dir !== "out" && <LinkButton href="/money/new?type=RECEIPT" kind={sp.dir === "in" ? "brand" : "ghost"}>+ Receive payment</LinkButton>}{sp.dir !== "in" && <LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Supplier payment</LinkButton>}</>}
       />
       <Filters from={from} to={to} q={q} parties={parties} partyId={partyId} partyLabel={sp.dir === "in" ? "Customer" : sp.dir === "out" ? "Supplier" : "Party"}
         extra={sp.fixed ? <input type="hidden" name="dir" value={sp.dir} /> : <label className="flex flex-col text-[13px] text-mute">Direction<select name="dir" defaultValue={sp.dir ?? ""} className={`${inputCls} mt-1 w-36!`}><option value="">Both</option><option value="in">Received</option><option value="out">Paid</option></select></label>} />
       {rows.length === 0 ? <Empty>No records in this period. <Link className="text-navy underline" href={`/money/new?type=${sp.dir === "out" ? "PAYMENT" : "RECEIPT"}`}>Add your first record</Link>, or choose earlier dates.</Empty> : (
-        <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th></tr>}>
+        <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
           {rows.map((r) => (
             <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
               <td className="num">{fmtDate(r.date)}</td>
@@ -54,6 +55,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
               <td>{r.account?.name}</td>
               <td className="num text-right text-good">{r.type === "RECEIPT" ? fmtMoney(r.amount) : ""}</td>
               <td className="num text-right text-bad">{r.type === "PAYMENT" ? fmtMoney(r.amount) : ""}</td>
+              <td className="no-print"><ExportPdfButton compact href={`/api/pdf?doc=voucher&id=${r.id}`} label={`Export ${r.number} as PDF`} /></td>
             </tr>
           ))}
         </Table>

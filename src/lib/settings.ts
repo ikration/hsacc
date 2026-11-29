@@ -10,7 +10,8 @@ export const DEFAULTS = {
 export type SettingKey = keyof typeof DEFAULTS;
 
 export const getSettings = cache(async (): Promise<Record<SettingKey, string>> => {
-  const rows = await db.setting.findMany();
+  // the shop logo (a large data URL) is only read when a PDF or the Settings page needs it
+  const rows = await db.setting.findMany({ where: { key: { in: Object.keys(DEFAULTS) } } });
   const out = { ...DEFAULTS };
   for (const r of rows) if (r.key in out) out[r.key as SettingKey] = r.value;
   return out;

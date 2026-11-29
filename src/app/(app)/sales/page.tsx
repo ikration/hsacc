@@ -8,6 +8,7 @@ import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts, groupOpts } from "@/lib/options";
 import { SearchSelectField } from "@/components/search-select";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 
 const PAGE = 50;
 
@@ -62,6 +63,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
         sub={`${fmtDate(from)} to ${fmtDate(to)}`}
         actions={
           <>
+            <ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "sales", from, to, ...(channel ? { channel } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(groupId ? { group: String(groupId) } : {}), ...(item ? { item } : {}), ...(q ? { q } : {}) }).toString()} />
             <LinkButton href="/sales/new?type=retail" kind="brand">+ Retail sale</LinkButton>
             <LinkButton href="/sales/new?type=wholesale" kind="primary">+ Wholesale invoice</LinkButton>
           </>
@@ -105,7 +107,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
       ) : (
         <>
           {rows.length > 0 && (
-            <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th></tr>}>
+            <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
               {rows.map((r) => {
                 const due = D(r.amount).minus(D(r.paidAmount));
                 return (
@@ -117,6 +119,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                     <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>
                     <td className="num text-right">{fmtMoney(r.amount)}</td>
                     <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
+                    <td className="no-print"><ExportPdfButton compact href={`/api/pdf?doc=voucher&id=${r.id}`} label={`Export ${r.number} as PDF`} /></td>
                   </tr>
                 );
               })}

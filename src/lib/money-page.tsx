@@ -8,6 +8,7 @@ import { MoneyForm, type MoneyInitial } from "@/components/money-form";
 import { PageHead, Card, LinkButton, Notice } from "@/components/ui";
 import { CancelForm } from "@/components/cancel-form";
 import { History } from "@/components/history";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 
@@ -58,7 +59,7 @@ export async function MoneyDetail({ id, types, saved }: { id: number; types: str
       <PageHead
         title={`${TITLE[t]} ${v.number}`}
         sub={fmtDateLong(fromDate(v.date))}
-        actions={v.status === "ACTIVE" && (<><LinkButton href={`${BASE[t]}/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>)}
+        actions={<><ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export voucher PDF" />{v.status === "ACTIVE" && <><LinkButton href={`${BASE[t]}/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>}</>}
       />
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}</Notice>}
       <div className="grid gap-3 sm:grid-cols-3">

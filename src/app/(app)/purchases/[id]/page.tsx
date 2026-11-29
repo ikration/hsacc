@@ -5,6 +5,7 @@ import { getUser } from "@/lib/auth";
 import { PageHead, Card, Table, th, thR, Tag, LinkButton, Notice } from "@/components/ui";
 import { CancelForm } from "@/components/cancel-form";
 import { History } from "@/components/history";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, fmtQty, D } from "@/lib/num";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 
@@ -19,7 +20,7 @@ export default async function PurchaseDetail({ params, searchParams }: { params:
       <PageHead
         title={`Purchase ${v.number}`}
         sub={fmtDateLong(fromDate(v.date))}
-        actions={v.status === "ACTIVE" && (<><LinkButton href="/purchases/new" kind="brand">+ Another</LinkButton><LinkButton href={`/purchases/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>)}
+        actions={(<><ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />{v.status === "ACTIVE" && <><LinkButton href="/purchases/new" kind="brand">+ Another</LinkButton><LinkButton href={`/purchases/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>}</>)}
       />
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}</Notice>}
       <div className="mb-4 grid gap-3 sm:grid-cols-4">

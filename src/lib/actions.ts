@@ -1049,3 +1049,61 @@ export async function reopenDay(_: FormState, fd: FormData): Promise<FormState> 
   refresh();
   return { ok: "Day reopened. Make your corrections, then close it again." };
 }
+
+// ---------- Shop profile (business details and logo on every PDF) ----------
+
+export async function saveShopProfile(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const { PROFILE_FIELDS } = await import("./pdf/profile");
+    const text = (max: number) => z.string().trim().max(max).default("");
+    const d = z
+      .object({
+        shopName: z.string().trim().min(1, "Enter the shop name").max(80),
+        shopAddress: text(300),
+        shopPhone: text(40),
+        shopWhatsapp: text(40),
+        shopEmail: z.union([z.literal(""), z.string().trim().email("Enter a valid email address").max(120)]).default(""),
+        shopWebsite: text(120),
+        shopGst: text(20),
+        shopOther: text(300),
+        shopFooter: text(1000),
+      })
+      .parse(Object.fromEntries([...fd].filter(([k]) => k === "shopName" || k in PROFILE_FIELDS).map(([k, v]) => [k, typeof v === "string" ? v.trim() : ""])));
+    await db.$transaction(async (tx) => {
+      for (const [key, value] of Object.entries(d)) await tx.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+      await audit(tx, user, "settings", 0, "edit", "Shop profile updated", undefined, d);
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { ok: "Shop profile saved. New PDFs will use these details." };
+}
+
+export async function saveShopLogo(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const { LOGO_KEY, LOGO_MAX_BYTES, imageType } = await import("./pdf/profile");
+    if (fd.get("remove") === "1") {
+      await db.$transaction(async (tx) => {
+        await tx.setting.deleteMany({ where: { key: LOGO_KEY } });
+        await audit(tx, user, "settings", 0, "edit", "Shop logo removed (PDFs use the default logo)");
+      });
+      return { ok: "Logo removed. PDFs will use the default Husaini Shop logo." };
+    }
+    const file = fd.get("logo");
+    if (!(file instanceof File) || file.size === 0) throw new Error("Choose a logo image (PNG or JPG).");
+    if (file.size > LOGO_MAX_BYTES) throw new Error("The logo must be 1 MB or smaller.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const type = imageType(bytes);
+    if (!type) throw new Error("The logo must be a PNG or JPG image.");
+    const value = `data:image/${type === "png" ? "png" : "jpeg"};base64,${Buffer.from(bytes).toString("base64")}`;
+    await db.$transaction(async (tx) => {
+      await tx.setting.upsert({ where: { key: LOGO_KEY }, create: { key: LOGO_KEY, value }, update: { value } });
+      await audit(tx, user, "settings", 0, "edit", `Shop logo uploaded (${Math.round(file.size / 1024)} KB)`);
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { ok: "Logo saved. New PDFs will use it." };
+}
