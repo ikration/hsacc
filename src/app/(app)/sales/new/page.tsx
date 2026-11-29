@@ -24,7 +24,19 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
           <Link key={t} href={`/sales/new?type=${t}${items ? "&mode=items" : ""}`} className={`${segBtn(type === t)} inline-flex items-center`}>{t === "retail" ? "Retail" : "Wholesale"}</Link>
         ))}
       </nav>
-      <Link className="text-[13px] text-mute underline-offset-2 hover:text-navy hover:underline" href={`/sales/new?type=${type}${items ? "" : "&mode=items"}`}>{items ? "Enter by value instead" : "Enter item-wise instead"}</Link>
+      <Link
+        href={`/sales/new?type=${type}${items ? "" : "&mode=items"}`}
+        role="switch"
+        aria-checked={items}
+        aria-label="Enter item-wise"
+        className="inline-flex min-h-9 items-center gap-2.5 text-[13px] font-medium"
+      >
+        <span className={items ? "text-mute" : "text-ink"}>By value</span>
+        <span className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${items ? "bg-navy" : "bg-[#d0d5dd]"}`}>
+          <span className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-[0_1px_2px_rgba(16,24,40,.2)] transition-transform ${items ? "translate-x-5" : ""}`} />
+        </span>
+        <span className={items ? "text-ink" : "text-mute"}>Item-wise</span>
+      </Link>
     </div>
   );
   if (items) {
