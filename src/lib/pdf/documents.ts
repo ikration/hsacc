@@ -5,7 +5,7 @@ import { db } from "../db";
 import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
 import { buildReport, REPORTS, type Col, type Report } from "../reports";
-import { partyBalances, accountBalances, stockPosition, partyStatement, accountBook } from "../ledger";
+import { partyBalances, accountBalances, stockPosition, partyStatement, accountBook, balanceWords } from "../ledger";
 import { groupStockValues, totalStockValue } from "../group-stock";
 import { ensureStock } from "../stock";
 import { getShopProfile, pdfFileName, type ShopProfile } from "./profile";
@@ -471,19 +471,22 @@ export async function statementPdf(partyId: number): Promise<PdfResult> {
   const title = sup ? "Supplier Statement" : s.party.type === "BOTH" ? "Party Statement" : "Customer Statement";
   const first = s.rows[0]?.date, last = s.rows[s.rows.length - 1]?.date;
   const pdf = await start(profile, { title, date: todayStr(), subtitle: first ? `Ledger from ${pdfDate(first)} to ${pdfDate(last!)}` : "No entries yet" });
-  const bal = (b: Decimal) => (b.isZero() ? "All clear" : b.gt(0) ? `${sup ? "Advance with supplier" : "Customer owes"} ${m(b)}` : `We owe ${m(b.neg())}`);
+  const bal = (b: Decimal) => balanceWords(b, m);
+  const live = s.rows.filter((r) => !r.cancelled);
+  const tin = live.reduce((a, r) => a.plus(r.in), ZERO), tout = live.reduce((a, r) => a.plus(r.out), ZERO);
   pdf.boxes([
     { title: sup ? "Supplier" : "Customer", lines: [s.party.name, s.party.town ?? "", s.party.phone ? `Phone: ${s.party.phone}` : ""] },
-    { title: "Account summary", lines: [`Balance now: ${bal(s.closing)}`, `Opening balance: ${m(s.opening)}`, `Entries: ${s.rows.filter((r) => !r.cancelled).length}`] },
+    { title: "Account summary", lines: [`Balance now: ${bal(s.closing)}`, `Opening balance: ${bal(s.opening)}`, `Total in: ${m(tin)} · Total out: ${m(tout)}`] },
   ]);
-  const live = s.rows.filter((r) => !r.cancelled);
-  const dr = live.reduce((a, r) => a.plus(r.debit), ZERO), cr = live.reduce((a, r) => a.plus(r.credit), ZERO);
   pdf.table(
-    [{ label: "Date", w: 58 }, { label: "Ref", w: 62 }, { label: "Details", w: 200 }, { label: sup ? "Paid / advance" : "Debit (sold on credit)", w: 75, align: "right" }, { label: sup ? "Bought on credit" : "Credit (received)", w: 75, align: "right" }, { label: "Balance", w: 80, align: "right" }],
-    [["", "", "Opening balance", "", "", m(s.opening)], ...s.rows.map((r) => [pdfDate(r.date), r.ref, (r.cancelled ? "CANCELLED · " : "") + r.text, r.debit.isZero() ? "" : m(r.debit), r.credit.isZero() ? "" : m(r.credit), m(r.balance)])],
-    { total: ["", "", "Closing balance", m(dr), m(cr), m(s.closing)] },
+    [{ label: "Date", w: 58 }, { label: "Ref", w: 62 }, { label: "Details", w: 180 }, { label: "In", w: 75, align: "right" }, { label: "Out", w: 75, align: "right" }, { label: "Balance", w: 100, align: "right" }],
+    [["", "", "Opening balance", "", "", bal(s.opening)], ...s.rows.map((r) => [pdfDate(r.date), r.ref, (r.cancelled ? "CANCELLED · " : "") + r.text, r.in.isZero() ? "" : m(r.in), r.out.isZero() ? "" : m(r.out), bal(r.balance)])],
+    { total: ["", "", "Balance now", m(tin), m(tout), bal(s.closing)] },
   );
-  pdf.paragraph("How to read", "Positive balance: they owe us (or, for a supplier, the advance we have given). Negative: we owe them.");
+  pdf.paragraph(
+    "How to read",
+    `In: money or goods that came in to ${profile.shopName} (money you paid us, goods you supplied). Out: money or goods that went out from ${profile.shopName} (goods sold to you, money we paid you). "To receive" means you owe ${profile.shopName}; "to pay" means ${profile.shopName} owes you.`,
+  );
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, sup ? "SupplierStatement" : "CustomerStatement", s.party.name) };
 }
 

@@ -294,7 +294,9 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
     }),
     tx.dayCredit.findMany({ where: { partyId }, include: { dayClosing: true } }),
   ]);
-  type Row = { date: string; ref: string; href: string | null; text: string; debit: Decimal; credit: Decimal; cancelled: boolean };
+  // "out" and "in" are from the shop's side: goods sold or money paid went OUT; money received or goods bought came IN.
+  // Out raises what the party owes us; In lowers it.
+  type Row = { date: string; ref: string; href: string | null; text: string; out: Decimal; in: Decimal; cancelled: boolean };
   const rows: Row[] = [];
   for (const v of vouchers) {
     const e = partyEffect(v.type, D(v.amount), D(v.paidAmount));
@@ -311,22 +313,26 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
       ref: v.number,
       href: `/${v.type === "SALE" ? "sales" : v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
       text: label + (v.note ? ` · ${v.note}` : ""),
-      debit: e.gt(0) ? e : ZERO,
-      credit: e.lt(0) ? e.neg() : ZERO,
+      out: e.gt(0) ? e : ZERO,
+      in: e.lt(0) ? e.neg() : ZERO,
       cancelled: v.status === "CANCELLED",
     });
   }
   for (const c of credits) {
     const d = fromDate(c.dayClosing.date);
-    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, text: "Wholesale on credit", debit: D(c.amount), credit: ZERO, cancelled: false });
+    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, text: "Wholesale on credit", out: D(c.amount), in: ZERO, cancelled: false });
   }
   rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   let run = D(party.openingBalance);
   const withBal = rows.map((r) => {
-    if (!r.cancelled) run = run.plus(r.debit).minus(r.credit);
+    if (!r.cancelled) run = run.plus(r.out).minus(r.in);
     return { ...r, balance: run };
   });
   return { party, opening: D(party.openingBalance), rows: withBal, closing: run };
+}
+/** Balance in plain words from the shop's side: + they owe us (to receive), - we owe them (to pay). */
+export function balanceWords(b: Decimal, fmt: (d: Decimal) => string) {
+  return b.isZero() ? "Settled" : b.gt(0) ? `${fmt(b)} to receive` : `${fmt(b.neg())} to pay`;
 }
 const fmtBill = (b: string | null) => (b ? `bill ${b} ` : "");
 

@@ -92,3 +92,13 @@ export type Detail = {
   payments: { account: string; amount: number }[];
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };
+export type PartyKind = "CUSTOMER" | "SUPPLIER";
+export type StatementRow = { date: string; ref: string; text: string; in: number; out: number; balance: number; cancelled: boolean };
+export type Statement = {
+  party: { id: number; name: string; type: "CUSTOMER" | "SUPPLIER" | "BOTH"; phone: string | null; town: string | null };
+  opening: number;
+  closing: number;
+  totalIn: number;
+  totalOut: number;
+  rows: StatementRow[]; // newest first
+};

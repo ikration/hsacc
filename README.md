@@ -57,6 +57,16 @@ Every PDF comes from one shared template (`src/lib/pdf/template.ts`): the shop h
 - File names: `HusainiShop_SalesInvoice_S-0001.pdf`, `HusainiShop_Sales_2026-11.pdf`, `HusainiShop_StockReport_2026-11-29.pdf` (from the shop name in Settings).
 - All of them are served by `/api/pdf?doc=…` and need a logged-in user.
 
+## Statements: In and Out
+
+Customer and supplier statements (portal page, PDF, Excel and the app) use plain **In** and **Out** instead of debit and credit, always from the shop's side:
+
+- **In**: money or goods that came in to the shop (money received from a customer, goods bought from a supplier).
+- **Out**: money or goods that went out from the shop (goods sold to a customer, money paid to a supplier).
+- **Balance**: "₹X to receive" (they owe the shop) or "₹X to pay" (the shop owes them), or "Settled".
+
+In the app, More → Customers / Suppliers lists everyone with their balance (search, "With balance" filter); tap one for the statement (`/api/mobile/statement/:id`) and **Share statement PDF** to send the same branded PDF as the portal on WhatsApp or anywhere (`/api/mobile/statement/:id/pdf`).
+
 ## WhatsApp import
 
 Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and Receipts & Payments chats (.zip or .txt). The review screen shows what was found, the messages that are unclear (not imported, never guessed), the items with suggested groups, the customer/supplier names (similar spellings suggested as one), and which account the money went to.
@@ -74,7 +84,7 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 
 ## Android app
 
-`mobile/` is the Husaini Shop Android app (React + Capacitor). Its bottom bar has Home (today's sales, money in and out, cash and bank, what is outstanding, stock value, the last 7 days and the latest entries, from `/api/mobile/summary`), Sales, Purchase, Payments (payments and receipts) and More (receipts, links to the portal's inventory, reports and accounts, the signed-in user and log out). It works on the same database as the portal through `/api/mobile/*`:
+`mobile/` is the Husaini Shop Android app (React + Capacitor). Its bottom bar has Home (today's sales, money in and out, cash and bank, what is outstanding, stock value, the last 7 days of sales as one bar per day split into retail and wholesale, and the latest entries, from `/api/mobile/summary`), Sales, Purchase, Payments (payments and receipts) and More (receipts, Customers and Suppliers with each one's statement, links to the portal's inventory, reports and accounts, the signed-in user and log out). It works on the same database as the portal through `/api/mobile/*`:
 
 - Login uses the portal's users and passwords. The app gets a session token (same `Session` table, 30 days, removed on logout) and sends it as `Authorization: Bearer …`. Only the app's own origin is allowed by CORS.
 - Saving calls the portal's own `saveSale` (item-wise, so item stock goes down), `savePurchase` and `saveMoney`, so stock, customer/supplier accounts, cash & bank, closing locks, staff limits, history and reports work exactly as in the portal. Each entry carries a key, so a double tap or a retry never saves twice.

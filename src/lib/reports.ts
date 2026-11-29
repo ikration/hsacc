@@ -231,8 +231,8 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       const s = await partyStatement(p.party!);
       return {
         title: `Statement: ${s.party.name}`,
-        columns: [{ key: "date", label: "Date", kind: "date" }, { key: "ref", label: "Ref" }, { key: "text", label: "Details" }, { key: "debit", label: "Debit (+)", kind: "money" }, { key: "credit", label: "Credit (−)", kind: "money" }, { key: "balance", label: "Balance", kind: "money" }],
-        rows: [{ date: null, ref: "", text: "Opening balance", debit: null, credit: null, balance: s.opening }, ...s.rows.filter((r) => !r.cancelled).map((r) => ({ date: r.date, ref: r.ref, text: r.text, debit: r.debit.isZero() ? null : r.debit, credit: r.credit.isZero() ? null : r.credit, balance: r.balance }))],
+        columns: [{ key: "date", label: "Date", kind: "date" }, { key: "ref", label: "Ref" }, { key: "text", label: "Details" }, { key: "in", label: "In (came in to shop)", kind: "money" }, { key: "out", label: "Out (went out from shop)", kind: "money" }, { key: "balance", label: "Balance (+ to receive, − to pay)", kind: "money" }],
+        rows: [{ date: null, ref: "", text: "Opening balance", in: null, out: null, balance: s.opening }, ...s.rows.filter((r) => !r.cancelled).map((r) => ({ date: r.date, ref: r.ref, text: r.text, in: r.in.isZero() ? null : r.in, out: r.out.isZero() ? null : r.out, balance: r.balance }))],
       };
     }
     case "account": {

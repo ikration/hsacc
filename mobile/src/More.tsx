@@ -1,8 +1,10 @@
-import type { Me } from "./api";
+import { useState } from "react";
+import type { Me, PartyKind } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { useUi } from "./ui";
+import { PartyList } from "./Parties";
 
 declare const __APP_VERSION__: string;
 
@@ -10,16 +12,16 @@ declare const __APP_VERSION__: string;
 const PORTAL: { path: string; label: string; icon: IconName }[] = [
   { path: "/stock", label: "Inventory", icon: "stock" },
   { path: "/reports", label: "Reports", icon: "reports" },
-  { path: "/customers", label: "Customers", icon: "customers" },
-  { path: "/suppliers", label: "Suppliers", icon: "suppliers" },
   { path: "/accounts", label: "Cash & Bank", icon: "bank" },
   { path: "/expenses", label: "Expenses", icon: "expense" },
 ];
 
-/** More: receipts, the portal's other pages, the signed-in user and log out. */
-export function More({ me, onLogout, go }: { me: Me; onLogout: () => void; go: Go }) {
+/** More: receipts, customer and supplier statements, the portal's other pages, the signed-in user and log out. */
+export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => void; go: Go; active: boolean }) {
   const ui = useUi();
+  const [parties, setParties] = useState<PartyKind | null>(null);
   return (
+    <>
     <div className="screen">
       <header className="bar">
         <h1>More</h1>
@@ -48,6 +50,26 @@ export function More({ me, onLogout, go }: { me: Me; onLogout: () => void; go: G
             <button type="button" onClick={() => go("payment")}>
               <Icon name="payments" />
               <span className="grow">Payments</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+        </ul>
+
+        <div className="cap">Accounts</div>
+        <ul className="menu">
+          <li>
+            <button type="button" onClick={() => setParties("CUSTOMER")}>
+              <Icon name="customers" />
+              <span className="grow">Customers</span>
+              <small className="menu-sub">Statements</small>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => setParties("SUPPLIER")}>
+              <Icon name="suppliers" />
+              <span className="grow">Suppliers</span>
+              <small className="menu-sub">Statements</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>
@@ -87,5 +109,7 @@ export function More({ me, onLogout, go }: { me: Me; onLogout: () => void; go: G
         </div>
       </div>
     </div>
+    {parties && <PartyList key={parties} kind={parties} active={active} onClose={() => setParties(null)} />}
+    </>
   );
 }

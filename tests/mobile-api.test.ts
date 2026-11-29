@@ -34,6 +34,8 @@ import * as SaleOne from "@/app/api/mobile/sales/[id]/route";
 import * as Purchases from "@/app/api/mobile/purchases/route";
 import * as Money from "@/app/api/mobile/money/route";
 import * as Summary from "@/app/api/mobile/summary/route";
+import * as Statement from "@/app/api/mobile/statement/[id]/route";
+import * as StatementPdf from "@/app/api/mobile/statement/[id]/pdf/route";
 
 const base = "https://hsacc.test/api/mobile";
 const get = (path: string) => new Request(base + path, { headers: { origin: "https://localhost" } });
@@ -210,6 +212,31 @@ describe("mobile API", () => {
     expect(list.body.rows[0].note).toBe("Ref: UPI 123 · part");
     const parties = await call(Parties.GET, get("/parties?kind=CUSTOMER&q=roy"));
     expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "98260 12345", town: null, balance: 1000 }]);
+  });
+
+  it("customer and supplier statements show In and Out from the shop's side", async () => {
+    const p = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
+    const c = await call(Statement.GET, get(`/statement/${cust}`), p(cust));
+    expect(c.status).toBe(200);
+    expect(c.body.party.name).toBe("Royal Traders");
+    expect(c.body.opening).toBe(500);
+    expect(c.body.closing).toBe(1000); // + : to receive from the customer
+    const received = c.body.rows.find((r: { ref: string }) => r.ref === "R-0001");
+    expect(received).toMatchObject({ in: 401, out: 0 }); // money came in
+    expect(c.body.rows.some((r: { out: number; in: number }) => r.out > 0 && r.in === 0)).toBe(true); // credit sale: goods went out
+    expect(c.body.totalIn - c.body.totalOut).toBeCloseTo(c.body.opening - c.body.closing);
+    expect(JSON.stringify(c.body)).not.toMatch(/debit|credit"/i);
+    const s = await call(Statement.GET, get(`/statement/${sup}`), p(sup));
+    expect(s.body.closing).toBe(-2000); // - : we have to pay the supplier
+    expect(s.body.rows.find((r: { text: string }) => r.text === "Paid")).toMatchObject({ out: 500, in: 0 });
+    const missing = await call(Statement.GET, get("/statement/99999"), p(99999));
+    expect(missing.status).toBe(404);
+    const pdf = await call(StatementPdf.GET, get(`/statement/${cust}/pdf`), p(cust));
+    expect(pdf.status).toBe(200);
+    expect(pdf.body.filename).toMatch(/CustomerStatement_Royal-Traders\.pdf$/);
+    expect(Buffer.from(pdf.body.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
+    const list = await call(Parties.GET, get("/parties?kind=SUPPLIER&limit=200"));
+    expect(list.body.parties.map((x: { id: number }) => x.id)).toContain(sup);
   });
 
   it("three taps at once still save one sale, and all get its number", async () => {
