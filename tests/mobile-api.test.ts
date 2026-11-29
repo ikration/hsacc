@@ -1,0 +1,229 @@
+import { describe, it, expect, vi, beforeAll } from "vitest";
+
+// The Android app's API, end to end against the test database: it must save through the portal's
+// own rules, so stock, customer/supplier balances and cash/bank move exactly as in the portal.
+const owner = { id: 1, name: "Owner", username: "owner", role: "OWNER" as const };
+let signedIn: typeof owner | null = owner;
+vi.mock("@/lib/auth", () => ({
+  requireUser: async () => {
+    if (!signedIn) throw new Error("not signed in");
+    return signedIn;
+  },
+  requireOwner: async () => signedIn,
+  getUser: async () => signedIn,
+  createSession: async () => {},
+  destroySession: async () => {},
+  createAppToken: async () => ({ token: "t".repeat(43), expiresAt: new Date() }),
+  destroyAppToken: async () => {},
+  verifyLogin: async (u: string, p: string) => (u === "owner" && p === "secret123" ? { ...owner } : null),
+  hashPassword: async (p: string) => "hash:" + p,
+}));
+vi.mock("next/navigation", () => ({ redirect: (u: string) => { throw new Error("redirect " + u); } }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+
+import { db } from "@/lib/db";
+import { accountBalances, partyBalances, stockPosition } from "@/lib/ledger";
+import { todayStr } from "@/lib/dates";
+import { resetDb } from "./reset";
+import * as Login from "@/app/api/mobile/login/route";
+import * as Me from "@/app/api/mobile/me/route";
+import * as Items from "@/app/api/mobile/items/route";
+import * as Parties from "@/app/api/mobile/parties/route";
+import * as Sales from "@/app/api/mobile/sales/route";
+import * as SaleOne from "@/app/api/mobile/sales/[id]/route";
+import * as Purchases from "@/app/api/mobile/purchases/route";
+import * as Money from "@/app/api/mobile/money/route";
+
+const base = "https://hsacc.test/api/mobile";
+const get = (path: string) => new Request(base + path, { headers: { origin: "https://localhost" } });
+const post = (path: string, body: unknown) =>
+  new Request(base + path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", origin: "https://localhost" } });
+const ctx = { params: Promise.resolve({}) };
+async function call(h: (req: Request, c: never) => Promise<Response>, req: Request, c: unknown = ctx) {
+  const r = await h(req, c as never);
+  return { status: r.status, body: await r.json(), headers: r.headers };
+}
+
+let cash: number, bank: number, bags: number, duffle: number, pitto: number, cust: number, sup: number;
+const today = todayStr();
+const key = (s: string) => `${s}-0000000000000000`.slice(0, 32);
+const qtyOf = async (id: number) => (await stockPosition(today, db, { productIds: [id] }))[0].qty.toNumber();
+const balOf = async (id: number) => (await partyBalances()).find((x) => x.party.id === id)!.balance.toNumber();
+const accOf = async (id: number) => (await accountBalances()).find((x) => x.account.id === id)!.balance.toNumber();
+
+beforeAll(async () => {
+  await resetDb();
+  await db.user.create({ data: { id: 1, name: "Owner", username: "owner", passwordHash: "x", role: "OWNER" } });
+  const g = (await db.productGroup.create({ data: { name: "Bags" } })).id;
+  cash = (await db.account.create({ data: { name: "Cash", type: "CASH", openingBalance: 1000 } })).id;
+  bank = (await db.account.create({ data: { name: "SBI", type: "BANK" } })).id;
+  bags = (await db.product.create({ data: { name: "Bags assorted", groupId: g } })).id;
+  duffle = (await db.product.create({ data: { name: "Duffle bag 18in", code: "DF18", groupId: g } })).id;
+  pitto = (await db.product.create({ data: { name: "Pitto bag", groupId: g } })).id;
+  await db.product.create({ data: { name: "No group item" } });
+  cust = (await db.party.create({ data: { name: "Royal Traders", type: "CUSTOMER", openingBalance: 500 } })).id;
+  sup = (await db.party.create({ data: { name: "Pradeep bhai Jhole", type: "SUPPLIER" } })).id;
+});
+
+describe("mobile API", () => {
+  it("logs in with portal users and refuses wrong passwords", async () => {
+    const ok = await call(Login.POST, post("/login", { username: "owner", password: "secret123" }));
+    expect(ok.status).toBe(200);
+    expect(ok.body.token).toHaveLength(43);
+    expect(ok.body.user.role).toBe("OWNER");
+    const bad = await call(Login.POST, post("/login", { username: "owner", password: "nope" }));
+    expect(bad.status).toBe(401);
+    expect(bad.body.error).toMatch(/Wrong username or password/);
+  });
+
+  it("refuses calls without a valid session", async () => {
+    signedIn = null;
+    const r = await call(Me.GET, get("/me"));
+    expect(r.status).toBe(401);
+    signedIn = owner;
+  });
+
+  it("allows the app's own origin only", async () => {
+    const r = await call(Me.GET, get("/me"));
+    expect(r.headers.get("access-control-allow-origin")).toBe("https://localhost");
+    const other = await Me.GET(new Request(base + "/me", { headers: { origin: "https://evil.example" } }), ctx as never);
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("returns groups and accounts after login", async () => {
+    const r = await call(Me.GET, get("/me"));
+    expect(r.body.user.username).toBe("owner");
+    expect(r.body.groups.map((g: { name: string }) => g.name)).toEqual(["Bags"]);
+    expect(r.body.accounts.map((a: { name: string }) => a.name)).toEqual(["Cash", "SBI"]);
+  });
+
+  it("searches items on the server, skipping items without a group", async () => {
+    const all = await call(Items.GET, get("/items"));
+    expect(all.body.items.map((i: { name: string }) => i.name)).toEqual(["Bags assorted", "Duffle bag 18in", "Pitto bag"]);
+    const q = await call(Items.GET, get("/items?q=df18"));
+    expect(q.body.items.map((i: { name: string }) => i.name)).toEqual(["Duffle bag 18in"]);
+    const words = await call(Items.GET, get("/items?q=bag%20pit"));
+    expect(words.body.items.map((i: { name: string }) => i.name)).toEqual(["Pitto bag"]);
+  });
+
+  it("saves a multi-item purchase: stock up, supplier payable, cash down", async () => {
+    const r = await call(
+      Purchases.POST,
+      post("/purchases", {
+        clientKey: key("p1"),
+        date: today,
+        partyId: sup,
+        billNo: "INV-77",
+        paid: 1000,
+        accountId: cash,
+        lines: [
+          { productId: bags, qty: 10, rate: 200 },
+          { productId: duffle, qty: 5, rate: 300 },
+        ],
+      }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.number).toBe("P-0001");
+    expect(r.body.amount).toBe(3500);
+    expect(await qtyOf(bags)).toBe(10);
+    expect(await qtyOf(duffle)).toBe(5);
+    expect(await balOf(sup)).toBe(-2500);
+    expect(await accOf(cash)).toBe(0);
+    const again = await call(Purchases.POST, post("/purchases", { clientKey: key("p1"), date: today, partyId: sup, paid: 1000, accountId: cash, lines: [{ productId: bags, qty: 10, rate: 200 }] }));
+    expect(again.body.number).toBe("P-0001");
+    expect(await db.voucher.count({ where: { type: "PURCHASE" } })).toBe(1);
+  });
+
+  it("saves a multi-item sale with discount: stock down, customer outstanding, bank up", async () => {
+    const r = await call(
+      Sales.POST,
+      post("/sales", {
+        clientKey: key("s1"),
+        date: today,
+        partyId: cust,
+        mobile: "98260 12345",
+        discount: 50,
+        received: 600,
+        accountId: bank,
+        lines: [
+          { productId: bags, qty: 3, rate: 250 },
+          { productId: duffle, qty: 2, rate: 400.5 },
+        ],
+      }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.number).toBe("S-0001");
+    // 750 + 801 - 50
+    expect(r.body.amount).toBe(1501);
+    expect(r.body.paid).toBe(600);
+    expect(await qtyOf(bags)).toBe(7);
+    expect(await qtyOf(duffle)).toBe(3);
+    expect(await balOf(cust)).toBe(500 + 901);
+    expect(await accOf(bank)).toBe(600);
+    expect((await db.party.findUnique({ where: { id: cust } }))!.phone).toBe("98260 12345");
+
+    const detail = await call(SaleOne.GET, get(`/sales/${r.body.id}`), { params: Promise.resolve({ id: String(r.body.id) }) });
+    expect(detail.body.lines.map((l: { name: string; group: string; qty: number; rate: number }) => [l.name, l.group, l.qty, l.rate])).toEqual([
+      ["Bags assorted", "Bags", 3, 250],
+      ["Duffle bag 18in", "Bags", 2, 400.5],
+    ]);
+    expect(detail.body.lines.map((l: { amount: number }) => l.amount)).toEqual([750, 801]);
+    expect(detail.body.subtotal).toBe(1551);
+    expect(detail.body.outstanding).toBe(901);
+    expect(detail.body.status).toBe("Part paid");
+  });
+
+  it("walk-in sale must be fully paid, and keeps the typed mobile number in remarks", async () => {
+    const credit = await call(Sales.POST, post("/sales", { clientKey: key("s2"), date: today, received: 100, accountId: cash, lines: [{ productId: pitto, qty: 1, rate: 150 }] }));
+    expect(credit.status).toBe(400);
+    expect(credit.body.error).toMatch(/choose the customer/);
+    const ok = await call(Sales.POST, post("/sales", { clientKey: key("s3"), date: today, mobile: "9999911111", received: 150, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 150 }] }));
+    expect(ok.status).toBe(200);
+    const v = await db.voucher.findUnique({ where: { id: ok.body.id } });
+    expect(v!.note).toBe("Mobile: 9999911111");
+    expect(v!.channel).toBe("RETAIL");
+  });
+
+  it("lists and searches sales with payment status", async () => {
+    const r = await call(Sales.GET, get("/sales"));
+    expect(r.body.rows.map((x: { number: string; status: string }) => [x.number, x.status])).toEqual([
+      ["S-0002", "Paid"],
+      ["S-0001", "Part paid"],
+    ]);
+    const q = await call(Sales.GET, get("/sales?q=royal"));
+    expect(q.body.rows.map((x: { number: string }) => x.number)).toEqual(["S-0001"]);
+  });
+
+  it("customer receipt and supplier payment move balances and cash/bank", async () => {
+    const rec = await call(Money.POST, post("/money", { clientKey: key("r1"), type: "RECEIPT", date: today, partyId: cust, amount: 401, accountId: cash, reference: "UPI 123", note: "part" }));
+    expect(rec.status).toBe(200);
+    expect(rec.body.number).toBe("R-0001");
+    expect(await balOf(cust)).toBe(1000);
+    const pay = await call(Money.POST, post("/money", { clientKey: key("y1"), type: "PAYMENT", date: today, partyId: sup, amount: 500, accountId: bank }));
+    expect(pay.status).toBe(200);
+    expect(await balOf(sup)).toBe(-2000);
+    // cash: 1000 - 1000 purchase + 150 walk-in + 401 receipt; bank: 600 - 500
+    expect(await accOf(cash)).toBe(551);
+    expect(await accOf(bank)).toBe(100);
+    const list = await call(Money.GET, get("/money?type=RECEIPT"));
+    expect(list.body.rows[0].note).toBe("Ref: UPI 123 · part");
+    const parties = await call(Parties.GET, get("/parties?kind=CUSTOMER&q=roy"));
+    expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "98260 12345", town: null, balance: 1000 }]);
+  });
+
+  it("three taps at once still save one sale, and all get its number", async () => {
+    const body = { clientKey: key("tap3"), date: today, received: 100, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 100 }] };
+    const rs = await Promise.all([1, 2, 3].map(() => call(Sales.POST, post("/sales", body))));
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(new Set(rs.map((r) => r.body.number)).size).toBe(1);
+    expect(await db.voucher.count({ where: { clientKey: key("tap3") } })).toBe(1);
+  });
+
+  it("explains validation errors in plain words", async () => {
+    const r = await call(Sales.POST, post("/sales", { clientKey: key("s9"), date: today, lines: [] }));
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe("Add at least one item");
+    const r2 = await call(Sales.POST, post("/sales", { clientKey: key("s9"), date: today, received: 10, lines: [{ productId: bags, qty: 1, rate: 10 }] }));
+    expect(r2.body.error).toMatch(/payment method/);
+  });
+});

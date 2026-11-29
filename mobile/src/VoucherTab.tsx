@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type Detail, type Me, type Row, type Saved } from "./api";
+import { dateText, money, qtyText } from "./format";
+import { hasDraft, VoucherForm } from "./VoucherForm";
+import { Empty, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
+
+/** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
+export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me: Me; active: boolean }) {
+  const ui = useUi();
+  const sale = mode === "sale";
+  const path = sale ? "/sales" : "/purchases";
+  const [view, setView] = useState<"list" | "form">("list");
+  const [formKey, setFormKey] = useState(0);
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q.trim(), 300);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [err, setErr] = useState("");
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [draft, setDraft] = useState(() => hasDraft(mode));
+  const seq = useRef(0);
+  const loaded = useRef(false);
+
+  const load = useCallback(async () => {
+    const n = ++seq.current;
+    setErr("");
+    try {
+      const r = await api<{ rows: Row[]; more: boolean }>(`${path}?q=${encodeURIComponent(dq)}`);
+      if (n !== seq.current) return;
+      setRows(r.rows);
+      setMore(r.more);
+    } catch (e) {
+      if (n === seq.current) setErr((e as Error).message);
+    }
+  }, [path, dq]);
+
+  // Load when the tab is first shown and when the search changes; not on every tab switch.
+  useEffect(() => {
+    if (!active && !loaded.current) return;
+    loaded.current = true;
+    load();
+  }, [load, active]);
+
+  const loadMore = async () => {
+    if (!rows?.length || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ rows: Row[]; more: boolean }>(`${path}?q=${encodeURIComponent(dq)}&before=${rows[rows.length - 1].id}`);
+      setRows([...rows, ...r.rows]);
+      setMore(r.more);
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const done = async (saved: Saved | null) => {
+    setView("list");
+    setDraft(hasDraft(mode));
+    if (!saved) return;
+    load();
+    const again = await ui.confirm({
+      title: sale ? `Invoice ${saved.number} saved` : `Purchase ${saved.number} saved`,
+      text: `Total ${money(saved.amount)} · ${sale ? "Received" : "Paid"} ${money(saved.paid)}${saved.amount - saved.paid > 0.001 ? ` · Outstanding ${money(saved.amount - saved.paid)}` : ""}`,
+      ok: sale ? "New sale" : "New purchase",
+      cancel: "Done",
+    });
+    if (again) openForm();
+  };
+  const openForm = () => {
+    setFormKey((k) => k + 1);
+    setView("form");
+  };
+
+  if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
+
+  return (
+    <div className="screen">
+      <header className="bar">
+        <h1>{sale ? "Sales" : "Purchases"}</h1>
+        <button type="button" className="icon-btn" aria-label="Refresh" onClick={() => { setRows(null); load(); }}>
+          ⟳
+        </button>
+      </header>
+      <div className="scroll">
+        <div className="pad top">
+          <button type="button" className="btn primary big block" onClick={openForm}>
+            {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "+ New sale" : "+ New purchase"}
+          </button>
+          <input className="input search" type="search" placeholder={sale ? "Search invoice no., customer, remarks" : "Search purchase no., supplier, bill no."} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+        </div>
+        {err && (
+          <div className="pad">
+            <div className="error-box">
+              {err}{" "}
+              <button type="button" className="link" onClick={load}>
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {!rows && !err && <Spinner />}
+        {rows && rows.length === 0 && <Empty title={dq ? "Nothing found" : sale ? "No sales yet" : "No purchases yet"} text={dq ? "Try another name or number." : `Tap “${sale ? "New sale" : "New purchase"}” to add the first one.`} />}
+        <ul className="list">
+          {rows?.map((r) => (
+            <li key={r.id}>
+              <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
+                <div className="lr-top">
+                  <b>{r.number}</b>
+                  <b>{money(r.amount)}</b>
+                </div>
+                <div className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</div>
+                <div className="lr-bot">
+                  <span>
+                    {dateText(r.date)}
+                    {sale && r.channel ? ` · ${r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}` : ""}
+                    {!sale && r.billNo ? ` · Bill ${r.billNo}` : ""}
+                  </span>
+                  <StatusChip status={r.status} />
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {more && (
+          <div className="pad">
+            <button type="button" className="btn ghost block" disabled={loadingMore} onClick={loadMore}>
+              {loadingMore ? "Loading…" : "Show older"}
+            </button>
+          </div>
+        )}
+      </div>
+      <DetailSheet path={path} id={openId} sale={sale} onClose={() => setOpenId(null)} />
+    </div>
+  );
+}
+
+function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | null; sale: boolean; onClose: () => void }) {
+  const [d, setD] = useState<Detail | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!id) return;
+    setD(null);
+    setErr("");
+    api<Detail>(`${path}/${id}`).then(setD, (e) => setErr(e.message));
+  }, [path, id]);
+  return (
+    <Sheet open={!!id} title={d ? `${sale ? "Invoice" : "Purchase"} ${d.number}` : sale ? "Invoice" : "Purchase"} onClose={onClose}>
+      {err && <div className="error-box">{err}</div>}
+      {!d && !err && <Spinner />}
+      {d && (
+        <div className="detail">
+          <div className="kv">
+            <span>Date</span>
+            <b>{dateText(d.date)}</b>
+          </div>
+          <div className="kv">
+            <span>{sale ? "Customer" : "Supplier"}</span>
+            <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+          </div>
+          {d.party?.phone && (
+            <div className="kv">
+              <span>Mobile</span>
+              <b>{d.party.phone}</b>
+            </div>
+          )}
+          {sale && d.channel && (
+            <div className="kv">
+              <span>Sale type</span>
+              <b>{d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</b>
+            </div>
+          )}
+          {d.billNo && (
+            <div className="kv">
+              <span>Supplier invoice</span>
+              <b>{d.billNo}</b>
+            </div>
+          )}
+          {d.note && (
+            <div className="kv">
+              <span>Remarks</span>
+              <b>{d.note}</b>
+            </div>
+          )}
+          <table className="items">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Price</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.lines.map((l, i) => (
+                <tr key={i}>
+                  <td>
+                    {l.name}
+                    <small>{l.group}</small>
+                  </td>
+                  <td>{l.qty != null ? `${qtyText(l.qty)} ${l.unit}` : ""}</td>
+                  <td>{l.rate != null ? money(l.rate) : ""}</td>
+                  <td>{money(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="summary">
+            {d.discount > 0 && (
+              <div>
+                <span>Subtotal</span>
+                <b>{money(d.subtotal)}</b>
+              </div>
+            )}
+            {d.discount > 0 && (
+              <div>
+                <span>Discount</span>
+                <b>− {money(d.discount)}</b>
+              </div>
+            )}
+            <div className="grand">
+              <span>Total</span>
+              <b>{money(d.amount)}</b>
+            </div>
+            <div>
+              <span>{sale ? "Received" : "Paid"}</span>
+              <b>{money(d.paid)}</b>
+            </div>
+            {d.payments.map((p, i) => (
+              <div key={i} className="sub">
+                <span>{p.account}</span>
+                <span>{money(p.amount)}</span>
+              </div>
+            ))}
+            <div className={"grand " + (d.outstanding > 0.001 ? "bad" : "")}>
+              <span>Outstanding</span>
+              <b>{money(d.outstanding)}</b>
+            </div>
+            <div className="kv">
+              <span>Status</span>
+              <StatusChip status={d.status} />
+            </div>
+          </div>
+          <p className="hint">To edit or cancel this entry, use the web portal.</p>
+        </div>
+      )}
+    </Sheet>
+  );
+}
