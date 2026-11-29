@@ -40,6 +40,9 @@
   .no-print { display: none !important; }
   .print-only { display: block !important; }
   body { background: white; }
+  /* the sidebar is hidden when printing, so the page content takes the full width */
+  [class*="grid-cols-[232px"] { display: block !important; }
+  main { padding: 0 !important; }
 }
 
 /* Figures inside one shared panel lose their own box */
