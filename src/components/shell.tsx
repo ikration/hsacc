@@ -20,7 +20,7 @@ const NAV = [
 ];
 // Rarely used, owner only: kept out of the main menu
 const MORE = [
-  { href: "/settings/import", label: "Import WhatsApp" },
+  { href: "/settings/import", label: "Import (WhatsApp / Excel)" },
   { href: "/settings/sales", label: "Narrations" },
   { href: "/settings", label: "Settings" },
   { href: "/history", label: "History" },
