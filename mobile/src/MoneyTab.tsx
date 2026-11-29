@@ -3,7 +3,7 @@ import { api, type Me, type Party, type Row, type Saved } from "./api";
 import { cleanNum, dateText, money, newKey, parseNum, todayLocal } from "./format";
 import { AccountChips } from "./AccountChips";
 import { balanceText, PartyPicker } from "./PartyPicker";
-import { Empty, Spinner, StatusChip, useUi } from "./ui";
+import { Empty, PullScroll, Spinner, StatusChip, useUi } from "./ui";
 import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
@@ -18,12 +18,17 @@ export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?:
     seen.current = want.n;
     setKind(want.kind);
   }, [want]);
+  // each form registers its list loader, so pulling down refreshes the side that is showing
+  const loaders = useRef<Partial<Record<Kind, () => Promise<void>>>>({});
+  const register = useCallback((k: Kind, fn: () => Promise<void>) => {
+    loaders.current[k] = fn;
+  }, []);
   return (
     <div className="screen">
       <header className="bar">
         <h1>{kind === "RECEIPT" ? "Receipts" : "Payments"}</h1>
       </header>
-      <div className="scroll">
+      <PullScroll onRefresh={() => loaders.current[kind]?.()}>
         <div className="pad top">
           <div className="seg big" role="tablist">
             <button type="button" role="tab" aria-selected={kind === "PAYMENT"} className={kind === "PAYMENT" ? "on out" : ""} onClick={() => setKind("PAYMENT")}>
@@ -36,17 +41,17 @@ export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?:
         </div>
         {/* both stay mounted so switching keeps what was typed */}
         <div hidden={kind !== "RECEIPT"}>
-          <MoneyForm kind="RECEIPT" me={me} active={active && kind === "RECEIPT"} />
+          <MoneyForm kind="RECEIPT" me={me} active={active && kind === "RECEIPT"} register={register} />
         </div>
         <div hidden={kind !== "PAYMENT"}>
-          <MoneyForm kind="PAYMENT" me={me} active={active && kind === "PAYMENT"} />
+          <MoneyForm kind="PAYMENT" me={me} active={active && kind === "PAYMENT"} register={register} />
         </div>
-      </div>
+      </PullScroll>
     </div>
   );
 }
 
-function MoneyForm({ kind, me, active }: { kind: Kind; me: Me; active: boolean }) {
+function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active: boolean; register: (k: Kind, fn: () => Promise<void>) => void }) {
   const ui = useUi();
   const rec = kind === "RECEIPT";
   const firstAccount = me.accounts.find((a) => a.type === "CASH")?.id ?? me.accounts[0]?.id ?? null;
@@ -72,6 +77,7 @@ function MoneyForm({ kind, me, active }: { kind: Kind; me: Me; active: boolean }
       setListErr((e as Error).message);
     }
   }, [kind]);
+  useEffect(() => register(kind, load), [register, kind, load]);
   useEffect(() => {
     if (!active || loaded.current) return;
     loaded.current = true;

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { cleanNum } from "./format";
 import { Icon } from "./icons";
@@ -145,4 +145,68 @@ export function useDebounced<T>(value: T, ms: number) {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
+}
+
+// ---------- Pull down to refresh ----------
+const PULL_AT = 64; // how far (after damping) the list must be pulled to refresh
+
+/** A scrolling area that refreshes when pulled down from the top, like most phone apps. */
+export function PullScroll({ onRefresh, className, children }: { onRefresh: () => Promise<unknown> | void; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const start = useRef<{ y: number; x: number } | null>(null);
+  const [pull, setPull] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  const onStart = (e: TouchEvent) => {
+    if (busy || (ref.current?.scrollTop ?? 0) > 0) return;
+    start.current = { y: e.touches[0].clientY, x: e.touches[0].clientX };
+    setDragging(true);
+  };
+  const onMove = (e: TouchEvent) => {
+    if (!start.current) return;
+    const dy = e.touches[0].clientY - start.current.y;
+    const dx = Math.abs(e.touches[0].clientX - start.current.x);
+    if (dy <= 0 || (ref.current?.scrollTop ?? 0) > 0 || dx > dy) {
+      if (pull) setPull(0);
+      if (dy < 0) {
+        start.current = null;
+        setDragging(false);
+      }
+      return;
+    }
+    setPull(Math.min(110, dy * 0.45));
+  };
+  const onEnd = async () => {
+    if (!start.current) return;
+    start.current = null;
+    setDragging(false);
+    if (pull < PULL_AT) {
+      setPull(0);
+      return;
+    }
+    setBusy(true);
+    setPull(PULL_AT);
+    try {
+      await onRefresh();
+    } finally {
+      setBusy(false);
+      setPull(0);
+    }
+  };
+
+  const shown = busy ? PULL_AT : pull;
+  return (
+    <div ref={ref} className={"scroll " + (className ?? "")} onTouchStart={onStart} onTouchMove={onMove} onTouchEnd={onEnd} onTouchCancel={onEnd}>
+      <div className={"ptr" + (dragging ? "" : " settle")} style={{ height: shown }} aria-hidden={!busy}>
+        {shown > 0 && (
+          <span className={"ptr-dot" + (busy ? " spin" : "")} style={{ transform: busy ? undefined : `rotate(${pull * 4}deg)`, opacity: Math.min(1, pull / PULL_AT + (busy ? 1 : 0)) }}>
+            <Icon name="refresh" size={20} stroke={2.2} />
+          </span>
+        )}
+      </div>
+      {busy && <span className="sr-only" role="status">Refreshing</span>}
+      {children}
+    </div>
+  );
 }

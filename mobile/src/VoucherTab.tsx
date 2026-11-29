@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Detail, type Me, type Row, type Saved } from "./api";
 import { dateText, money, qtyText } from "./format";
 import { hasDraft, VoucherForm } from "./VoucherForm";
-import { Empty, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
+import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
@@ -95,7 +95,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
           <Icon name="refresh" size={21} />
         </button>
       </header>
-      <div className="scroll">
+      <PullScroll onRefresh={load}>
         <div className="pad top">
           <button type="button" className="btn primary big block" onClick={openForm}>
             {!draft && <Icon name="plus" size={22} stroke={2.2} />}
@@ -142,7 +142,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
             </button>
           </div>
         )}
-      </div>
+      </PullScroll>
       <DetailSheet path={path} id={openId} sale={sale} onClose={() => setOpenId(null)} />
     </div>
   );
