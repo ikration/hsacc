@@ -14,6 +14,7 @@ import { fmtDate, fmtDateLong, toDate, todayStr } from "@/lib/dates";
 
 const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
   { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/sales/day-end", label: "Day-end total", icon: "closing", c: "text-sale bg-blue-50" },
   { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
   { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
   { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },
@@ -96,7 +97,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       )}
 
       {/* one-tap entries (phones use the New button at the top) */}
-      <div className="no-print mb-5 hidden grid-cols-6 gap-2 md:grid">
+      <div className="no-print mb-5 hidden grid-cols-7 gap-2 md:grid">
         {QUICK.map((q) => (
           <Link key={q.href} href={q.href} className="flex items-center gap-2.5 rounded-xl border border-line bg-white px-3 py-2.5 text-sm font-medium transition-colors hover:border-[#d0d5dd] hover:bg-bg">
             <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${q.c}`}><Icon name={q.icon} className="size-[18px]" /></span>

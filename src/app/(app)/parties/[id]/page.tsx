@@ -11,7 +11,6 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
   const id = Number((await params).id);
   const s = await partyStatement(id).catch(() => null);
   if (!s) notFound();
-  const sup = s.party.type === "SUPPLIER";
   const bal = (b: ReturnType<typeof s.closing.plus>) => balanceWords(b, fmtMoney);
   const live = s.rows.filter((r) => !r.cancelled);
   const tin = live.reduce((a, r) => a.plus(r.in), s.opening.mul(0)), tout = live.reduce((a, r) => a.plus(r.out), s.opening.mul(0));

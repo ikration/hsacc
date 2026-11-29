@@ -338,3 +338,16 @@ input[type=date].input { min-width: 0; max-width: 100%; }
 .ptr-dot.spin svg { animation: ptr-spin .8s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ---------- day-end total and payment choices ---------- */
+.btn.dayend { background: var(--sale-bg); color: var(--sale); border: 1.5px solid rgba(37, 99, 235, .25); flex-wrap: wrap; row-gap: 0; }
+.btn.dayend small { flex-basis: 100%; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.amount-box.sale { color: var(--sale); }
+.margin-row { display: flex; gap: 8px; align-items: stretch; }
+.margin-row .input { flex: 1; min-width: 0; text-align: right; }
+.margin-row .seg { min-height: 48px; flex: 0 0 auto; }
+.margin-row .seg button { min-width: 48px; font-size: 17px; }
+.chip-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; }
+.btn.choice { background: #fff; border: 1.5px solid var(--line); color: var(--ink); }
+.btn.choice.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.part-tag { align-self: center; margin-right: auto; font-size: 13px; font-weight: 650; color: var(--warn); background: var(--warn-bg); padding: 4px 10px; border-radius: 99px; }
