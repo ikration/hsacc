@@ -78,17 +78,17 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     let n = 1;
     for (const l of v.valueLines) {
       const desc = [l.item, l.narration].filter((s) => s && s.trim()).join(" · ") || l.group.name;
-      rows.push([String(n++), desc, l.group.name, l.qty !== null ? `${q(l.qty)} ${l.unit ?? ""}`.trim() : "", l.rate !== null ? m(l.rate) : "", m(l.sales)]);
+      rows.push([String(n++), desc, l.qty !== null ? `${q(l.qty)} ${l.unit ?? ""}`.trim() : "", l.rate !== null ? m(l.rate) : "", m(l.sales)]);
       subtotal = subtotal.plus(D(l.sales));
     }
     for (const l of v.lines) {
       const gross = l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount);
       const price = l.rate !== null ? D(l.rate) : D(l.qty).isZero() ? ZERO : D(l.amount).div(D(l.qty));
-      rows.push([String(n++), l.product.name + (l.product.code ? ` (${l.product.code})` : ""), l.product.group?.name ?? "", `${q(l.qty)} ${l.product.unit}`, m(price), m(gross)]);
+      rows.push([String(n++), l.product.name + (l.product.code ? ` (${l.product.code})` : ""), `${q(l.qty)} ${l.product.unit}`, m(price), m(gross)]);
       subtotal = subtotal.plus(gross);
     }
     pdf.table(
-      [{ label: "#", w: 22, align: "center" }, { label: "Item / description", w: 190 }, { label: "Group", w: 80 }, { label: "Qty", w: 60, align: "right" }, { label: "Unit price", w: 72, align: "right" }, { label: "Total", w: 80, align: "right" }],
+      [{ label: "#", w: 22, align: "center" }, { label: "Item / description", w: 270 }, { label: "Qty", w: 60, align: "right" }, { label: "Unit price", w: 72, align: "right" }, { label: "Total", w: 80, align: "right" }],
       rows,
       { empty: "No lines on this invoice." },
     );

@@ -35,7 +35,7 @@ export async function GET(req: Request) {
     return new Response(Buffer.from(r.bytes), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${r.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+        "Content-Disposition": `${sp.inline === "1" ? "inline" : "attachment"}; filename="${r.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
         "Cache-Control": "no-store",
       },
     });
