@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logoutAction } from "@/lib/actions";
 import { RoleProvider } from "./search-select";
@@ -89,6 +89,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
   const deskActive = best(allDesk);
   const tabActive = best(TABS);
   const entry = /\/(new|edit)$/.test(path);
+  const back = useBack(path);
 
   return (
     <RoleProvider role={user.role}>
@@ -132,9 +133,16 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
 
         {/* ---------- phone top bar ---------- */}
         <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-white/95 px-4 backdrop-blur md:hidden">
-          <Link prefetch={false} href="/" aria-label="Home">
-            <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-7 w-auto" priority />
-          </Link>
+          <div className="flex min-w-0 items-center gap-1">
+            {path !== "/" && (
+              <button type="button" onClick={back} aria-label="Back" className="-ml-2 flex size-10 items-center justify-center rounded-full text-ink active:bg-bg">
+                <Icon name="back" className="size-[22px]" strokeWidth={2} />
+              </button>
+            )}
+            <Link prefetch={false} href="/" aria-label="Home">
+              <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-7 w-auto" priority />
+            </Link>
+          </div>
           {!entry && (
             <button onClick={() => setSheet("add")} className="flex h-9 items-center gap-1 rounded-full bg-navy pr-3.5 pl-2.5 text-sm font-semibold text-white">
               <Icon name="plus" className="size-[18px]" strokeWidth={2.2} />
@@ -144,7 +152,15 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
         </header>
 
         <main className={`min-w-0 px-4 pt-4 md:px-8 md:pt-7 md:pb-12 ${entry ? "pb-0" : "pb-24"}`}>
-          <div className="mx-auto max-w-[1200px]">{children}</div>
+          <div className="mx-auto max-w-[1200px]">
+            {path !== "/" && (
+              <button type="button" onClick={back} className="no-print -mt-2 mb-3 hidden min-h-9 items-center gap-1 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-mute transition-colors hover:bg-white hover:text-ink md:inline-flex">
+                <Icon name="back" className="size-[18px]" />
+                Back
+              </button>
+            )}
+            {children}
+          </div>
         </main>
 
         {/* ---------- phone bottom bar (hidden on entry forms, which have their own Save bar) ---------- */}
@@ -227,4 +243,28 @@ function TabLink({ href, label, icon, active }: { href: string; label: string; i
       {label}
     </Link>
   );
+}
+
+/** Where Back goes when there is no earlier page in this visit: the edit page's record, else the section's list, else Home. */
+function parentOf(path: string) {
+  const seg = path.split("/").filter(Boolean);
+  if (seg.at(-1) === "edit") return "/" + seg.slice(0, -1).join("/");
+  return seg.length > 1 ? "/" + seg[0] : "/";
+}
+
+/**
+ * Back: the previous page of this visit, like the browser's back button. A page opened directly
+ * (a fresh tab or a shared link) has no earlier page here, so it goes up to its list instead.
+ */
+function useBack(path: string) {
+  const router = useRouter();
+  useEffect(() => {
+    try { sessionStorage.setItem("hs_pages", String(Number(sessionStorage.getItem("hs_pages") ?? 0) + 1)); } catch {}
+  }, [path]);
+  return () => {
+    let seen = 0;
+    try { seen = Number(sessionStorage.getItem("hs_pages") ?? 0); } catch {}
+    if (seen > 1 && window.history.length > 1) router.back();
+    else router.push(parentOf(path));
+  };
 }
