@@ -51,7 +51,7 @@ async function run(p: Promise<A.FormState>) {
 const bal = async (id: number) => (await accountBalances()).find((a) => a.account.id === id)!.balance.toFixed(2);
 const party = async (id: number) => (await partyBalances()).find((p) => p.party.id === id)!.balance.toFixed(2);
 
-let cash: number, bank: number, bags: number, khaad: number, bagItem: number, cust: number, retailLedger: number;
+let cash: number, bank: number, bags: number, khaad: number, bagItem: number, cust: number, retailLedger: number, wholesaleLedger: number;
 const D1 = "2026-11-20";
 
 beforeAll(async () => {
@@ -65,6 +65,7 @@ beforeAll(async () => {
   cust = (await db.party.create({ data: { name: "Village Store", type: "CUSTOMER" } })).id;
   const sup = (await db.party.create({ data: { name: "Bag Supplier", type: "SUPPLIER" } })).id;
   retailLedger = (await db.salesLedger.create({ data: { name: "Retail counter sales", channel: "RETAIL" } })).id;
+  wholesaleLedger = (await db.salesLedger.create({ data: { name: "Wholesale sales", channel: "WHOLESALE" } })).id;
   await db.narrationTemplate.create({ data: { text: "Khaad maal", groupId: khaad } });
   // 10 bags at 100 = 1,000 of Bags stock
   expect(await run(A.savePurchase(undefined, fd({ date: "2026-11-19", partyId: sup, paidAmount: 0, lines: [{ productId: bagItem, qty: 10, amount: 1000 }] })))).toBeNull();
@@ -78,6 +79,7 @@ describe("value-based retail day entry", () => {
     expect(await run(A.saveValueSale(undefined, fd({ ...base, payments: [{ accountId: cash, amount: 400 }] })))).toMatch(/must equal.*Difference 100/);
     expect(await run(A.saveValueSale(undefined, fd({ ...base, payments: [{ accountId: cash, amount: 400 }], credit: 100 })))).toMatch(/customer/);
     expect(await run(A.saveValueSale(undefined, fd({ ...base, lines: [{ groupId: bags, sales: 500, cost: 600 }], payments: [{ accountId: cash, amount: 500 }] })))).toMatch(/more than the sales value/);
+    expect(await run(A.saveValueSale(undefined, fd({ ...base, lines: [{ groupId: bags, item: "School Bag", qty: 10, rate: 40, sales: 500, cost: 400 }], payments: [{ accountId: cash, amount: 500 }] })))).toMatch(/quantity × price/);
     expect(await db.voucher.count({ where: { type: "SALE" } })).toBe(0);
   });
 
@@ -91,7 +93,7 @@ describe("value-based retail day entry", () => {
             date: D1,
             partyId: cust,
             lines: [
-              { groupId: bags, ledgerId: retailLedger, narration: "Daily counter sales", sales: 500, cost: 400, saveTemplate: true },
+              { groupId: bags, item: "School Bag", qty: 10, unit: "pcs", rate: 50, narration: "Daily counter sales", sales: 500, cost: 400, saveTemplate: true },
               { groupId: khaad, narration: "Khaad maal", sales: 300, cost: 255 },
             ],
             payments: [{ accountId: cash, amount: 500 }, { accountId: bank, amount: 200 }],
@@ -104,6 +106,10 @@ describe("value-based retail day entry", () => {
     id = v.id;
     expect(v.amount.toFixed(2)).toBe("800.00");
     expect(v.valueLines).toHaveLength(2);
+    // ledger is set from Retail by itself; item, qty, unit and price are kept
+    expect(v.valueLines.map((l) => l.ledgerId)).toEqual([retailLedger, retailLedger]);
+    expect([v.valueLines[0].item, v.valueLines[0].qty?.toFixed(0), v.valueLines[0].unit, v.valueLines[0].rate?.toFixed(2)]).toEqual(["School Bag", "10", "pcs", "50.00"]);
+    expect(v.valueLines[1].item).toBeNull();
     expect(await bal(cash)).toBe("1500.00");
     expect(await bal(bank)).toBe("200.00");
     expect(await party(cust)).toBe("100.00");
@@ -157,7 +163,7 @@ describe("value-based wholesale", () => {
             partyId: cust,
             lines: [
               { groupId: khaad, narration: "Khaad maal", sales: 100, cost: 85 },
-              { groupId: bags, narration: "Bags maal", sales: 200, cost: 170 },
+              { groupId: bags, item: "School Bag", qty: 4, unit: "pcs", rate: 50, narration: "Bags maal", sales: 200, cost: 170 },
               { groupId: bags, narration: "Other goods", sales: 500, cost: 425 },
             ],
             payments: [{ accountId: bank, amount: 300 }],
@@ -167,6 +173,8 @@ describe("value-based wholesale", () => {
       ),
     ).toBeNull();
     expect(await party(cust)).toBe("500.00");
+    const w = await db.voucher.findFirstOrThrow({ where: { type: "SALE", channel: "WHOLESALE" }, include: { valueLines: true } });
+    expect(w.valueLines.every((l) => l.ledgerId === wholesaleLedger)).toBe(true);
     // a receipt reduces the outstanding and is not a sale
     expect(await run(A.saveMoney(undefined, fd({ type: "RECEIPT", date: D1, partyId: cust, accountId: cash, amount: 200 })))).toBeNull();
     expect(await party(cust)).toBe("300.00");
@@ -187,6 +195,7 @@ describe("value-based wholesale", () => {
     expect(r.wholesale.rows[0].received!.toFixed(2)).toBe("300.00");
     expect(r.wholesale.rows[0].outstanding!.toFixed(2)).toBe("500.00");
     expect(r.wholesale.rows[1].received).toBeNull();
+    expect([r.wholesale.rows[1].item, r.wholesale.rows[1].qtyPrice]).toEqual(["School Bag", "4 pcs × 50"]);
     expect(r.wholesale.total.profit!.toFixed(2)).toBe("120.00");
     expect(r.flow.bank.inWholesale.toFixed(2)).toBe("300.00");
     expect(r.reconciled).toBe(true);
