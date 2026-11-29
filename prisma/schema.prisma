@@ -415,6 +415,12 @@ model SaleValueLine {
   ledgerId  Int?
   ledger    SalesLedger? @relation(fields: [ledgerId], references: [id])
   narration String
+  // Optional description of the goods: item name, quantity, unit and price (sales = qty × price when given).
+  // Not linked to stock items, so item quantities are not changed.
+  item      String?
+  qty       Decimal?     @db.Decimal(12, 3)
+  unit      String?
+  rate      Decimal?     @db.Decimal(14, 4)
   sales     Decimal      @db.Decimal(14, 2)
   cost      Decimal      @db.Decimal(14, 2)
 

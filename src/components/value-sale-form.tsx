@@ -6,10 +6,10 @@ import { Field, inputCls, btnGhost } from "./ui";
 
 type Opt = { id: number; name: string };
 type Acc = { id: number; name: string; type: string };
-export type LedgerOpt = { id: number; name: string; channel: string | null; groupId: number | null };
+export type ItemOpt = { name: string; unit: string; groupId: number | null; rate: number | null };
 export type NarrationOpt = { id: number; text: string; channel: string | null; groupId: number | null };
 type Basis = "margin" | "cost" | "pct";
-type Line = { key: number; groupId: number | ""; ledgerId: number | ""; ledgerAuto: boolean; narration: string; save: boolean; sales: string; m: string };
+type Line = { key: number; groupId: number | ""; item: string; qty: string; unit: string; rate: string; narration: string; save: boolean; sales: string; m: string };
 
 const n = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? 0 : Number(s));
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -21,12 +21,12 @@ export type ValueSaleInitial = {
   date: string;
   partyId: number | null;
   note: string;
-  lines: { groupId: number; ledgerId: number | null; narration: string; sales: string; cost: string }[];
+  lines: { groupId: number; item: string; qty: string; unit: string; rate: string; narration: string; sales: string; cost: string }[];
   payments: { accountId: number; amount: string }[];
   credit: string;
 };
 
-export function ValueSaleForm({ groups, ledgers, narrations, customers, accounts, initial }: { groups: Opt[]; ledgers: LedgerOpt[]; narrations: NarrationOpt[]; customers: Opt[]; accounts: Acc[]; initial: ValueSaleInitial }) {
+export function ValueSaleForm({ groups, items, narrations, customers, accounts, initial }: { groups: Opt[]; items: ItemOpt[]; narrations: NarrationOpt[]; customers: Opt[]; accounts: Acc[]; initial: ValueSaleInitial }) {
   const [state, action, busy] = useActionState(saveValueSale, undefined);
   const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
@@ -36,29 +36,39 @@ export function ValueSaleForm({ groups, ledgers, narrations, customers, accounts
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
   const [note, setNote] = useState(initial.note);
   const [basis, setBasis] = useState<Basis>("margin");
-  const myLedgers = ledgers.filter((l) => !l.channel || l.channel === ch);
-  const ledgerFor = (g: number | "") => myLedgers.find((l) => l.groupId !== null && l.groupId === g)?.id ?? myLedgers.find((l) => l.groupId === null && l.channel === ch)?.id ?? "";
-  const blank = (key: number): Line => ({ key, groupId: "", ledgerId: ledgerFor(""), ledgerAuto: true, narration: "", save: false, sales: "", m: "" });
+  const blank = (key: number): Line => ({ key, groupId: "", item: "", qty: "", unit: "", rate: "", narration: "", save: false, sales: "", m: "" });
   const [lines, setLines] = useState<Line[]>(() =>
     initial.lines.length
-      ? initial.lines.map((l, i) => ({ key: i, groupId: l.groupId, ledgerId: l.ledgerId ?? "", ledgerAuto: false, narration: l.narration, save: false, sales: l.sales, m: String(r2(n(l.sales) - n(l.cost))) }))
+      ? initial.lines.map((l, i) => ({ key: i, groupId: l.groupId, item: l.item, qty: l.qty, unit: l.unit, rate: l.rate, narration: l.narration, save: false, sales: l.sales, m: String(r2(n(l.sales) - n(l.cost))) }))
       : [blank(0)],
   );
   const [pay, setPay] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   const [credit, setCredit] = useState(initial.credit);
 
   const myNarr = useMemo(() => narrations.filter((x) => !x.channel || x.channel === ch), [narrations, ch]);
+  /** Total of a line: quantity × price when both are typed, otherwise the total typed. */
+  const totalOf = (l: Line) => (l.qty.trim() && l.rate.trim() ? r2(n(l.qty) * n(l.rate)) : n(l.sales));
   const costOf = (l: Line) => {
-    const s = n(l.sales);
+    const s = totalOf(l);
     if (l.m.trim() === "") return null;
     return r2(basis === "margin" ? s - n(l.m) : basis === "cost" ? n(l.m) : s * (1 - n(l.m) / 100));
   };
   const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  const setGroup = (l: Line, g: number | "") => set(l.key, { groupId: g, ...(l.ledgerAuto ? { ledgerId: ledgerFor(g) } : {}) });
+  const setGroup = (l: Line, g: number | "") => set(l.key, { groupId: g });
+  const setItem = (l: Line, name: string) => {
+    const it = items.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    const patch: Partial<Line> = { item: name };
+    if (it) {
+      if (!l.unit) patch.unit = it.unit;
+      if (!l.rate && it.rate) patch.rate = String(it.rate);
+      if (l.groupId === "" && it.groupId) patch.groupId = it.groupId;
+    }
+    set(l.key, patch);
+  };
   const setNarration = (l: Line, text: string) => {
     const t = myNarr.find((x) => x.text.toLowerCase() === text.trim().toLowerCase());
     const patch: Partial<Line> = { narration: text };
-    if (t?.groupId && l.groupId === "") Object.assign(patch, { groupId: t.groupId, ...(l.ledgerAuto ? { ledgerId: ledgerFor(t.groupId) } : {}) });
+    if (t?.groupId && l.groupId === "") patch.groupId = t.groupId;
     set(l.key, patch);
   };
   const changeBasis = (b: Basis) => {
@@ -67,15 +77,15 @@ export function ValueSaleForm({ groups, ledgers, narrations, customers, accounts
       ls.map((l) => {
         const c = costOf(l);
         if (c === null) return l;
-        const s = n(l.sales);
+        const s = totalOf(l);
         return { ...l, m: String(b === "margin" ? r2(s - c) : b === "cost" ? c : s ? r2(((s - c) / s) * 100) : 0) };
       }),
     );
     setBasis(b);
   };
 
-  const used = lines.filter((l) => l.groupId !== "" || n(l.sales) || l.narration.trim() || l.m.trim());
-  const total = r2(used.reduce((a, l) => a + n(l.sales), 0));
+  const used = lines.filter((l) => l.groupId !== "" || totalOf(l) || l.narration.trim() || l.item.trim() || l.m.trim());
+  const total = r2(used.reduce((a, l) => a + totalOf(l), 0));
   const cost = r2(used.reduce((a, l) => a + (costOf(l) ?? 0), 0));
   const profit = r2(total - cost);
   const paid = r2(accounts.reduce((a, x) => a + n(pay[x.id] ?? ""), 0));
@@ -94,7 +104,7 @@ export function ValueSaleForm({ groups, ledgers, narrations, customers, accounts
     date,
     partyId: partyId === "" ? null : partyId,
     note,
-    lines: used.map((l) => ({ groupId: l.groupId, ledgerId: l.ledgerId === "" ? null : l.ledgerId, narration: l.narration.trim(), sales: l.sales || "0", cost: String(costOf(l) ?? n(l.sales)), saveTemplate: l.save })),
+    lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: String(costOf(l) ?? totalOf(l)), saveTemplate: l.save })),
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
     credit: credit || "0",
   });
@@ -134,48 +144,69 @@ export function ValueSaleForm({ groups, ledgers, narrations, customers, accounts
         <div className="space-y-2">
           {lines.map((l, i) => {
             const c = costOf(l);
-            const p = c === null ? null : r2(n(l.sales) - c);
+            const t = totalOf(l);
+            const p = c === null ? null : r2(t - c);
+            const auto = !!(l.qty.trim() && l.rate.trim());
             const list = myNarr.filter((x) => !x.groupId || l.groupId === "" || x.groupId === l.groupId);
+            const its = items.filter((x) => l.groupId === "" || x.groupId === l.groupId);
             return (
-              <div key={l.key} className="grid grid-cols-2 gap-2 border-b border-line pb-2 last:border-0 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] lg:items-end">
-                <Field label={`Group${i === 0 ? " *" : ""}`}>
-                  <select value={l.groupId} onChange={(e) => setGroup(l, e.target.value ? Number(e.target.value) : "")} className={`${inputCls} ${l.groupId === "" ? "text-mute" : ""}`} autoFocus={!wholesale && i === 0 && !initial.id}>
-                    <option value="">Group…</option>
-                    {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Ledger">
-                  <select value={l.ledgerId} onChange={(e) => set(l.key, { ledgerId: e.target.value ? Number(e.target.value) : "", ledgerAuto: false })} className={inputCls}>
-                    <option value="">–</option>
-                    {myLedgers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Narration" className="col-span-2 lg:col-span-1">
-                  <input list={`narr-${l.key}`} value={l.narration} onChange={(e) => setNarration(l, e.target.value)} placeholder="Pick or type, e.g. Khaad maal" className={inputCls} />
-                  <datalist id={`narr-${l.key}`}>{list.map((x) => <option key={x.id} value={x.text} />)}</datalist>
-                  {l.narration.trim() && !known.has(l.narration.trim().toLowerCase()) && (
-                    <label className="mt-1 flex items-center gap-1 text-[12px] text-mute">
-                      <input type="checkbox" checked={l.save} onChange={(e) => set(l.key, { save: e.target.checked })} /> Save this narration for next time
-                    </label>
-                  )}
-                </Field>
-                <Field label="Sales value ₹">
-                  <input inputMode="decimal" value={l.sales} onChange={(e) => set(l.key, { sales: e.target.value })} className={`${inputCls} text-right font-semibold`} />
-                </Field>
-                <Field label={mLabel}>
-                  <input inputMode="decimal" value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
-                </Field>
-                <Field label="Profit">
-                  <div className={`num flex min-h-11 items-center justify-end rounded-lg bg-tint px-3 text-sm ${p !== null && p < 0 ? "text-bad" : ""}`}>
-                    {p === null ? "–" : `${fmt(p)}${n(l.sales) ? ` · ${((p / n(l.sales)) * 100).toFixed(1)}%` : ""}`}
+              <div key={l.key} className="space-y-2 border-b border-line pb-3 last:border-0">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.8fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(0,0.8fr)_minmax(0,1fr)] lg:items-end">
+                  <Field label={`Group${i === 0 ? " *" : ""}`}>
+                    <select value={l.groupId} onChange={(e) => setGroup(l, e.target.value ? Number(e.target.value) : "")} className={`${inputCls} ${l.groupId === "" ? "text-mute" : ""}`} autoFocus={!wholesale && i === 0 && !initial.id}>
+                      <option value="">Group…</option>
+                      {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Item (optional)" className="sm:col-span-2 lg:col-span-1">
+                    <input list={`items-${l.key}`} value={l.item} onChange={(e) => setItem(l, e.target.value)} placeholder="Pick or type" className={inputCls} />
+                    <datalist id={`items-${l.key}`}>{its.map((x) => <option key={x.name} value={x.name} />)}</datalist>
+                  </Field>
+                  <Field label="Qty">
+                    <input inputMode="decimal" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} className={`${inputCls} text-right`} />
+                  </Field>
+                  <Field label="Unit">
+                    <input value={l.unit} onChange={(e) => set(l.key, { unit: e.target.value })} placeholder="pcs" className={inputCls} />
+                  </Field>
+                  <Field label="Price ₹">
+                    <input inputMode="decimal" value={l.rate} onChange={(e) => set(l.key, { rate: e.target.value })} className={`${inputCls} text-right`} />
+                  </Field>
+                  <Field label="Total ₹">
+                    <input
+                      inputMode="decimal"
+                      value={auto ? String(t) : l.sales}
+                      readOnly={auto}
+                      title={auto ? "Qty × price" : undefined}
+                      onChange={(e) => set(l.key, { sales: e.target.value })}
+                      className={`${inputCls} text-right font-semibold ${auto ? "bg-tint" : ""}`}
+                    />
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-[minmax(0,2.9fr)_minmax(0,0.8fr)_minmax(0,1fr)_auto] lg:items-end">
+                  <Field label="Narration" className="col-span-2 sm:col-span-3 lg:col-span-1">
+                    <input list={`narr-${l.key}`} value={l.narration} onChange={(e) => setNarration(l, e.target.value)} placeholder="Pick or type, e.g. Khaad maal" className={inputCls} />
+                    <datalist id={`narr-${l.key}`}>{list.map((x) => <option key={x.id} value={x.text} />)}</datalist>
+                    {l.narration.trim() && !known.has(l.narration.trim().toLowerCase()) && (
+                      <label className="mt-1 flex items-center gap-1 text-[12px] text-mute">
+                        <input type="checkbox" checked={l.save} onChange={(e) => set(l.key, { save: e.target.checked })} /> Save this narration for next time
+                      </label>
+                    )}
+                  </Field>
+                  <Field label={mLabel}>
+                    <input inputMode="decimal" value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
+                  </Field>
+                  <Field label="Profit">
+                    <div className={`num flex min-h-11 items-center justify-end rounded-lg bg-tint px-3 text-sm ${p !== null && p < 0 ? "text-bad" : ""}`}>
+                      {p === null ? "–" : `${fmt(p)}${t ? ` · ${((p / t) * 100).toFixed(1)}%` : ""}`}
+                    </div>
+                  </Field>
+                  <div className="flex justify-end lg:pb-2">
+                    {lines.length > 1 && (
+                      <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="text-sm text-bad">
+                        Remove
+                      </button>
+                    )}
                   </div>
-                </Field>
-                <div className="col-span-2 flex justify-end lg:col-span-1 lg:pb-2">
-                  {lines.length > 1 && (
-                    <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="text-sm text-bad">
-                      Remove
-                    </button>
-                  )}
                 </div>
               </div>
             );

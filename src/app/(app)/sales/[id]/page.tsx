@@ -57,13 +57,15 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       </div>
       {byValue ? (
         <Table
-          head={<tr><th className={th}>Group</th><th className={th}>Ledger</th><th className={th}>Narration</th><th className={thR}>Sales value</th><th className={`${thR} no-print`}>Cost</th><th className={`${thR} no-print`}>Profit</th><th className={`${thR} no-print`}>Margin</th></tr>}
-          foot={<tr><td colSpan={3}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{fmtMoney(vCost)}</td><td className="num no-print text-right">{fmtMoney(D(v.amount).minus(vCost))}</td><td className="num no-print text-right">{fmtPct(marginPct(D(v.amount).minus(vCost), D(v.amount)))}</td></tr>}
+          head={<tr><th className={th}>Group</th><th className={th}>Item</th><th className={thR}>Qty</th><th className={thR}>Price</th><th className={th}>Narration</th><th className={thR}>Total</th><th className={`${thR} no-print`}>Cost</th><th className={`${thR} no-print`}>Profit</th><th className={`${thR} no-print`}>Margin</th></tr>}
+          foot={<tr><td colSpan={5}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{fmtMoney(vCost)}</td><td className="num no-print text-right">{fmtMoney(D(v.amount).minus(vCost))}</td><td className="num no-print text-right">{fmtPct(marginPct(D(v.amount).minus(vCost), D(v.amount)))}</td></tr>}
         >
           {v.valueLines.map((l) => (
             <tr key={l.id}>
               <td>{l.group.name}</td>
-              <td>{l.ledger?.name ?? ""}</td>
+              <td>{l.item ?? ""}</td>
+              <td className="num text-right">{l.qty !== null ? `${fmtQty(l.qty)} ${l.unit ?? ""}` : ""}</td>
+              <td className="num text-right">{l.rate !== null ? fmtMoney(l.rate) : ""}</td>
               <td>{l.narration}</td>
               <td className="num text-right">{fmtMoney(l.sales)}</td>
               <td className="num no-print text-right">{fmtMoney(l.cost)}</td>
