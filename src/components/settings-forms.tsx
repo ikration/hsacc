@@ -6,7 +6,8 @@ import { Field, inputCls, btnGhost } from "./ui";
 export function ShopForm({ s }: { s: Record<string, string> }) {
   return (
     <ActionForm action={saveSettings} className="grid gap-3 sm:grid-cols-2">
-      <Field label="Shop name"><input name="shopName" defaultValue={s.shopName} className={inputCls} /></Field>
+      {/* the shop name is edited under Shop Profile */}
+      <input type="hidden" name="shopName" value={s.shopName} />
       <Field label="Currency"><select name="currency" defaultValue={s.currency} className={inputCls}><option value="INR">INR (₹)</option><option value="AED">AED</option></select></Field>
       <Field label="Default way to enter sales at closing">
         <select name="defaultInputMode" defaultValue={s.defaultInputMode} className={inputCls}>

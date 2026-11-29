@@ -5,6 +5,7 @@ import { getUser } from "@/lib/auth";
 import { PageHead, Table, th, thR, LinkButton, Notice } from "@/components/ui";
 import { CancelForm } from "@/components/cancel-form";
 import { History } from "@/components/history";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, fmtQty } from "@/lib/num";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 
@@ -17,7 +18,7 @@ export default async function P({ params, searchParams }: { params: Promise<{ id
     <>
       {(await searchParams).saved && <Notice>Saved {v.number}. Stock is updated.</Notice>}
       <PageHead title={`${opening ? "Opening stock" : "Stock adjustment"} ${v.number}`} sub={fmtDateLong(fromDate(v.date))}
-        actions={v.status === "ACTIVE" && (<><LinkButton href={`/stock/adjust/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>)} />
+        actions={<><ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} />{v.status === "ACTIVE" && <><LinkButton href={`/stock/adjust/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>}</>} />
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}</Notice>}
       <Table head={<tr><th className={th}>Product</th><th className={thR}>Qty</th>{opening ? <th className={thR}>Value</th> : <th className={th}>Reason</th>}</tr>}>
         {v.lines.map((l) => (

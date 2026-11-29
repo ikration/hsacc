@@ -5,16 +5,25 @@ import { getUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { PageHead, Card } from "@/components/ui";
 import { ShopForm, AccountForm, CategoryForm, UserForm } from "@/components/settings-forms";
+import { ShopProfileForm, ShopLogoForm } from "@/components/shop-profile-form";
+import { getProfileText, getLogoDataUrl } from "@/lib/pdf/profile";
 import { D } from "@/lib/num";
 
 export default async function Settings() {
   const me = await getUser();
   if (me?.role !== "OWNER") redirect("/");
-  const [s, accounts, cats, users] = await Promise.all([getSettings(), db.account.findMany({ orderBy: { id: "asc" } }), db.expenseCategory.findMany({ orderBy: { name: "asc" } }), db.user.findMany({ orderBy: { id: "asc" } })]);
+  const [s, accounts, cats, users, profile, logo] = await Promise.all([getSettings(), db.account.findMany({ orderBy: { id: "asc" } }), db.expenseCategory.findMany({ orderBy: { name: "asc" } }), db.user.findMany({ orderBy: { id: "asc" } }), getProfileText(), getLogoDataUrl()]);
   return (
     <>
       <PageHead title="Settings" />
       <div className="space-y-4">
+        <Card>
+          <h2 className="mb-1 font-semibold">Shop Profile / Business Details</h2>
+          <p className="mb-3 text-sm text-mute">Shown in the header of every PDF (invoices, vouchers, statements and reports). Changes apply to every PDF made after saving.</p>
+          <ShopProfileForm p={profile} />
+          <h3 className="mt-5 mb-2 font-semibold">Shop logo</h3>
+          <ShopLogoForm logo={logo} />
+        </Card>
         <Card><h2 className="mb-3 font-semibold">Shop</h2><ShopForm s={s} /></Card>
         <Card>
           <h2 className="mb-1 font-semibold">Cash, bank and UPI accounts</h2>

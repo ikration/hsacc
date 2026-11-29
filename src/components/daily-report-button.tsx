@@ -27,9 +27,8 @@ export function DailyReportButton({ today, className, label = "Download Daily Re
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      const [y, m, d] = date.split("-");
       a.href = url;
-      a.download = `Husaini-Shop-Daily-Report-${d}-${m}-${y}.pdf`;
+      a.download = res.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? `DailyReport_${date}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();

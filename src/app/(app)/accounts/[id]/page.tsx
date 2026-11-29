@@ -3,6 +3,7 @@ import Link from "next/link";
 import { accountBook } from "@/lib/ledger";
 import { PageHead, Table, th, thR, Stat, LinkButton, statsRow } from "@/components/ui";
 import { Filters } from "@/components/filters";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 
@@ -16,7 +17,7 @@ export default async function Book({ params, searchParams }: { params: Promise<{
   const tout = b.rows.reduce((a, r) => a.plus(r.outAmt), D(0));
   return (
     <>
-      <PageHead title={`${b.account.name}: day book`} actions={<LinkButton href={`/api/export?report=account&account=${b.account.id}&from=${from}&to=${to}`}>Excel</LinkButton>} />
+      <PageHead title={`${b.account.name}: day book`} actions={<><ExportPdfButton href={`/api/pdf?doc=book&account=${b.account.id}&from=${from}&to=${to}`} /><LinkButton href={`/api/export?report=account&account=${b.account.id}&from=${from}&to=${to}`}>Excel</LinkButton></>} />
       <Filters from={from} to={to} />
       <div className={statsRow(4)}>
         <Stat label="Opening" value={fmtMoney(b.opening)} />

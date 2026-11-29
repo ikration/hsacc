@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { PageHead, Card, Table, th, thR, Tag, LinkButton, Notice } from "@/components/ui";
 import { CancelForm } from "@/components/cancel-form";
 import { PrintButton } from "@/components/print-button";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { History } from "@/components/history";
 import { fmtMoney, fmtQty, fmtPct, D, ZERO } from "@/lib/num";
 import { marginPct } from "@/lib/costing";
@@ -38,6 +39,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
         actions={
           <>
             {v.status === "ACTIVE" && <LinkButton href={`/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
+            <ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />
             <PrintButton />
             {v.status === "ACTIVE" && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
             {v.status === "ACTIVE" && user?.role === "OWNER" && <CancelForm id={v.id} />}

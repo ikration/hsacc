@@ -5,6 +5,7 @@ import { ensureStock } from "@/lib/stock";
 import { PageHead, Table, th, thR, Stat, Empty, Tag, Notice, statsRow } from "@/components/ui";
 import { ProductForm } from "@/components/product-form";
 import { History } from "@/components/history";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, fmtQty, D, ZERO } from "@/lib/num";
 import { fmtDate, fromDate } from "@/lib/dates";
 
@@ -33,6 +34,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
     <>
       <PageHead
         title={p.name}
+        actions={<ExportPdfButton href={`/api/pdf?doc=product&id=${p.id}`} label="Stock movement PDF" />}
         sub={<>{p.group ? <Link className="text-navy" href={`/stock?group=${p.group.id}`}>{p.group.name}</Link> : <span className="text-bad">No group</span>}{p.code && <> · {p.code}</>} · unit {p.unit} {!p.active && <Tag tone="mute">Inactive</Tag>}</>}
       />
       {!p.groupId && <Notice tone="bad">This item has no group, so it can&apos;t be bought or sold until you choose one below.</Notice>}

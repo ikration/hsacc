@@ -5,6 +5,7 @@ import { PageHead, LinkButton, Table, th, thR, Stat, statsRow } from "@/componen
 import { fmtMoney } from "@/lib/num";
 import { fmtDate } from "@/lib/dates";
 import { PrintButton } from "@/components/print-button";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 
 export default async function PartyPage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -21,6 +22,7 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
           <LinkButton href={`/money/new?type=RECEIPT&party=${id}`}>+ Receipt</LinkButton>
           <LinkButton href={`/money/new?type=PAYMENT&party=${id}`}>+ Payment</LinkButton>
           <LinkButton href={`/api/export?report=statement&party=${id}`}>Excel</LinkButton>
+          <ExportPdfButton href={`/api/pdf?doc=statement&party=${id}`} label="Statement PDF" />
           <PrintButton />
           <LinkButton href={`/parties/${id}/edit`}>Edit</LinkButton>
         </>}

@@ -1,0 +1,472 @@
+// The one PDF layout used by every export in the portal: shop header (logo + business details) on
+// every page, document title block, detail boxes, tables that break across pages with their column
+// headings repeated, totals, the shop's footer note and page numbers.
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { PDFDocument, rgb, degrees, type PDFFont, type PDFImage, type PDFPage, type RGB } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import type { ShopProfile } from "./profile";
+import { TZ } from "../dates";
+
+export const NAVY = rgb(9 / 255, 70 / 255, 125 / 255);
+export const ORANGE = rgb(214 / 255, 122 / 255, 40 / 255);
+export const INK = rgb(0.12, 0.14, 0.18);
+export const MUTE = rgb(0.42, 0.45, 0.5);
+export const LINE = rgb(0.84, 0.86, 0.9);
+export const TINT = rgb(0.94, 0.96, 0.985);
+export const BAD = rgb(0.75, 0.1, 0.1);
+
+const A4: [number, number] = [595.28, 841.89];
+export const MARGIN = 36;
+
+let fontCache: Promise<[Uint8Array, Uint8Array]> | null = null;
+/** DejaVu Sans (regular, bold): has the ₹ sign. */
+export function fontFiles() {
+  const dir = path.join(process.cwd(), "src/lib/fonts");
+  fontCache ??= Promise.all([readFile(path.join(dir, "DejaVuSans.ttf")), readFile(path.join(dir, "DejaVuSans-Bold.ttf"))]);
+  return fontCache;
+}
+
+export function wrapText(font: PDFFont, s: string, size: number, w: number): string[] {
+  const out: string[] = [];
+  for (const para of String(s ?? "").split(/\r?\n/)) {
+    let cur = "";
+    for (const word0 of para.split(/\s+/).filter(Boolean)) {
+      let word = word0;
+      // a single word wider than the column is broken into pieces
+      while (font.widthOfTextAtSize(word, size) > w && word.length > 1) {
+        let i = word.length - 1;
+        while (i > 1 && font.widthOfTextAtSize(word.slice(0, i), size) > w) i--;
+        if (cur) {
+          out.push(cur);
+          cur = "";
+        }
+        out.push(word.slice(0, i));
+        word = word.slice(i);
+      }
+      const t = cur ? cur + " " + word : word;
+      if (cur && font.widthOfTextAtSize(t, size) > w) {
+        out.push(cur);
+        cur = word;
+      } else cur = t;
+    }
+    out.push(cur);
+  }
+  while (out.length > 1 && out[out.length - 1] === "") out.pop();
+  return out;
+}
+
+/** dd-mm-yyyy from "YYYY-MM-DD" or a Date. */
+export function pdfDate(s: string | Date | null | undefined) {
+  if (!s) return "";
+  const str = typeof s === "string" ? s : s.toISOString().slice(0, 10);
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : str;
+}
+
+export function nowStamp() {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date()).map((x) => [x.type, x.value]),
+  );
+  return `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}`;
+}
+
+export type PdfCol = { label: string; w: number; align?: "right" | "center"; /** shrink to fit instead of wrapping */ nowrap?: boolean };
+export type InfoBox = { title: string; lines: string[] };
+export type SummaryRow = { label: string; value: string; strong?: boolean; tone?: "bad" | "good" };
+
+type Fonts = { f: PDFFont; b: PDFFont };
+const DATE_RE = /^\d{2}-\d{2}-\d{4}$/;
+
+/** Business detail lines shown under the shop name. */
+function profileLines(p: ShopProfile) {
+  const join = (xs: (string | false)[]) => xs.filter(Boolean).join("   ·   ");
+  return {
+    address: p.shopAddress.trim(),
+    contact: join([p.shopPhone.trim() && `Phone: ${p.shopPhone.trim()}`, p.shopWhatsapp.trim() && `WhatsApp: ${p.shopWhatsapp.trim()}`]),
+    web: join([p.shopEmail.trim() && `Email: ${p.shopEmail.trim()}`, p.shopWebsite.trim() && `Web: ${p.shopWebsite.trim()}`]),
+    gst: p.shopGst.trim() ? `GSTIN: ${p.shopGst.trim()}` : "",
+    other: p.shopOther.trim(),
+  };
+}
+
+/**
+ * Draws the standard shop header at the top of a page and returns the y just below it.
+ * Shared by every PDF (including the 4-page daily report).
+ */
+export function drawShopHeader(page: PDFPage, fonts: Fonts, profile: ShopProfile, logo: PDFImage | null): number {
+  const { width: W, height: H } = page.getSize();
+  const top = H - MARGIN;
+  let textX = MARGIN;
+  let logoBottom = top;
+  if (logo) {
+    const maxW = 132, maxH = 58;
+    const s = Math.min(maxW / logo.width, maxH / logo.height);
+    const w = logo.width * s, h = logo.height * s;
+    page.drawImage(logo, { x: MARGIN, y: top - h, width: w, height: h });
+    textX = MARGIN + w + 16;
+    logoBottom = top - h;
+  }
+  const textW = W - MARGIN - textX;
+  const { f, b } = fonts;
+  let y = top - 14;
+  let nameSize = 17;
+  while (nameSize > 11 && b.widthOfTextAtSize(profile.shopName, nameSize) > textW) nameSize -= 0.5;
+  page.drawText(profile.shopName, { x: textX, y, size: nameSize, font: b, color: NAVY });
+  y -= 14;
+  const L = profileLines(profile);
+  const size = 8.6;
+  for (const [s, bold] of [[L.address, false], [L.contact, false], [L.web, false], [L.gst, true], [L.other, false]] as const) {
+    if (!s) continue;
+    for (const line of wrapText(bold ? b : f, s, size, textW).slice(0, 3)) {
+      page.drawText(line, { x: textX, y, size, font: bold ? b : f, color: bold ? INK : MUTE });
+      y -= 11;
+    }
+  }
+  const bottom = Math.min(logoBottom, y + 6) - 8;
+  page.drawLine({ start: { x: MARGIN, y: bottom }, end: { x: W - MARGIN, y: bottom }, thickness: 1.6, color: NAVY });
+  page.drawLine({ start: { x: MARGIN, y: bottom - 3 }, end: { x: W - MARGIN, y: bottom - 3 }, thickness: 0.7, color: ORANGE });
+  return bottom - 14;
+}
+
+/** Footer note lines (wrapped), shared with the daily report. */
+export function footerNoteLines(font: PDFFont, profile: ShopProfile, width: number) {
+  return profile.shopFooter.trim() ? wrapText(font, profile.shopFooter.trim(), 7.4, width).slice(0, 3) : [];
+}
+
+/** Footer on one page: shop note, generated time, and "Page x of y" when there is more than one page. */
+export function drawFooter(page: PDFPage, fonts: Fonts, profile: ShopProfile, n: number, total: number, stamp: string) {
+  const { width: W } = page.getSize();
+  const note = footerNoteLines(fonts.f, profile, W - 2 * MARGIN);
+  let y = MARGIN + 12 + note.length * 9.2;
+  page.drawLine({ start: { x: MARGIN, y: y + 2 }, end: { x: W - MARGIN, y: y + 2 }, thickness: 0.6, color: LINE });
+  y -= 8;
+  for (const line of note) {
+    page.drawText(line, { x: MARGIN, y, size: 7.4, font: fonts.f, color: MUTE });
+    y -= 9.2;
+  }
+  page.drawText(`${profile.shopName} · Generated ${stamp} · Amounts in INR (₹)`, { x: MARGIN, y: MARGIN, size: 7.4, font: fonts.f, color: MUTE });
+  if (total > 1) {
+    const s = `Page ${n} of ${total}`;
+    page.drawText(s, { x: W - MARGIN - fonts.b.widthOfTextAtSize(s, 8), y: MARGIN, size: 8, font: fonts.b, color: MUTE });
+  }
+}
+
+export function footerHeight(font: PDFFont, profile: ShopProfile, width: number) {
+  return 12 + footerNoteLines(font, profile, width).length * 9.2 + 14;
+}
+
+export async function embedLogo(doc: PDFDocument, profile: ShopProfile): Promise<PDFImage | null> {
+  if (!profile.logo) return null;
+  try {
+    return profile.logo.type === "png" ? await doc.embedPng(profile.logo.bytes) : await doc.embedJpg(profile.logo.bytes);
+  } catch {
+    return null; // a damaged upload must never stop the PDF
+  }
+}
+
+export async function embedFonts(doc: PDFDocument): Promise<Fonts> {
+  doc.registerFontkit(fontkit);
+  const [fr, fb] = await fontFiles();
+  return { f: await doc.embedFont(fr, { subset: true }), b: await doc.embedFont(fb, { subset: true }) };
+}
+
+export type DocOptions = {
+  /** e.g. "Sales Invoice", "Sales Report" */
+  title: string;
+  /** Document number, shown at the top right (invoice / voucher number). */
+  number?: string;
+  /** Document date (YYYY-MM-DD), shown at the top right. */
+  date?: string;
+  /** One line under the title, e.g. the period. */
+  subtitle?: string;
+  landscape?: boolean;
+  /** Draws "CANCELLED" across every page. */
+  cancelled?: boolean;
+};
+
+export class BrandedPdf {
+  pages: PDFPage[] = [];
+  page!: PDFPage;
+  y = 0;
+  W: number;
+  H: number;
+  private bottom: number;
+
+  private constructor(
+    public doc: PDFDocument,
+    public fonts: Fonts,
+    public profile: ShopProfile,
+    private logo: PDFImage | null,
+    public opts: DocOptions,
+  ) {
+    [this.W, this.H] = opts.landscape ? [A4[1], A4[0]] : A4;
+    this.bottom = MARGIN + footerHeight(fonts.f, profile, this.W - 2 * MARGIN) + 6;
+  }
+
+  static async create(profile: ShopProfile, opts: DocOptions) {
+    const doc = await PDFDocument.create();
+    const fonts = await embedFonts(doc);
+    const logo = await embedLogo(doc, profile);
+    doc.setTitle(`${profile.shopName} ${opts.title}${opts.number ? " " + opts.number : ""}`);
+    doc.setAuthor(profile.shopName);
+    doc.setCreator(`${profile.shopName} portal`);
+    const p = new BrandedPdf(doc, fonts, profile, logo, opts);
+    p.addPage(true);
+    return p;
+  }
+
+  get f() {
+    return this.fonts.f;
+  }
+  get b() {
+    return this.fonts.b;
+  }
+  /** Usable width between the margins. */
+  get cw() {
+    return this.W - 2 * MARGIN;
+  }
+
+  text(s: string, x: number, y: number, size: number, o: { bold?: boolean; color?: RGB; right?: number; center?: number } = {}) {
+    const font = o.bold ? this.b : this.f;
+    const w = font.widthOfTextAtSize(s, size);
+    const tx = o.right !== undefined ? o.right - w : o.center !== undefined ? o.center - w / 2 : x;
+    this.page.drawText(s, { x: tx, y, size, font, color: o.color ?? INK });
+  }
+
+  private addPage(first = false) {
+    this.page = this.doc.addPage([this.W, this.H]);
+    this.pages.push(this.page);
+    this.y = drawShopHeader(this.page, this.fonts, this.profile, this.logo);
+    const o = this.opts;
+    const right = this.W - MARGIN;
+    if (first) {
+      const title = o.title.toUpperCase();
+      let size = 15;
+      while (size > 10 && this.b.widthOfTextAtSize(title, size) > this.cw - 190) size -= 0.5;
+      this.text(title, MARGIN, this.y - 12, size, { bold: true, color: NAVY });
+      let ry = this.y - 9;
+      if (o.number) {
+        this.text(`No. ${o.number}`, 0, ry, 10.5, { bold: true, right });
+        ry -= 13;
+      }
+      if (o.date) this.text(`Date: ${pdfDate(o.date)}`, 0, ry, 9.5, { right, color: INK });
+      let y = this.y - 26;
+      if (o.subtitle)
+        for (const line of wrapText(this.f, o.subtitle, 9, this.cw - 190)) {
+          this.text(line, MARGIN, y, 9, { color: MUTE });
+          y -= 11;
+        }
+      this.y = Math.min(y, ry - 6) - 6;
+    } else {
+      this.text(`${o.title}${o.number ? " · " + o.number : ""} (continued)`, MARGIN, this.y - 9, 9, { bold: true, color: MUTE });
+      this.y -= 20;
+    }
+  }
+
+  /** Starts a new page when less than h points are left. */
+  ensure(h: number) {
+    if (this.y - h < this.bottom) {
+      this.addPage();
+      return true;
+    }
+    return false;
+  }
+
+  gap(h = 8) {
+    this.y -= h;
+  }
+
+  heading(s: string) {
+    this.ensure(40);
+    this.text(s, MARGIN, this.y - 11, 11, { bold: true, color: NAVY });
+    this.y -= 18;
+  }
+
+  /** Label/value pairs in a grid: dates, period, filters, references. */
+  details(pairs: [string, string][], columns = this.opts.landscape ? 4 : 3) {
+    const items = pairs.filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "");
+    if (!items.length) return;
+    const colW = this.cw / columns;
+    for (let i = 0; i < items.length; i += columns) {
+      const row = items.slice(i, i + columns);
+      const wrapped = row.map(([, v]) => wrapText(this.b, String(v), 9, colW - 10).slice(0, 4));
+      const h = 12 + Math.max(...wrapped.map((w) => w.length)) * 11 + 4;
+      this.ensure(h);
+      row.forEach(([k], j) => {
+        const x = MARGIN + j * colW;
+        this.text(k.toUpperCase(), x, this.y - 8, 6.8, { bold: true, color: MUTE });
+        wrapped[j].forEach((line, li) => this.text(line, x, this.y - 19 - li * 11, 9, { bold: true }));
+      });
+      this.y -= h;
+    }
+    this.y -= 4;
+  }
+
+  /** Bordered boxes side by side (bill to, payment details...). First line of each is bold. */
+  boxes(list: InfoBox[]) {
+    if (!list.length) return;
+    const gap = 10;
+    const w = (this.cw - gap * (list.length - 1)) / list.length;
+    const wrapped = list.map((bx) => bx.lines.filter(Boolean).flatMap((l, i) => wrapText(i === 0 ? this.b : this.f, l, 9, w - 16).map((t) => ({ t, bold: i === 0 }))));
+    const h = 22 + Math.max(1, ...wrapped.map((x) => x.length)) * 11.5 + 6;
+    this.ensure(h);
+    list.forEach((bx, i) => {
+      const x = MARGIN + i * (w + gap);
+      this.page.drawRectangle({ x, y: this.y - h, width: w, height: h, borderColor: LINE, borderWidth: 0.8 });
+      this.page.drawRectangle({ x, y: this.y - 17, width: w, height: 17, color: TINT });
+      this.text(bx.title.toUpperCase(), x + 8, this.y - 12, 7.5, { bold: true, color: NAVY });
+      wrapped[i].forEach((l, j) => this.text(l.t, x + 8, this.y - 31 - j * 11.5, 9, { bold: l.bold }));
+    });
+    this.y -= h + 12;
+  }
+
+  /**
+   * Table that flows over as many pages as needed. Long text wraps inside its cell (nothing is cut
+   * off); numbers shrink to fit. Column headings repeat at the top of every page.
+   */
+  table(cols: PdfCol[], rows: string[][], o: { total?: string[]; empty?: string; size?: number } = {}) {
+    const size = o.size ?? (cols.length > 10 ? 7.2 : cols.length > 7 ? 7.8 : 8.6);
+    const lh = size * 1.25;
+    const totalW = cols.reduce((a, c) => a + c.w, 0);
+    const widths = cols.map((c) => (c.w / totalW) * this.cw);
+    const xs = widths.map((_, i) => MARGIN + widths.slice(0, i).reduce((a, b) => a + b, 0));
+    const pad = 4;
+    const headSize = Math.max(6.5, size - 0.6);
+    // heading words are never split: the heading gets smaller until its longest word fits
+    const headSizes = cols.map((c, i) => {
+      let z = headSize;
+      const longest = Math.max(...c.label.split(/\s+/).map((w) => this.b.widthOfTextAtSize(w, 1)));
+      while (z > 5.5 && longest * z > widths[i] - 2 * pad) z -= 0.25;
+      return z;
+    });
+    const headLines = cols.map((c, i) => wrapText(this.b, c.label, headSizes[i], widths[i] - 2 * pad));
+    const headH = Math.max(...headLines.map((l) => l.length)) * (headSize * 1.2) + 9;
+
+    const drawHead = () => {
+      this.page.drawRectangle({ x: MARGIN, y: this.y - headH, width: this.cw, height: headH, color: NAVY });
+      cols.forEach((c, i) =>
+        headLines[i].forEach((line, j) => {
+          const y = this.y - 5 - headSize - j * headSize * 1.2 + 1;
+          const right = xs[i] + widths[i] - pad;
+          this.text(line, xs[i] + pad, y, headSizes[i], { bold: true, color: rgb(1, 1, 1), right: c.align === "right" ? right : undefined, center: c.align === "center" ? xs[i] + widths[i] / 2 : undefined });
+        }),
+      );
+      this.y -= headH;
+    };
+
+    const layout = (r: string[], bold: boolean) => {
+      const font = bold ? this.b : this.f;
+      return cols.map((c, i) => {
+        const s = r[i] ?? "";
+        const w = widths[i] - 2 * pad;
+        if (c.align === "right" || c.align === "center" || c.nowrap || DATE_RE.test(s)) {
+          let z = size;
+          while (z > 5.5 && font.widthOfTextAtSize(s, z) > w) z -= 0.25;
+          if (font.widthOfTextAtSize(s, z) <= w) return { lines: [s], z };
+        }
+        // a word is only split when it cannot fit even at a smaller size
+        const longest = Math.max(0, ...s.split(/\s+/).map((x) => font.widthOfTextAtSize(x, 1)));
+        let z = size;
+        while (z > 6 && longest * z > w) z -= 0.25;
+        return { lines: wrapText(font, s, z, w), z };
+      });
+    };
+
+    const drawRow = (r: string[], kind: "row" | "total", zebra: boolean) => {
+      const bold = kind === "total";
+      const cells = layout(r, bold);
+      const h = Math.max(1, ...cells.map((c) => c.lines.length)) * lh + 7;
+      if (this.ensure(h + (kind === "total" ? 0 : 2))) drawHead();
+      if (kind === "total") this.page.drawRectangle({ x: MARGIN, y: this.y - h, width: this.cw, height: h, color: TINT });
+      else if (zebra) this.page.drawRectangle({ x: MARGIN, y: this.y - h, width: this.cw, height: h, color: rgb(0.985, 0.988, 0.995) });
+      cells.forEach((c, i) =>
+        c.lines.forEach((line, j) => {
+          const y = this.y - 4 - size - j * lh + 1;
+          this.text(line, xs[i] + pad, y, c.z, { bold, right: cols[i].align === "right" ? xs[i] + widths[i] - pad : undefined, center: cols[i].align === "center" ? xs[i] + widths[i] / 2 : undefined });
+        }),
+      );
+      this.y -= h;
+      this.page.drawLine({ start: { x: MARGIN, y: this.y }, end: { x: MARGIN + this.cw, y: this.y }, thickness: kind === "total" ? 1 : 0.5, color: kind === "total" ? INK : LINE });
+    };
+
+    this.ensure(headH + lh + 10);
+    drawHead();
+    if (!rows.length) {
+      this.text(o.empty ?? "No records for the selected filters.", MARGIN + pad, this.y - 14, 9, { color: MUTE });
+      this.y -= 22;
+    }
+    rows.forEach((r, i) => drawRow(r, "row", i % 2 === 1));
+    if (o.total && rows.length) drawRow(o.total, "total", false);
+    this.y -= 10;
+  }
+
+  /** Totals box on the right (subtotal, discount, grand total, paid, balance due). */
+  summary(rows: SummaryRow[], o: { title?: string; width?: number } = {}) {
+    if (!rows.length) return;
+    const w = o.width ?? 250;
+    const x = this.W - MARGIN - w;
+    const rh = 17;
+    const h = rows.length * rh + (o.title ? 18 : 0) + 6;
+    this.ensure(h);
+    this.page.drawRectangle({ x, y: this.y - h, width: w, height: h, borderColor: LINE, borderWidth: 0.8 });
+    let y = this.y;
+    if (o.title) {
+      this.page.drawRectangle({ x, y: y - 17, width: w, height: 17, color: TINT });
+      this.text(o.title.toUpperCase(), x + 8, y - 12, 7.5, { bold: true, color: NAVY });
+      y -= 18;
+    }
+    y -= 3;
+    for (const r of rows) {
+      if (r.strong) this.page.drawRectangle({ x: x + 1, y: y - rh + 1, width: w - 2, height: rh - 1, color: TINT });
+      const color = r.tone === "bad" ? BAD : r.tone === "good" ? rgb(0.1, 0.45, 0.2) : INK;
+      this.text(r.label, x + 8, y - 12, 9, { bold: r.strong });
+      this.text(r.value, 0, y - 12, r.strong ? 10 : 9, { bold: true, right: x + w - 8, color });
+      y -= rh;
+    }
+    this.y -= h + 10;
+  }
+
+  /** A titled block of text, e.g. notes or terms & conditions. */
+  paragraph(title: string, body: string) {
+    if (!body.trim()) return;
+    const lines = wrapText(this.f, body.trim(), 8.8, this.cw);
+    this.ensure(16 + Math.min(lines.length, 4) * 11);
+    this.text(title.toUpperCase(), MARGIN, this.y - 9, 7.5, { bold: true, color: NAVY });
+    this.y -= 16;
+    for (const line of lines) {
+      this.ensure(11);
+      this.text(line, MARGIN, this.y - 9, 8.8, { color: INK });
+      this.y -= 11;
+    }
+    this.y -= 8;
+  }
+
+  /** Signature lines at the bottom of a voucher. */
+  signatures(labels: string[]) {
+    this.ensure(60);
+    this.y -= 34;
+    const w = 150;
+    labels.forEach((l, i) => {
+      const x = i === 0 ? MARGIN : this.W - MARGIN - w;
+      this.page.drawLine({ start: { x, y: this.y }, end: { x: x + w, y: this.y }, thickness: 0.7, color: MUTE });
+      this.text(l, 0, this.y - 11, 8, { color: MUTE, center: x + w / 2 });
+    });
+    this.y -= 22;
+  }
+
+  async save(): Promise<Uint8Array> {
+    const stamp = nowStamp();
+    const n = this.pages.length;
+    this.pages.forEach((p, i) => {
+      if (this.opts.cancelled) {
+        const s = "CANCELLED";
+        const size = 80;
+        const w = this.b.widthOfTextAtSize(s, size);
+        p.drawText(s, { x: this.W / 2 - (w / 2) * Math.cos(Math.PI / 6), y: this.H / 2 - (w / 2) * Math.sin(Math.PI / 6), size, font: this.b, color: BAD, opacity: 0.12, rotate: degrees(30) });
+      }
+      drawFooter(p, this.fonts, this.profile, i + 1, n, stamp);
+    });
+    return this.doc.save();
+  }
+}

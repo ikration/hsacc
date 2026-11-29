@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { PageHead, LinkButton, Table, th, thR, Empty, statsRow, MList, MRow, Stat } from "@/components/ui";
 import { Filters } from "@/components/filters";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 
@@ -21,7 +22,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   const total = act.reduce((a, r) => a.plus(D(r.amount)), D(0));
   return (
     <>
-      <PageHead title="Expenses" sub={`Total ${fmtMoney(total)}`} actions={<LinkButton href="/expenses/new" kind="brand">+ Expense</LinkButton>} />
+      <PageHead title="Expenses" sub={`Total ${fmtMoney(total)}`} actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "expenses", from, to, ...(q ? { q } : {}) }).toString()} /><LinkButton href="/expenses/new" kind="brand">+ Expense</LinkButton></>} />
       <Filters from={from} to={to} q={q} />
       {byCat.size > 0 && (
         <div className={statsRow(4)}>
@@ -37,7 +38,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
               ))}
             </MList>
           }
-          head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Category</th><th className={th}>Note</th><th className={th}>Paid from</th><th className={thR}>Amount</th></tr>}>
+          head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Category</th><th className={th}>Note</th><th className={th}>Paid from</th><th className={thR}>Amount</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
           {rows.map((r) => (
             <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
               <td className="num">{fmtDate(r.date)}</td>
@@ -46,6 +47,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
               <td>{r.note}</td>
               <td>{r.account?.name}</td>
               <td className="num text-right">{fmtMoney(r.amount)}</td>
+              <td className="no-print"><ExportPdfButton compact href={`/api/pdf?doc=voucher&id=${r.id}`} label={`Export ${r.number} as PDF`} /></td>
             </tr>
           ))}
         </Table>

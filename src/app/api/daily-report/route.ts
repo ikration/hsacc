@@ -2,6 +2,8 @@ import { getUser } from "@/lib/auth";
 import { dailyReport } from "@/lib/daily-report";
 import { dailyReportPdf } from "@/lib/daily-report-pdf";
 import { isDateStr, todayStr } from "@/lib/dates";
+import { getSettings } from "@/lib/settings";
+import { pdfFileName } from "@/lib/pdf/profile";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,9 +15,9 @@ export async function GET(req: Request) {
   if (date > todayStr()) return new Response("That date is in the future", { status: 400 });
   try {
     const pdf = await dailyReportPdf(await dailyReport(date));
-    const [y, m, d] = date.split("-");
+    const name = pdfFileName((await getSettings()).shopName, "DailyReport", date);
     return new Response(Buffer.from(pdf), {
-      headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="Husaini-Shop-Daily-Report-${d}-${m}-${y}.pdf"`, "Cache-Control": "no-store" },
+      headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" },
     });
   } catch (e) {
     console.error(e);

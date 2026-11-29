@@ -1,20 +1,15 @@
-// Draws the daily report as exactly 4 A4 pages with pdf-lib.
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+// Draws the daily report as exactly 4 A4 pages with pdf-lib, under the shared shop header and footer.
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import fontkit from "@pdf-lib/fontkit";
+import { getShopProfile, type ShopProfile } from "./pdf/profile";
+import { drawShopHeader, drawFooter, embedFonts, embedLogo, footerHeight, nowStamp } from "./pdf/template";
 import type { DailyReport, FlowSide } from "./daily-report";
 import { fmtMoney, type Decimal } from "./num";
 
 const W = 595.28, H = 841.89, M = 40;
 const NAVY = rgb(9 / 255, 70 / 255, 125 / 255), INK = rgb(0.12, 0.14, 0.18), MUTE = rgb(0.42, 0.45, 0.5), LINE = rgb(0.85, 0.87, 0.9), TINT = rgb(0.93, 0.95, 0.98), BAD = rgb(0.75, 0.1, 0.1);
 
-let fontCache: Promise<[Uint8Array, Uint8Array]> | null = null;
-function fonts() {
-  const dir = path.join(process.cwd(), "src/lib/fonts");
-  fontCache ??= Promise.all([readFile(path.join(dir, "DejaVuSans.ttf")), readFile(path.join(dir, "DejaVuSans-Bold.ttf"))]);
-  return fontCache;
-}
+/** Lowest y a table may reach (above the footer, which can hold the shop's footer note). */
+let BOTTOM = M + 30;
 
 type Col = { title: string; w: number; right?: boolean };
 type Cell = string;
@@ -60,15 +55,13 @@ function wrap(font: PDFFont, s: string, size: number, w: number) {
   return out;
 }
 
-function header(p: Pg, date: string, n: number, title: string, sub?: string) {
+function header(p: Pg, date: string, title: string, sub: string | undefined, shop: ShopProfile, logo: Awaited<ReturnType<typeof embedLogo>>) {
   const [y, m, d] = date.split("-");
-  p.text("HUSAINI SHOP", M, H - M - 14, 18, { bold: true, color: NAVY });
-  p.text("DAILY REPORT", M, H - M - 32, 11, { bold: true });
-  p.text(`Selected Date: ${d}-${m}-${y}`, M, H - M - 47, 10, { color: MUTE });
-  p.text(`Page ${n} of 4`, 0, H - M - 14, 10, { right: W - M, color: MUTE });
-  p.hr(H - M - 56, NAVY, 1.2);
-  p.text(title, M, H - M - 80, 14, { bold: true, color: NAVY });
-  let ty = H - M - 95;
+  const top = drawShopHeader(p.page, { f: p.f, b: p.b }, shop, logo);
+  p.text("DAILY REPORT", M, top - 12, 14, { bold: true, color: NAVY });
+  p.text(`Date: ${d}-${m}-${y}`, 0, top - 10, 10, { bold: true, right: W - M });
+  p.text(title, M, top - 32, 12.5, { bold: true });
+  let ty = top - 46;
   if (sub)
     for (const line of wrap(p.f, sub, 9, W - 2 * M)) {
       p.text(line, M, ty, 9, { color: MUTE });
@@ -77,13 +70,8 @@ function header(p: Pg, date: string, n: number, title: string, sub?: string) {
   p.y = ty - 6;
 }
 
-function footer(p: Pg, generated: string) {
-  p.hr(M + 12);
-  p.text(`All amounts in INR (₹). Generated ${generated}.`, M, M, 8, { color: MUTE });
-}
-
 /** Table that always fits the space left on the page: rows get smaller, then the rest are summarised. */
-function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: string, bottom = M + 30) {
+function table(p: Pg, cols: Col[], rows: Cell[][], total: Cell[] | null, empty: string, bottom = BOTTOM) {
   const totalW = cols.reduce((a, c) => a + c.w, 0);
   const scale = (W - 2 * M) / totalW;
   const xs: number[] = [];
@@ -226,26 +214,26 @@ function flowTable(p: Pg, title: string, s: FlowSide, closingLabel: string) {
 
 export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
-  const [fr, fb] = await fonts();
-  const f = await doc.embedFont(fr, { subset: true });
-  const b = await doc.embedFont(fb, { subset: true });
+  const shop = await getShopProfile();
+  const { f, b } = await embedFonts(doc);
+  const logo = await embedLogo(doc, shop);
+  BOTTOM = M + footerHeight(f, shop, W - 2 * M) + 6;
   const [y, m, dd] = d.date.split("-");
-  doc.setTitle(`Husaini Shop Daily Report ${dd}-${m}-${y}`);
-  doc.setAuthor("Husaini Shop");
+  doc.setTitle(`${shop.shopName} Daily Report ${dd}-${m}-${y}`);
+  doc.setAuthor(shop.shopName);
   const pages = [0, 1, 2, 3].map(() => new Pg(doc.addPage([W, H]), f, b));
 
   // 1. Retail
-  header(pages[0], d.date, 1, "Retail Sales", "The day's retail (counter) sales as entered, by group, item and narration.");
+  header(pages[0], d.date, "Retail Sales", "The day's retail (counter) sales as entered, by group, item and narration.", shop, logo);
   retailPage(pages[0], d.retail);
 
   // 2. Wholesale
-  header(pages[1], d.date, 2, "Wholesale Sales", "Each customer's goods by group, item and narration. Received and due (outstanding) are per sale, shown on its first line.");
+  header(pages[1], d.date, "Wholesale Sales", "Each customer's goods by group, item and narration. Received and due (outstanding) are per sale, shown on its first line.", shop, logo);
   wholesalePage(pages[1], d.wholesale);
 
   // 3. Receipts
   const p3 = pages[2];
-  header(p3, d.date, 3, "Payment Receipts", "Money received from customers against their balance. Money taken at the time of a sale is on pages 1, 2 and 4, not here.");
+  header(p3, d.date, "Payment Receipts", "Money received from customers against their balance. Money taken at the time of a sale is on pages 1, 2 and 4, not here.", shop, logo);
   const t = d.receiptTotals;
   const rowsNeeded = 5 * 17 + 8 + 12;
   table(
@@ -254,20 +242,21 @@ export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
     d.receipts.map((x) => [`${dd}-${m}-${y}`, x.party, x.ref, `${x.method} (${x.account})`, r(x.amount), x.remarks]),
     d.receipts.length ? ["Total", "", "", "", r(t.total), ""] : null,
     "No payment receipts for this date.",
-    M + 30 + rowsNeeded,
+    BOTTOM + rowsNeeded,
   );
   p3.y -= 4;
   summaryBox(p3, [["Cash receipts", r(t.cash)], ["Bank receipts", r(t.bank)], ["Customer receipts", r(t.customer)], ["Other receipts", r(t.other)], ["Total receipts", r(t.total)]], "Receipt totals");
 
   // 4. Cash flow
   const p4 = pages[3];
-  header(p4, d.date, 4, "Cash Flow & Bank Summary", "Money in and out of cash and bank (including UPI) for the day. Credit sales are not money in; transfers are shown apart.");
+  header(p4, d.date, "Cash Flow & Bank Summary", "Money in and out of cash and bank (including UPI) for the day. Credit sales are not money in; transfers are shown apart.", shop, logo);
   flowTable(p4, "Cash Summary", d.flow.cash, "Closing cash balance");
   p4.y -= 6;
   flowTable(p4, "Bank Summary", d.flow.bank, "Closing bank balance");
   p4.y -= 2;
   p4.text(d.reconciled ? "Reconciled: opening + money in − money out equals the closing balance for cash and bank." : "Not reconciled: see the check lines above.", M, p4.y, 9, { bold: true, color: d.reconciled ? NAVY : BAD });
 
-  for (const p of pages) footer(p, d.generatedAt.split("-").reverse().join("-"));
+  const stamp = nowStamp();
+  pages.forEach((p, i) => drawFooter(p.page, { f, b }, shop, i + 1, pages.length, stamp));
   return doc.save();
 }
