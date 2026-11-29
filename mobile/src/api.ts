@@ -29,22 +29,35 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, opts: { method?: "GET" | "POST"; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 25000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), opts.timeoutMs ?? 25000)));
   let res: Response;
   try {
-    res = await fetch(API_URL + "/api/mobile" + path, {
-      method: opts.method ?? "GET",
-      headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: ctrl.signal,
-    });
-  } catch {
-    throw new ApiError(ctrl.signal.aborted ? "The server is taking too long. Please check your internet and try again." : "No internet connection. Please check and try again.", 0);
+    const r = await Promise.race([
+      fetch(API_URL + "/api/mobile" + path, {
+        method: opts.method ?? "GET",
+        headers: { Accept: "application/json", ...(token ? { Authorization: "Bearer " + token } : {}), ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}) },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      }),
+      timeout,
+    ]);
+    if (r === "timeout") throw new ApiError("The server is taking too long. Please check your internet and try again.", 0);
+    res = r;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(navigator.onLine === false ? "No internet connection. Please check and try again." : `Could not reach the shop server (${API_URL.replace(/^https?:\/\//, "")}). Please try again.`, 0);
   } finally {
     clearTimeout(timer);
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  const text = await res.text().catch(() => "");
+  let data: { error?: string } | null = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = null;
+  }
+  // A web page instead of an answer means the portal doesn't have the app's connection (yet).
+  if (data === null) throw new ApiError("The shop server is not ready for the app yet. Please update the portal (merge the app update) and try again.", res.status);
   if (res.status === 401 && token) {
     await clearToken();
     onSignedOut();

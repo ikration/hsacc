@@ -6,6 +6,8 @@ const config: CapacitorConfig = {
   webDir: "dist",
   android: { allowMixedContent: false },
   plugins: {
+    // Requests go through Android's own network stack (no browser CORS checks in the way).
+    CapacitorHttp: { enabled: true },
     SplashScreen: { launchShowDuration: 1500, launchAutoHide: false, backgroundColor: "#ffffff", showSpinner: false },
   },
 };
