@@ -135,7 +135,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
         <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-white/95 px-4 backdrop-blur md:hidden">
           <div className="flex min-w-0 items-center gap-1">
             {path !== "/" && (
-              <button type="button" onClick={back} aria-label="Back" className="-ml-2 flex size-10 items-center justify-center rounded-full text-ink active:bg-bg">
+              <button type="button" onClick={back} aria-label="Back" className="-ml-1 flex size-10 items-center justify-center rounded-[10px] border-[1.5px] border-navy/40 bg-white text-navy active:bg-tint">
                 <Icon name="back" className="size-[22px]" strokeWidth={2} />
               </button>
             )}
@@ -154,7 +154,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
         <main className={`min-w-0 px-4 pt-4 md:px-8 md:pt-7 md:pb-12 ${entry ? "pb-0" : "pb-24"}`}>
           <div className="mx-auto max-w-[1200px]">
             {path !== "/" && (
-              <button type="button" onClick={back} className="no-print -mt-2 mb-3 hidden min-h-9 items-center gap-1 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-mute transition-colors hover:bg-white hover:text-ink md:inline-flex">
+              <button type="button" onClick={back} className="no-print -mt-2 mb-4 hidden min-h-10 items-center gap-1.5 rounded-[10px] border-[1.5px] border-navy/40 bg-white pr-4 pl-2.5 text-[15px] font-semibold text-navy shadow-[0_1px_2px_rgba(16,24,40,.06)] transition-colors hover:border-navy hover:bg-tint md:inline-flex">
                 <Icon name="back" className="size-[18px]" />
                 Back
               </button>

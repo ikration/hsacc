@@ -299,22 +299,32 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
   type Row = { date: string; ref: string; href: string | null; text: string; out: Decimal; in: Decimal; cancelled: boolean };
   const rows: Row[] = [];
   for (const v of vouchers) {
-    const e = partyEffect(v.type, D(v.amount), D(v.paidAmount));
-    const label =
-      v.type === "SALE"
-        ? `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale (total ${D(v.amount).toFixed(2)}, received ${D(v.paidAmount).toFixed(2)})`
-        : v.type === "PURCHASE"
-        ? `Purchase ${fmtBill(v.billNo)}(total ${D(v.amount).toFixed(2)}, paid ${D(v.paidAmount).toFixed(2)})`
-        : v.type === "RECEIPT"
-          ? "Received"
-          : "Paid";
+    const amount = D(v.amount), paid = D(v.paidAmount);
+    // A sale shows the goods that went out and the money received with it on the same line, so a
+    // sale paid in full at the counter is listed for reference and leaves the balance unchanged.
+    // A purchase likewise: goods came in, money paid with it went out.
+    let out = ZERO, inn = ZERO, label: string;
+    if (v.type === "SALE") {
+      out = amount;
+      inn = paid;
+      label = `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale` + (paid.isZero() ? " on credit" : paid.gte(amount) ? " (paid in full at sale)" : ` (paid ${paid.toFixed(2)} at sale)`);
+    } else if (v.type === "PURCHASE") {
+      inn = amount;
+      out = paid;
+      label = `Purchase ${fmtBill(v.billNo)}`.trim() + (paid.isZero() ? " on credit" : paid.gte(amount) ? " (paid in full)" : ` (paid ${paid.toFixed(2)} with it)`);
+    } else {
+      const e = partyEffect(v.type, amount, paid);
+      out = e.gt(0) ? e : ZERO;
+      inn = e.lt(0) ? e.neg() : ZERO;
+      label = v.type === "RECEIPT" ? "Received" : "Paid";
+    }
     rows.push({
       date: fromDate(v.date),
       ref: v.number,
       href: `/${v.type === "SALE" ? "sales" : v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
       text: label + (v.note ? ` · ${v.note}` : ""),
-      out: e.gt(0) ? e : ZERO,
-      in: e.lt(0) ? e.neg() : ZERO,
+      out,
+      in: inn,
       cancelled: v.status === "CANCELLED",
     });
   }

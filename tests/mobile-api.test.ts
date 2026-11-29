@@ -223,12 +223,23 @@ describe("mobile API", () => {
     expect(c.body.closing).toBe(1000); // + : to receive from the customer
     const received = c.body.rows.find((r: { ref: string }) => r.ref === "R-0001");
     expect(received).toMatchObject({ in: 401, out: 0 }); // money came in
-    expect(c.body.rows.some((r: { out: number; in: number }) => r.out > 0 && r.in === 0)).toBe(true); // credit sale: goods went out
+    expect(c.body.rows.some((r: { out: number; in: number }) => r.out > 0)).toBe(true); // a sale: goods went out
+    // every sale line nets out-in to what it adds to the balance, so a sale paid in full leaves it unchanged
+    const asc = [...c.body.rows].reverse();
+    let bal = c.body.opening;
+    for (const r of asc) if (!r.cancelled) (bal += r.out - r.in, expect(r.balance).toBeCloseTo(bal));
     expect(c.body.totalIn - c.body.totalOut).toBeCloseTo(c.body.opening - c.body.closing);
     expect(JSON.stringify(c.body)).not.toMatch(/debit|credit"/i);
     const s = await call(Statement.GET, get(`/statement/${sup}`), p(sup));
     expect(s.body.closing).toBe(-2000); // - : we have to pay the supplier
     expect(s.body.rows.find((r: { text: string }) => r.text === "Paid")).toMatchObject({ out: 500, in: 0 });
+    // a sale paid hand to hand is listed (goods out, cash in) but leaves the balance as it was
+    const paidSale = await call(Sales.POST, post("/sales", { clientKey: key("stmt1"), date: today, partyId: cust, received: 150, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 150 }] }));
+    expect(paidSale.status).toBe(200);
+    const c2 = await call(Statement.GET, get(`/statement/${cust}`), p(cust));
+    expect(c2.body.rows[0]).toMatchObject({ ref: paidSale.body.number, out: 150, in: 150, balance: c.body.closing });
+    expect(c2.body.rows[0].text).toMatch(/paid in full/);
+    expect(c2.body.closing).toBe(c.body.closing);
     const missing = await call(Statement.GET, get("/statement/99999"), p(99999));
     expect(missing.status).toBe(404);
     const pdf = await call(StatementPdf.GET, get(`/statement/${cust}/pdf`), p(cust));
