@@ -6,13 +6,20 @@ import type { ReactNode } from "react";
 import { D, fmtMoney, type Decimal } from "@/lib/num";
 
 // Validated together for colour-blind separation on white (dataviz palette check).
+// Sales are blue, purchases purple, money in green, money out orange (the app's colour meanings).
 export const C = {
-  retail: "#ce6c1b",
-  wholesale: "#1d5fa0",
-  cash: "#0f9180",
-  bank: "#7356d1",
-  credit: "#9aa5b4",
-  track: "#eef2f7",
+  retail: "#7aa7f7",
+  wholesale: "#1d4ed8",
+  cash: "#0f766e",
+  bank: "#2563eb",
+  credit: "#c3cad5",
+  inCash: "#16a34a",
+  inBank: "#86d9a4",
+  outCash: "#ea580c",
+  outBank: "#fdba8c",
+  purchase: "#7c3aed",
+  profit: "#15803d",
+  track: "#eef1f5",
 } as const;
 
 /** ₹1.2Cr, ₹4.5L, ₹12k, ₹950 */
@@ -49,11 +56,11 @@ export function Legend({ items }: { items: { label: string; color: string }[] })
 
 export function ChartCard({ title, sub, right, children, className = "" }: { title: string; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`min-w-0 rounded-xl border border-line bg-white p-4 ${className}`}>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+    <section className={`min-w-0 rounded-xl border border-line bg-white p-4 md:p-5 ${className}`}>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="font-semibold">{title}</h2>
-          {sub && <div className="text-[13px] text-mute">{sub}</div>}
+          <h2 className="text-[15px] font-semibold">{title}</h2>
+          {sub && <div className="mt-0.5 text-[12.5px] text-mute">{sub}</div>}
         </div>
         {right}
       </div>
@@ -70,7 +77,7 @@ export function Figure({ label, value, color, tone }: { label: string; value: Re
         {color && <span className="inline-block size-2 rounded-sm" style={{ background: color }} />}
         {label}
       </div>
-      <div className={`num text-base font-semibold sm:text-lg tracking-tight ${tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : ""}`}>{value}</div>
+      <div className={`num text-[17px] font-semibold tracking-tight ${tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : ""}`}>{value}</div>
     </div>
   );
 }
@@ -234,7 +241,7 @@ export function Bars({ rows, empty, max }: { rows: { label: string; value: Decim
                 {r.note && <span className="ml-1.5 font-normal text-mute">{r.note}</span>}
               </span>
             </div>
-            <div className="relative h-2.5 overflow-hidden rounded-full bg-[#eef2f7]">
+            <div className="relative h-2 overflow-hidden rounded-full bg-[#eef1f5]">
               {v > 0 && <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.max(1, (v / top) * 100)}%`, background: r.color }} />}
               {r.inner && r.inner.value.toNumber() > 0 && (
                 <div className="absolute inset-y-0 left-0 rounded-full ring-2 ring-white" style={{ width: `${Math.max(1, (r.inner.value.toNumber() / top) * 100)}%`, background: r.inner.color }} />

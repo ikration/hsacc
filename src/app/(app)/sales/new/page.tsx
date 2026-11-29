@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PageHead, Empty } from "@/components/ui";
+import { PageHead, Empty, segWrap, segBtn } from "@/components/ui";
 import { SaleForm } from "@/components/sale-form";
 import { ValueSaleForm } from "@/components/value-sale-form";
 import { saleProductOpts, groupOpts, partyOpts, valueItemOpts, narrationOpts } from "@/lib/options";
@@ -18,9 +18,13 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
   ]);
   if (!groups.length) return <Empty>No inventory groups yet. <Link className="text-navy underline" href="/stock/groups">Add your groups</Link> (Bags, Khaad, Net…) before recording sales.</Empty>;
   const switcher = (
-    <div className="flex flex-col items-end gap-1 text-sm">
-      <Link className="text-navy" href={`/sales/new?type=${wholesale ? "retail" : "wholesale"}${items ? "&mode=items" : ""}`}>Switch to {wholesale ? "retail" : "wholesale"} →</Link>
-      <Link className="text-mute underline-offset-2 hover:underline" href={`/sales/new?type=${type}${items ? "" : "&mode=items"}`}>{items ? "Back to entry by value" : "Item-wise entry (exact stock, optional)"}</Link>
+    <div className="flex flex-col items-start gap-2 sm:items-end">
+      <nav className={segWrap} aria-label="Sale type">
+        {(["retail", "wholesale"] as const).map((t) => (
+          <Link key={t} href={`/sales/new?type=${t}${items ? "&mode=items" : ""}`} className={`${segBtn(type === t)} inline-flex items-center`}>{t === "retail" ? "Retail" : "Wholesale"}</Link>
+        ))}
+      </nav>
+      <Link className="text-[13px] text-mute underline-offset-2 hover:text-navy hover:underline" href={`/sales/new?type=${type}${items ? "" : "&mode=items"}`}>{items ? "Enter by value instead" : "Enter item-wise instead"}</Link>
     </div>
   );
   if (items) {
@@ -28,7 +32,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     if (!products.length) return <Empty>No items yet. <Link className="text-navy underline" href="/stock/products/new">Add your first item</Link>, or <Link className="text-navy underline" href={`/sales/new?type=${type}`}>enter the sale by value</Link>.</Empty>;
     return (
       <>
-        <PageHead title={wholesale ? "Wholesale sale, item-wise" : "Retail sale, item-wise"} sub="Optional: use this only when you know the exact items and quantities. Stock quantities go down exactly." actions={switcher} />
+        <PageHead title={wholesale ? "Wholesale sale" : "Retail sale"} sub="Exact items and quantities; stock goes down exactly." actions={switcher} />
         <SaleForm key={type} products={products} groups={groups} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", discount: "", lines: [], payments: [] }} />
       </>
     );
@@ -38,7 +42,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     <>
       <PageHead
         title={wholesale ? "Wholesale sale" : "Retail sales"}
-        sub={wholesale ? "One customer: the goods by group (item, qty and price if you want), the margin, and what was received." : "The day's counter sales by group (item, qty and price if you want), the margin, and how it was paid."}
+        sub={wholesale ? "One customer's goods, by group" : "The day's counter sales, by group"}
         actions={switcher}
       />
       <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", lines: [], payments: [], credit: "" }} />

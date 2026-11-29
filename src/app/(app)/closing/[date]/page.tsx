@@ -8,7 +8,7 @@ import { getSettings } from "@/lib/settings";
 import { ClosingForm } from "@/components/closing-form";
 import { ReopenForm } from "@/components/cancel-form";
 import { History } from "@/components/history";
-import { PageHead, Tag, Notice, Table, Stat, btnGhost } from "@/components/ui";
+import { PageHead, Tag, Notice, Table, Stat, btnGhost, statsRow } from "@/components/ui";
 import { isDateStr, addDays, fmtDateLong, todayStr } from "@/lib/dates";
 import { fmtMoney, fmtQty, fmtPct, D } from "@/lib/num";
 import { marginPct, markupPct } from "@/lib/costing";
@@ -63,7 +63,7 @@ export default async function ClosingPage({ params }: { params: Promise<{ date: 
       {closed || locked ? (
         <>
           {locked && !closed && <Notice tone="info">This date is before the last closed day ({lastClosed}). The owner can reopen it to make changes.</Notice>}
-          <div className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <div className={statsRow(4)}>
             <Stat label="Sales" value={fmtMoney(v.totals.all.sales)} sub={`Retail ${fmtMoney(v.totals.retail.sales)} · Wholesale ${fmtMoney(v.totals.wholesale.sales)}`} tone="tint" />
             <Stat label="Cost of sales" value={fmtMoney(v.totals.all.cost)} />
             <Stat label="Gross profit" value={fmtMoney(v.totals.all.profit)} sub={`Margin ${fmtPct(marginPct(v.totals.all.profit, v.totals.all.sales))} · Markup ${fmtPct(markupPct(v.totals.all.profit, v.totals.all.cost))}`} tone="tint" />

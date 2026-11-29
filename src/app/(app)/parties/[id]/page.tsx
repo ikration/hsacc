@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { partyStatement } from "@/lib/ledger";
-import { PageHead, LinkButton, Table, th, thR, Stat } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Stat, statsRow } from "@/components/ui";
 import { fmtMoney } from "@/lib/num";
 import { fmtDate } from "@/lib/dates";
 import { PrintButton } from "@/components/print-button";
@@ -25,7 +25,7 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
           <LinkButton href={`/parties/${id}/edit`}>Edit</LinkButton>
         </>}
       />
-      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className={statsRow(3)}>
         <Stat label="Opening" value={bal(s.opening)} />
         <Stat label="Balance now" value={bal(s.closing)} tone={s.closing.isZero() ? "good" : "tint"} />
       </div>

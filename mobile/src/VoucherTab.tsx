@@ -3,9 +3,10 @@ import { api, type Detail, type Me, type Row, type Saved } from "./api";
 import { dateText, money, qtyText } from "./format";
 import { hasDraft, VoucherForm } from "./VoucherForm";
 import { Empty, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
+import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
-export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me: Me; active: boolean }) {
+export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number }) {
   const ui = useUi();
   const sale = mode === "sale";
   const path = sale ? "/sales" : "/purchases";
@@ -74,6 +75,16 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
     setView("form");
   };
 
+  // "Sale" / "Purchase" on Home opens the form straight away
+  const lastSignal = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal === lastSignal.current) return;
+    lastSignal.current = openSignal;
+    if (view !== "form") openForm();
+    // openForm only bumps the form key; it never changes between renders in a way that matters here
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSignal]);
+
   if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
 
   return (
@@ -81,15 +92,16 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
       <header className="bar">
         <h1>{sale ? "Sales" : "Purchases"}</h1>
         <button type="button" className="icon-btn" aria-label="Refresh" onClick={() => { setRows(null); load(); }}>
-          ⟳
+          <Icon name="refresh" size={21} />
         </button>
       </header>
       <div className="scroll">
         <div className="pad top">
           <button type="button" className="btn primary big block" onClick={openForm}>
-            {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "+ New sale" : "+ New purchase"}
+            {!draft && <Icon name="plus" size={22} stroke={2.2} />}
+            {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
           </button>
-          <input className="input search" type="search" placeholder={sale ? "Search invoice no., customer, remarks" : "Search purchase no., supplier, bill no."} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+          <input className="input search" type="search" placeholder={sale ? "Search invoice, customer" : "Search purchase, supplier, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
         </div>
         {err && (
           <div className="pad">
@@ -108,13 +120,12 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
             <li key={r.id}>
               <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
                 <div className="lr-top">
-                  <b>{r.number}</b>
-                  <b>{money(r.amount)}</b>
+                  <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+                  <b className={sale ? "t-sale" : "t-purchase"}>{money(r.amount)}</b>
                 </div>
-                <div className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</div>
                 <div className="lr-bot">
                   <span>
-                    {dateText(r.date)}
+                    {r.number} · {dateText(r.date)}
                     {sale && r.channel ? ` · ${r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}` : ""}
                     {!sale && r.billNo ? ` · Bill ${r.billNo}` : ""}
                   </span>

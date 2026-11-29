@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { salesSummary } from "@/lib/ledger";
-import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls } from "@/components/ui";
+import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, statsRow, MList, MRow } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
@@ -63,11 +63,11 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
         actions={
           <>
             <LinkButton href="/sales/new?type=retail" kind="brand">+ Retail sale</LinkButton>
-            <LinkButton href="/sales/new?type=wholesale" kind="primary">+ Wholesale invoice</LinkButton>
+            <LinkButton href="/sales/new?type=wholesale">+ Wholesale sale</LinkButton>
           </>
         }
       />
-      <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+      <div className={statsRow(4)}>
         <Stat label="Retail sales" value={fmtMoney(sum.retail)} tone="tint" />
         <Stat label="Wholesale sales" value={fmtMoney(sum.wholesale)} tone="tint" />
         <Stat label="Total sales" value={fmtMoney(sum.total)} sub={`gross profit ${fmtMoney(sum.profit)}`} />
@@ -105,7 +105,27 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
       ) : (
         <>
           {rows.length > 0 && (
-            <Table head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th></tr>}>
+            <Table
+              mobile={
+                <MList>
+                  {rows.map((r) => {
+                    const due = D(r.amount).minus(D(r.paidAmount));
+                    return (
+                      <MRow
+                        key={r.id}
+                        href={`/sales/${r.id}`}
+                        off={r.status === "CANCELLED"}
+                        title={r.party?.name ?? (r.channel === "WHOLESALE" ? "Wholesale" : "Retail sales")}
+                        sub={`${fmtDate(r.date)} · ${r.number} · ${[...r.valueLines.map((l) => l.group.name), ...r.lines.map((l) => l.product.name)].join(", ")}`}
+                        amount={fmtMoney(r.amount)}
+                        tone="sale"
+                        tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : undefined}
+                      />
+                    );
+                  })}
+                </MList>
+              }
+              head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th></tr>}>
               {rows.map((r) => {
                 const due = D(r.amount).minus(D(r.paidAmount));
                 return (

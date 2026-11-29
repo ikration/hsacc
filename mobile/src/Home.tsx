@@ -1,0 +1,201 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type Me } from "./api";
+import { dateText, money } from "./format";
+import { Icon, type IconName } from "./icons";
+import { Spinner } from "./ui";
+
+export type Go = (where: "sale" | "purchase" | "receipt" | "payment") => void;
+
+type Summary = {
+  today: string;
+  sales: { total: number; retail: number; wholesale: number; profit: number; cash: number; bank: number; credit: number };
+  moneyIn: number;
+  moneyOut: number;
+  receipts: number;
+  expenses: number;
+  purchases: number;
+  cash: number;
+  bank: number;
+  toReceive: number;
+  toPay: number;
+  stockValue: number;
+  week: { date: string; label: string; sales: number }[];
+  recent: { id: number; number: string; type: string; label: string; date: string; amount: number; party: string | null; cancelled: boolean }[];
+};
+
+const ACTIONS: { go: Parameters<Go>[0]; label: string; icon: IconName; c: string }[] = [
+  { go: "sale", label: "Sale", icon: "sales", c: "bg-sale" },
+  { go: "purchase", label: "Purchase", icon: "purchase", c: "bg-purchase" },
+  { go: "receipt", label: "Receive", icon: "arrowIn", c: "bg-in" },
+  { go: "payment", label: "Pay", icon: "arrowOut", c: "bg-out" },
+];
+const KIND: Record<string, { icon: IconName; c: string }> = {
+  SALE: { icon: "sales", c: "bg-sale" },
+  PURCHASE: { icon: "purchase", c: "bg-purchase" },
+  RECEIPT: { icon: "arrowIn", c: "bg-in" },
+  PAYMENT: { icon: "arrowOut", c: "bg-out" },
+  EXPENSE: { icon: "expense", c: "bg-out" },
+};
+const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayName = (s: string) => {
+  const [y, m, d] = s.split("-").map(Number);
+  return WEEKDAY[new Date(y, m - 1, d).getDay()];
+};
+/** ₹1.2L, ₹12k */
+function short(n: number) {
+  const a = Math.abs(n);
+  if (a >= 1e7) return "₹" + (n / 1e7).toFixed(1).replace(/\.0$/, "") + "Cr";
+  if (a >= 1e5) return "₹" + (n / 1e5).toFixed(1).replace(/\.0$/, "") + "L";
+  if (a >= 1e3) return "₹" + (n / 1e3).toFixed(a >= 1e4 ? 0 : 1).replace(/\.0$/, "") + "k";
+  return "₹" + Math.round(n);
+}
+
+/** Home: today at a glance, money now, quick entries and the latest entries. */
+export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
+  const [s, setS] = useState<Summary | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+
+  const load = useCallback(async () => {
+    const n = ++seq.current;
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api<Summary>("/summary");
+      if (n === seq.current) setS(r);
+    } catch (e) {
+      // an older portal has no Home figures yet: the rest of the app still works
+      if (n === seq.current) setErr((e as { status?: number }).status === 404 ? "Home figures need the latest portal update." : (e as Error).message);
+    } finally {
+      if (n === seq.current) setBusy(false);
+    }
+  }, []);
+  // refresh each time Home is shown, so new entries are counted
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
+
+  const max = Math.max(1, ...(s?.week.map((w) => w.sales) ?? [0]));
+  const hour = new Date().getHours();
+
+  return (
+    <div className="screen">
+      <div className="scroll">
+        <div className="home-head">
+          <img src="logo.png" alt="Husaini Shop" />
+          <span className="grow" />
+          <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={load}>
+            <Icon name="refresh" size={21} />
+          </button>
+        </div>
+        <div className="home-title">
+          <h1>
+            Good {hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, {me.user.name.split(" ")[0]}
+          </h1>
+          <small>{dateText(s?.today ?? me.today)}</small>
+        </div>
+
+        <div className="actions">
+          {ACTIONS.map((a) => (
+            <button type="button" key={a.go} className="action" onClick={() => go(a.go)}>
+              <span className={"dot " + a.c}>
+                <Icon name={a.icon} />
+              </span>
+              {a.label}
+            </button>
+          ))}
+        </div>
+
+        {err && (
+          <div className="pad" style={{ marginTop: 14 }}>
+            <div className="error-box">
+              {err}{" "}
+              <button type="button" className="link" onClick={load}>
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {!s && !err && <Spinner />}
+        {s && (
+          <>
+            <div className="cap">Today</div>
+            <div className="panel figs">
+              <Fig label="Sales" value={money(s.sales.total)} tone="t-sale" sub={`Profit ${money(s.sales.profit)}`} />
+              <Fig label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={`Expenses ${money(s.expenses)}`} />
+              <Fig label="Money in" value={money(s.moneyIn)} tone="t-in" sub={`Receipts ${money(s.receipts)}`} />
+              <Fig label="Money out" value={money(s.moneyOut)} tone="t-out" sub="Payments + expenses" />
+            </div>
+
+            <div className="cap">Right now</div>
+            <div className="panel figs">
+              <Fig label="Cash in hand" value={money(s.cash)} />
+              <Fig label="In bank / UPI" value={money(s.bank)} />
+              <Fig label="To receive" value={money(s.toReceive)} tone="t-in" />
+              <Fig label="To pay" value={money(s.toPay)} tone="t-out" />
+              <Fig wide label="Stock value (at cost)" value={money(s.stockValue)} />
+            </div>
+
+            <div className="cap">
+              <span>Sales, last 7 days</span>
+              <span>{money(s.week.reduce((a, w) => a + w.sales, 0))}</span>
+            </div>
+            <div className="panel">
+              <div className="week">
+                {s.week.map((w, i) => (
+                  <div key={w.date} className={i === s.week.length - 1 ? "today" : ""} title={`${w.label}: ${money(w.sales)}`}>
+                    <small style={{ fontSize: 10.5, color: "var(--muted)" }}>{w.sales > 0 ? short(w.sales) : ""}</small>
+                    <i style={{ height: `${Math.max(2, (w.sales / max) * 78)}%` }} />
+                  </div>
+                ))}
+              </div>
+              <div className="week-l">
+                {s.week.map((w) => (
+                  <span key={w.date}>{dayName(w.date)}</span>
+                ))}
+              </div>
+            </div>
+
+            {s.recent.length > 0 && (
+              <>
+                <div className="cap">Latest entries</div>
+                <div className="panel">
+                  {s.recent.map((r) => {
+                    const k = KIND[r.type] ?? KIND.SALE;
+                    return (
+                      <div key={r.id} className={"rrow" + (r.cancelled ? " off" : "")}>
+                        <span className={"rdot " + k.c}>
+                          <Icon name={k.icon} />
+                        </span>
+                        <div>
+                          <b>{r.party ?? r.label}</b>
+                          <small>
+                            {r.party ? `${r.label} · ` : ""}
+                            {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}
+                          </small>
+                        </div>
+                        <span className="amt">{money(r.amount)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            <div className="foot-note">Reports, inventory and edits are in More → Open portal.</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Fig({ label, value, sub, tone, wide }: { label: string; value: string; sub?: string; tone?: string; wide?: boolean }) {
+  return (
+    <div className={wide ? "wide" : undefined}>
+      <div className="fig-l">{label}</div>
+      <div className={"fig-v " + (tone ?? "")}>{value}</div>
+      {sub && <div className="fig-s">{sub}</div>}
+    </div>
+  );
+}

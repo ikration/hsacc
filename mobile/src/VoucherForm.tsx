@@ -5,6 +5,7 @@ import { ItemSheet, type Line } from "./ItemSheet";
 import { PartyPicker } from "./PartyPicker";
 import { AccountChips } from "./AccountChips";
 import { NumInput, useBack, useUi } from "./ui";
+import { Icon } from "./icons";
 
 type Draft = {
   clientKey: string;
@@ -51,6 +52,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
   const [d, setD] = useState<Draft>(() => loadDraft(mode) ?? blank(me));
   const [sheet, setSheet] = useState<{ edit: Line | null } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [showDiscount, setShowDiscount] = useState(false);
   const busy = useRef(false); // blocks a second tap before the screen updates
   const [error, setError] = useState("");
   const set = (p: Partial<Draft>) => {
@@ -82,6 +84,12 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     onDone(null);
   };
   useBack(active && !sheet, cancel);
+  // The bottom bar hides while the form is on screen, so Save sits at the bottom with nothing below it
+  useEffect(() => {
+    if (!active) return;
+    document.body.classList.add("in-form");
+    return () => document.body.classList.remove("in-form");
+  }, [active]);
 
   const removeLine = async (l: Line) => {
     if (await ui.confirm({ title: "Remove item?", text: `${l.name}, ${qtyText(l.qty)} × ${money(l.rate)}`, ok: "Remove", danger: true })) set({ lines: d.lines.filter((x) => x.key !== l.key) });
@@ -124,11 +132,12 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     <div className="screen form-screen">
       <header className="bar">
         <button type="button" className="icon-btn" aria-label="Back" onClick={cancel}>
-          ←
+          <Icon name="back" size={24} />
         </button>
         <h1>{sale ? "New sale" : "New purchase"}</h1>
       </header>
       <div className="scroll pad">
+        <div className="form-card">
         <div className="row2">
           <label className="field">
             <span>{sale ? "Date" : "Purchase date"}</span>
@@ -163,16 +172,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No supplier (cash purchase)", hint: "Must be paid in full." }}
           />
         </div>
-        {sale && (
-          <label className="field">
-            <span>Customer mobile</span>
-            <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
-          </label>
-        )}
-        <label className="field">
-          <span>Narration / remarks</span>
-          <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
-        </label>
+        </div>
 
         <div className="section-head">
           <h2>Items {d.lines.length > 0 && <span className="count">{d.lines.length}</span>}</h2>
@@ -189,13 +189,13 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
               </button>
               <div className="line-amt">{money(round2(l.qty * l.rate))}</div>
               <button type="button" className="icon-btn del" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l)}>
-                ✕
+                <Icon name="trash" size={19} />
               </button>
             </li>
           ))}
         </ul>
         <button type="button" className="btn add big block" onClick={() => setSheet({ edit: null })}>
-          + Add item
+          <Icon name="plus" size={22} stroke={2.2} /> Add item
         </button>
 
         <div className="summary">
@@ -203,12 +203,19 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             <span>Subtotal</span>
             <b>{money(subtotal)}</b>
           </div>
-          {sale && (
+          {sale && (showDiscount || discount > 0) && (
             <div>
               <span>Discount</span>
               <span className="sum-input">
                 <NumInput label="Discount" value={d.discount} onChange={(v) => set({ discount: v })} />
               </span>
+            </div>
+          )}
+          {sale && !showDiscount && !(discount > 0) && (
+            <div>
+              <button type="button" className="link" style={{ paddingLeft: 0 }} onClick={() => setShowDiscount(true)}>
+                + Add discount
+              </button>
             </div>
           )}
           <div className="grand">
@@ -238,6 +245,19 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             <b>{money(outstanding)}</b>
           </div>
         </div>
+        <div className="form-card" style={{ marginTop: 16 }}>
+        {sale && (
+          <label className="field">
+            <span>Customer mobile (optional)</span>
+            <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
+          </label>
+        )}
+        <label className="field">
+          <span>Remarks (optional)</span>
+          <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
+        </label>
+
+        </div>
         {error && (
           <div className="error-box" role="alert">
             {error}
@@ -246,7 +266,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
       </div>
       <div className="save-bar">
         <button type="button" className="btn primary big block" disabled={saving} onClick={save}>
-          {saving ? "Saving…" : sale ? `SAVE INVOICE · ${money(total)}` : `SAVE PURCHASE · ${money(total)}`}
+          {saving ? "Saving…" : sale ? `Save sale · ${money(total)}` : `Save purchase · ${money(total)}`}
         </button>
       </div>
       <ItemSheet

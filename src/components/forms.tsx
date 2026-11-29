@@ -23,9 +23,9 @@ export function FormMessage({ state }: { state: FormState }) {
     else if (state?.ok) router.refresh();
   }, [goto, state, router]);
   if (!state) return null;
-  if (goto && !state.error) return <div role="status" className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-good">Saved. Opening…</div>;
-  if (state.error) return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-bad">{state.error}</div>;
-  if (state.ok) return <div role="status" className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-good">{state.ok}</div>;
+  if (goto && !state.error) return <div role="status" className="rounded-[10px] bg-green-50 px-3.5 py-2.5 text-sm text-good">Saved. Opening…</div>;
+  if (state.error) return <div role="alert" className="rounded-[10px] bg-red-50 px-3.5 py-2.5 text-sm text-danger">{state.error}</div>;
+  if (state.ok) return <div role="status" className="rounded-[10px] bg-green-50 px-3.5 py-2.5 text-sm text-good">{state.ok}</div>;
   return null;
 }
 

@@ -2,123 +2,229 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { logoutAction } from "@/lib/actions";
 import { RoleProvider } from "./search-select";
+import { Icon, type IconName } from "./icons";
 
-const NAV = [
-  { href: "/", label: "Dashboard", match: ["/"] },
-  { href: "/sales", label: "Daily Sales", match: ["/sales", "/closing"] },
-  { href: "/purchases", label: "Purchases & Stock", match: ["/purchases", "/stock"] },
-  { href: "/customers", label: "Customer Accounts", match: ["/customers"] },
-  { href: "/suppliers", label: "Supplier Accounts", match: ["/suppliers"] },
-  { href: "/receipts", label: "Payment Receipts", match: ["/receipts"] },
-  { href: "/payments", label: "Supplier Payments", match: ["/payments"] },
-  { href: "/expenses", label: "Expenses", match: ["/expenses"] },
-  { href: "/accounts", label: "Cash & Bank", match: ["/accounts"] },
-  { href: "/reports", label: "Reports", match: ["/reports"] },
+type NavItem = { href: string; label: string; icon: IconName; match: string[] };
+
+// Desktop side menu, in groups
+const MENU: { title?: string; items: NavItem[] }[] = [
+  { items: [{ href: "/", label: "Home", icon: "home", match: ["/"] }] },
+  {
+    title: "Daily entries",
+    items: [
+      { href: "/sales", label: "Sales", icon: "sales", match: ["/sales", "/closing"] },
+      { href: "/purchases", label: "Purchases", icon: "purchase", match: ["/purchases"] },
+      { href: "/receipts", label: "Receipts", icon: "receipt", match: ["/receipts"] },
+      { href: "/payments", label: "Payments", icon: "payments", match: ["/payments", "/money"] },
+      { href: "/expenses", label: "Expenses", icon: "expense", match: ["/expenses"] },
+    ],
+  },
+  {
+    title: "Accounts",
+    items: [
+      { href: "/customers", label: "Customers", icon: "customers", match: ["/customers"] },
+      { href: "/suppliers", label: "Suppliers", icon: "suppliers", match: ["/suppliers"] },
+      { href: "/accounts", label: "Cash & Bank", icon: "bank", match: ["/accounts"] },
+    ],
+  },
+  {
+    title: "Business",
+    items: [
+      { href: "/stock", label: "Inventory", icon: "stock", match: ["/stock"] },
+      { href: "/reports", label: "Reports", icon: "reports", match: ["/reports"] },
+    ],
+  },
 ];
-// Rarely used, owner only: kept out of the main menu
-const MORE = [
-  { href: "/settings/import", label: "Import (WhatsApp / Excel)" },
-  { href: "/settings/sales", label: "Narrations" },
-  { href: "/settings", label: "Settings" },
-  { href: "/history", label: "History" },
+// Rarely used, owner only
+const OWNER: NavItem[] = [
+  { href: "/settings", label: "Settings", icon: "settings", match: ["/settings"] },
+  { href: "/settings/sales", label: "Narrations", icon: "note", match: ["/settings/sales"] },
+  { href: "/settings/import", label: "Import", icon: "import", match: ["/settings/import"] },
+  { href: "/history", label: "History", icon: "history", match: ["/history"] },
 ];
 
-const QUICK = [
-  { href: "/sales/new?type=retail", label: "New retail sale", sub: "Day's counter sales by group and value", c: "bg-good", k: "R" },
-  { href: "/sales/new?type=wholesale", label: "New wholesale sale", sub: "Customer, goods by narration, value", c: "bg-navy", k: "W" },
-  { href: "/money/new?type=RECEIPT", label: "Receive payment", sub: "Customer pays their balance", c: "bg-good", k: "+" },
-  { href: "/money/new?type=PAYMENT", label: "Supplier payment", sub: "Includes advances", c: "bg-bad", k: "−" },
-  { href: "/purchases/new", label: "Add purchase", sub: "Item, qty and total amount", c: "bg-navy", k: "P" },
-  { href: "/expenses/new", label: "Add expense", sub: "Rent, salary, transport", c: "bg-brand", k: "E" },
+// Phone bottom bar: only the everyday screens; everything else is under More
+const TABS: NavItem[] = [
+  { href: "/", label: "Home", icon: "home", match: ["/"] },
+  { href: "/sales", label: "Sales", icon: "sales", match: ["/sales", "/closing"] },
+  { href: "/purchases", label: "Purchase", icon: "purchase", match: ["/purchases"] },
+  { href: "/payments", label: "Payments", icon: "payments", match: ["/payments", "/money"] },
+];
+
+const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
+  { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
+  { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },
+  { href: "/money/new?type=PAYMENT", label: "Payment", icon: "arrowOut", c: "text-bad bg-orange-50" },
+  { href: "/expenses/new", label: "Expense", icon: "expense", c: "text-bad bg-orange-50" },
+];
+
+const MORE_LINKS: NavItem[] = [
+  { href: "/receipts", label: "Receipts", icon: "receipt", match: ["/receipts"] },
+  { href: "/expenses", label: "Expenses", icon: "expense", match: ["/expenses"] },
+  { href: "/stock", label: "Inventory", icon: "stock", match: ["/stock"] },
+  { href: "/reports", label: "Reports", icon: "reports", match: ["/reports"] },
+  { href: "/customers", label: "Customers", icon: "customers", match: ["/customers"] },
+  { href: "/suppliers", label: "Suppliers", icon: "suppliers", match: ["/suppliers"] },
+  { href: "/accounts", label: "Cash & Bank", icon: "bank", match: ["/accounts"] },
 ];
 
 export function Shell({ user, shopName, children }: { user: { name: string; role: string }; shopName: string; children: React.ReactNode }) {
   const path = usePathname();
-  const [open, setOpen] = useState(false);
-  const active = (m: string[]) => m.some((h) => (h === "/" ? path === "/" : path.startsWith(h)));
-  const nav = NAV;
-  const more = user.role === "OWNER" ? MORE : [];
+  const [sheet, setSheet] = useState<null | "more" | "add">(null);
+  useEffect(() => setSheet(null), [path]);
+  const on = (m: string[]) => m.some((h) => (h === "/" ? path === "/" : path === h || path.startsWith(h + "/")));
+  // the most specific match wins (so /settings/sales does not also light up Settings)
+  const best = (items: NavItem[]) => {
+    let pick: string | null = null, len = -1;
+    for (const n of items) for (const h of n.match) if ((h === "/" ? path === "/" : path === h || path.startsWith(h + "/")) && h.length > len) { pick = n.href; len = h.length; }
+    return pick;
+  };
+  const owner = user.role === "OWNER";
+  const allDesk = [...MENU.flatMap((g) => g.items), ...(owner ? OWNER : [])];
+  const deskActive = best(allDesk);
+  const tabActive = best(TABS);
+  const entry = /\/(new|edit)$/.test(path);
 
   return (
     <RoleProvider role={user.role}>
-    <div className="min-h-screen md:grid md:grid-cols-[220px_minmax(0,1fr)]">
-      <aside className="no-print sticky top-0 hidden h-screen flex-col gap-0.5 overflow-y-auto bg-navy p-3 text-white md:flex">
-        <Link prefetch={false} href="/" className="mb-3 rounded-lg bg-white p-1.5">
-          <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-auto w-full" priority />
-        </Link>
-        {nav.map((n) => (
-          <Link prefetch={false} key={n.href} href={n.href} className={`rounded-lg px-3 py-2 text-sm font-medium ${active(n.match) ? "bg-white/15 text-white" : "text-blue-100 hover:bg-white/10"}`}>
-            {n.label}
+      <div className="min-h-screen md:grid md:grid-cols-[232px_minmax(0,1fr)]">
+        {/* ---------- desktop side menu ---------- */}
+        <aside className="no-print sticky top-0 hidden h-screen flex-col overflow-y-auto border-r border-line bg-white px-3 py-4 md:flex">
+          <Link prefetch={false} href="/" className="mb-5 block px-2">
+            <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-auto w-[150px]" priority />
           </Link>
-        ))}
-        <div className="mt-auto border-t border-white/15 pt-3 text-sm text-blue-100">
-          {more.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-              {more.map((m) => <Link prefetch={false} key={m.href} href={m.href} className="underline-offset-2 hover:underline">{m.label}</Link>)}
+          <nav className="space-y-4">
+            {MENU.map((g, i) => (
+              <div key={i}>
+                {g.title && <div className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-[#98a2b3]">{g.title}</div>}
+                {g.items.map((n) => (
+                  <SideLink key={n.href} n={n} active={deskActive === n.href} />
+                ))}
+              </div>
+            ))}
+            {owner && (
+              <div>
+                <div className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-[#98a2b3]">Owner</div>
+                {OWNER.map((n) => (
+                  <SideLink key={n.href} n={n} active={deskActive === n.href} />
+                ))}
+              </div>
+            )}
+          </nav>
+          <div className="mt-auto flex items-center gap-2.5 border-t border-line px-2 pt-4">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-tint text-sm font-semibold text-navy">{user.name.slice(0, 1).toUpperCase()}</span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">{user.name}</div>
+              <div className="text-xs text-mute">{owner ? "Owner" : "Staff"}</div>
             </div>
-          )}
-          <div className="font-semibold text-white">{user.name}</div>
-          <div className="text-xs">{user.role === "OWNER" ? "Owner" : "Staff"}</div>
-          <form action={logoutAction}>
-            <button className="mt-2 text-xs underline">Log out</button>
-          </form>
-        </div>
-      </aside>
-
-      <header className="no-print sticky top-0 z-20 flex items-center justify-between border-b border-line bg-white px-4 py-2 md:hidden">
-        <Link prefetch={false} href="/">
-          <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-8 w-auto" priority />
-        </Link>
-        <details className="relative">
-          <summary className="cursor-pointer list-none rounded-lg border border-line px-3 py-1.5 text-sm font-semibold">Menu</summary>
-          <div className="absolute right-0 mt-2 w-56 rounded-xl border border-line bg-white p-2 shadow-lg">
-            {nav.map((n) => (
-              <Link prefetch={false} key={n.href} href={n.href} className={`block rounded-lg px-3 py-2 text-sm ${active(n.match) ? "bg-tint font-semibold text-navy" : ""}`}>
-                {n.label}
-              </Link>
-            ))}
-            {more.map((m) => (
-              <Link prefetch={false} key={m.href} href={m.href} className="block rounded-lg px-3 py-1.5 text-xs text-mute">{m.label}</Link>
-            ))}
-            <form action={logoutAction} className="border-t border-line px-3 pt-2">
-              <button className="text-sm text-mute">Log out ({user.name})</button>
+            <form action={logoutAction}>
+              <button title="Log out" aria-label="Log out" className="flex size-9 items-center justify-center rounded-lg text-mute hover:bg-bg hover:text-ink">
+                <Icon name="logout" className="size-[18px]" />
+              </button>
             </form>
           </div>
-        </details>
-      </header>
+        </aside>
 
-      <main className="min-w-0 px-4 pb-28 pt-4 md:px-7 md:pb-10 md:pt-6">
-        <div className="mx-auto max-w-[1240px]">{children}</div>
-      </main>
+        {/* ---------- phone top bar ---------- */}
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-white/95 px-4 backdrop-blur md:hidden">
+          <Link prefetch={false} href="/" aria-label="Home">
+            <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-7 w-auto" priority />
+          </Link>
+          {!entry && (
+            <button onClick={() => setSheet("add")} className="flex h-9 items-center gap-1 rounded-full bg-navy pr-3.5 pl-2.5 text-sm font-semibold text-white">
+              <Icon name="plus" className="size-[18px]" strokeWidth={2.2} />
+              New
+            </button>
+          )}
+        </header>
 
-      {/* Phone: big + button for quick entries (hidden on entry forms, which have their own save bar) */}
-      {!/\/(new|edit)$/.test(path) && <button
-        aria-label="Add entry"
-        onClick={() => setOpen(true)}
-        className="no-print fixed bottom-5 left-1/2 z-30 flex h-14 w-14 -translate-x-1/2 items-center justify-center rounded-full bg-brand text-3xl font-light text-white shadow-lg md:hidden"
-      >
-        +
-      </button>}
-      {open && (
-        <div className="no-print fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setOpen(false)}>
-          <div className="absolute inset-x-0 bottom-0 rounded-t-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-2 font-semibold">Add</div>
-            {QUICK.map((q) => (
-              <Link prefetch={false} key={q.href} href={q.href} onClick={() => setOpen(false)} className="flex items-center gap-3 border-b border-line py-3 last:border-0">
-                <span className={`flex h-9 w-9 items-center justify-center rounded-lg font-bold text-white ${q.c}`}>{q.k}</span>
-                <span>
-                  <span className="block font-semibold">{q.label}</span>
-                  <span className="block text-[13px] text-mute">{q.sub}</span>
-                </span>
-              </Link>
-            ))}
+        <main className={`min-w-0 px-4 pt-4 md:px-8 md:pt-7 md:pb-12 ${entry ? "pb-0" : "pb-24"}`}>
+          <div className="mx-auto max-w-[1200px]">{children}</div>
+        </main>
+
+        {/* ---------- phone bottom bar (hidden on entry forms, which have their own Save bar) ---------- */}
+        {!entry && (
+          <nav className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white md:hidden">
+            <div className="mx-auto grid h-16 max-w-md grid-cols-5">
+              {TABS.map((t) => (
+                <TabLink key={t.href} href={t.href} label={t.label} icon={t.icon} active={tabActive === t.href && sheet === null} />
+              ))}
+              <button onClick={() => setSheet(sheet === "more" ? null : "more")} className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${sheet === "more" || (!tabActive && sheet === null) ? "text-navy" : "text-mute"}`}>
+                <Icon name="more" className="size-[22px]" strokeWidth={sheet === "more" ? 2.1 : 1.8} />
+                More
+              </button>
+            </div>
+          </nav>
+        )}
+
+        {sheet && (
+          <div className="no-print hs-fade fixed inset-0 z-40 bg-black/35 md:hidden" onClick={() => setSheet(null)}>
+            <div className="hs-sheet pb-safe absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-2xl bg-white" onClick={(e) => e.stopPropagation()}>
+              <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-line" />
+              <div className="px-4 pt-3 pb-20">
+                <div className="mb-3 text-[13px] font-semibold text-mute">New entry</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {QUICK.map((q) => (
+                    <Link prefetch={false} key={q.href} href={q.href} onClick={() => setSheet(null)} className="flex flex-col items-center gap-1.5 rounded-xl border border-line py-3 text-[13px] font-medium active:bg-bg">
+                      <span className={`flex size-9 items-center justify-center rounded-full ${q.c}`}>
+                        <Icon name={q.icon} className="size-5" />
+                      </span>
+                      {q.label}
+                    </Link>
+                  ))}
+                </div>
+                {sheet === "more" && (
+                  <>
+                    <div className="mt-5 mb-1 text-[13px] font-semibold text-mute">More</div>
+                    <div className="divide-y divide-line">
+                      {[...MORE_LINKS, ...(owner ? OWNER : [])].map((n) => (
+                        <Link prefetch={false} key={n.href} href={n.href} onClick={() => setSheet(null)} className={`flex min-h-12 items-center gap-3 text-[15px] ${on(n.match) ? "font-semibold text-navy" : ""}`}>
+                          <Icon name={n.icon} className="size-5 text-mute" />
+                          <span className="flex-1">{n.label}</span>
+                          <Icon name="chevron" className="size-4 text-[#c0c6d0]" />
+                        </Link>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex items-center gap-3 rounded-xl bg-bg p-3">
+                      <span className="flex size-9 items-center justify-center rounded-full bg-white text-sm font-semibold text-navy">{user.name.slice(0, 1).toUpperCase()}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold">{user.name}</div>
+                        <div className="text-xs text-mute">{owner ? "Owner" : "Staff"}</div>
+                      </div>
+                      <form action={logoutAction}>
+                        <button className="min-h-9 rounded-lg border border-line bg-white px-3 text-sm font-semibold">Log out</button>
+                      </form>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
     </RoleProvider>
+  );
+}
+
+function SideLink({ n, active }: { n: NavItem; active: boolean }) {
+  return (
+    <Link prefetch={false} href={n.href} className={`flex min-h-9 items-center gap-2.5 rounded-lg px-3 text-[14px] font-medium transition-colors ${active ? "bg-tint text-navy" : "text-[#344054] hover:bg-bg"}`}>
+      <Icon name={n.icon} className={`size-[18px] ${active ? "text-navy" : "text-[#98a2b3]"}`} />
+      {n.label}
+    </Link>
+  );
+}
+
+function TabLink({ href, label, icon, active }: { href: string; label: string; icon: IconName; active: boolean }) {
+  return (
+    <Link prefetch={false} href={href} aria-current={active ? "page" : undefined} className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${active ? "text-navy" : "text-mute"}`}>
+      <Icon name={icon} className="size-[22px]" strokeWidth={active ? 2.1 : 1.8} />
+      {label}
+    </Link>
   );
 }

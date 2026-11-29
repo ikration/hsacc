@@ -10,7 +10,7 @@ export default async function NewPurchase() {
   if (!products.length) return <Empty>Add your products first in <Link className="text-navy underline" href="/stock/products/new">Stock → New product</Link>.</Empty>;
   return (
     <>
-      <PageHead title="New purchase" sub="Several bills of the same product can be one entry: total qty and total amount." />
+      <PageHead title="New purchase" />
       <PurchaseForm products={products} suppliers={suppliers} accounts={accounts} initial={{ date: todayStr(), partyId: null, billNo: "", note: "", paidAmount: "", accountId: null, lines: [] }} />
     </>
   );

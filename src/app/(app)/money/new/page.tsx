@@ -6,7 +6,7 @@ export default async function NewMoney({ searchParams }: { searchParams: Promise
   const type = sp.type === "RECEIPT" ? "RECEIPT" : "PAYMENT";
   return (
     <MoneyFormPage
-      title="New payment / receipt"
+      title="Payment / Receipt"
       allowTypeSwitch
       initial={{ type, date: todayStr(), partyId: sp.party ? Number(sp.party) : null, accountId: null, toAccountId: null, expenseCategoryId: null, amount: "", note: "" }}
     />

@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { ensureStock } from "@/lib/stock";
-import { PageHead, Table, th, thR, Stat, Empty, Tag, Notice } from "@/components/ui";
+import { PageHead, Table, th, thR, Stat, Empty, Tag, Notice, statsRow } from "@/components/ui";
 import { ProductForm } from "@/components/product-form";
 import { History } from "@/components/history";
 import { fmtMoney, fmtQty, D, ZERO } from "@/lib/num";
@@ -36,7 +36,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         sub={<>{p.group ? <Link className="text-navy" href={`/stock?group=${p.group.id}`}>{p.group.name}</Link> : <span className="text-bad">No group</span>}{p.code && <> · {p.code}</>} · unit {p.unit} {!p.active && <Tag tone="mute">Inactive</Tag>}</>}
       />
       {!p.groupId && <Notice tone="bad">This item has no group, so it can&apos;t be bought or sold until you choose one below.</Notice>}
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className={statsRow(5)}>
         <Stat label="Opening qty" value={`${fmtQty(D(opening._sum.qty ?? 0))} ${p.unit}`} />
         <Stat label="Opening value" value={fmtMoney(D(opening._sum.amount ?? 0))} />
         <Stat label="In stock now" value={`${fmtQty(qty)} ${p.unit}`} tone={qty.isNegative() ? "bad" : "tint"} />

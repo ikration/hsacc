@@ -21,6 +21,12 @@ Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side
 - Stock → Items without a group lists older items to fix. Stock → Import items adds many items at once from Excel (name, group, unit, code) and skips names or codes that already exist.
 - Reports → Group-wise shows opening stock, purchases, sales, cost of goods sold, gross profit, margin and closing stock by group, for a day, a range, or split daily, monthly or yearly. Click a group to see its items, and an item to see it day by day.
 
+## Look and navigation
+
+- One design system across the portal and the app: one brand colour (navy, from the logo); blue for sales, purple for purchases, green for money in, orange for money out; light surfaces with hairline dividers; simple line icons (`src/components/icons.tsx`).
+- Phone: a bottom bar with Home, Sales, Purchase, Payments and More, and a New button at the top for any entry. Desktop: a side menu grouped into Daily entries, Accounts, Business and Owner.
+- Entry forms add and edit items in a popup (`src/components/sheet.tsx`), list them as clean rows, and keep the total and Save at the bottom of the screen.
+
 ## Sales
 
 Sales are recorded by value, the way the shop works: no need to list every walk-in customer's items.
@@ -59,7 +65,7 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 
 ## Android app
 
-`mobile/` is the Husaini Shop Android app (React + Capacitor). It has Sales, Purchase, Payment / Receipt and Profile, and works on the same database as the portal through `/api/mobile/*`:
+`mobile/` is the Husaini Shop Android app (React + Capacitor). Its bottom bar has Home (today's sales, money in and out, cash and bank, what is outstanding, stock value, the last 7 days and the latest entries, from `/api/mobile/summary`), Sales, Purchase, Payments (payments and receipts) and More (receipts, links to the portal's inventory, reports and accounts, the signed-in user and log out). It works on the same database as the portal through `/api/mobile/*`:
 
 - Login uses the portal's users and passwords. The app gets a session token (same `Session` table, 30 days, removed on logout) and sends it as `Authorization: Bearer …`. Only the app's own origin is allowed by CORS.
 - Saving calls the portal's own `saveSale` (item-wise, so item stock goes down), `savePurchase` and `saveMoney`, so stock, customer/supplier accounts, cash & bank, closing locks, staff limits, history and reports work exactly as in the portal. Each entry carries a key, so a double tap or a retry never saves twice.
