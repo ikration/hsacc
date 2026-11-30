@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Detail, type Me, type Row, type Saved } from "./api";
-import { dateText, money, qtyText } from "./format";
+import { api, DAY_END_NOTE, type Detail, type Me, type Row, type Saved } from "./api";
+import { dateText, money, moneyShort, qtyText } from "./format";
 import { hasDraft, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
 import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
-export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number }) {
+export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number; dayEndSignal?: number }) {
   const ui = useUi();
   const sale = mode === "sale";
   const path = sale ? "/sales" : "/purchases";
@@ -86,12 +86,21 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal]);
 
+  // "Day total" on Home opens the day-end form straight away
+  const lastDay = useRef(dayEndSignal);
+  useEffect(() => {
+    if (dayEndSignal === lastDay.current) return;
+    lastDay.current = dayEndSignal;
+    if (view === "list") setView("dayend");
+  }, [dayEndSignal, view]);
+
   if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
   if (view === "dayend")
     return (
       <DayEndForm
         me={me}
         active={active}
+        saved={(rows ?? []).filter((r) => r.note === DAY_END_NOTE && r.status !== "Cancelled").map((r) => ({ date: r.date, number: r.number, amount: r.amount }))}
         onDone={(s) => {
           setView("list");
           if (s) load();
@@ -138,7 +147,16 @@ export function VoucherTab({ mode, me, active, openSignal = 0 }: { mode: "sale" 
             <li key={r.id}>
               <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
                 <div className="lr-top">
-                  <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+                  {sale && r.note === DAY_END_NOTE ? (
+                    <b className="lr-mid">
+                      <span className="tag-day">
+                        <Icon name="calendar" size={13} stroke={2.2} /> Day total
+                      </span>{" "}
+                      Retail counter sales
+                    </b>
+                  ) : (
+                    <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+                  )}
                   <b className={sale ? "t-sale" : "t-purchase"}>{money(r.amount)}</b>
                 </div>
                 <div className="lr-bot">
@@ -181,21 +199,49 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
       {!d && !err && <Spinner />}
       {d && (
         <div className="detail">
-          <div className="kv">
-            <span>Date</span>
-            <b>{dateText(d.date)}</b>
-          </div>
-          <div className="kv">
-            <span>{sale ? "Customer" : "Supplier"}</span>
-            <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No supplier")}</b>
-          </div>
+          {d.dayEnd && (
+            <div className="dayend-card">
+              <div className="de-top">
+                <span>
+                  <Icon name="calendar" size={16} stroke={2.2} /> Day-end retail total
+                </span>
+                <b>{dateText(d.date)}</b>
+              </div>
+              <div className="de-figs">
+                <div>
+                  <small>Day's sales</small>
+                  <b>{moneyShort(d.amount)}</b>
+                </div>
+                <div className="m">
+                  <small>Margin{d.marginPct != null ? ` · ${d.marginPct}%` : ""}</small>
+                  <b>{d.profit != null ? moneyShort(d.profit) : "Needs portal update"}</b>
+                </div>
+              </div>
+              <div className="de-group">
+                {d.lines[0]?.group ? `Group ${d.lines[0].group}` : ""}
+                {d.cost != null ? `${d.lines[0]?.group ? " · " : ""}Cost ${moneyShort(d.cost)}` : ""}
+              </div>
+            </div>
+          )}
+          {!d.dayEnd && (
+            <div className="kv">
+              <span>Date</span>
+              <b>{dateText(d.date)}</b>
+            </div>
+          )}
+          {!d.dayEnd && (
+            <div className="kv">
+              <span>{sale ? "Customer" : "Supplier"}</span>
+              <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+            </div>
+          )}
           {d.party?.phone && (
             <div className="kv">
               <span>Mobile</span>
               <b>{d.party.phone}</b>
             </div>
           )}
-          {sale && d.channel && (
+          {sale && d.channel && !d.dayEnd && (
             <div className="kv">
               <span>Sale type</span>
               <b>{d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</b>
@@ -207,12 +253,13 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               <b>{d.billNo}</b>
             </div>
           )}
-          {d.note && (
+          {d.note && !d.dayEnd && (
             <div className="kv">
               <span>Remarks</span>
               <b>{d.note}</b>
             </div>
           )}
+          {!d.dayEnd && (
           <table className="items">
             <thead>
               <tr>
@@ -236,6 +283,7 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               ))}
             </tbody>
           </table>
+          )}
           <div className="summary">
             {d.discount > 0 && (
               <div>
@@ -272,6 +320,22 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               <StatusChip status={d.status} />
             </div>
           </div>
+          {sale && !d.dayEnd && d.profit != null && (
+            <div className="profit-strip">
+              <div>
+                <small>Cost</small>
+                <b>{moneyShort(d.cost ?? 0)}</b>
+              </div>
+              <div>
+                <small>Profit</small>
+                <b className={d.profit < 0 ? "neg" : ""}>{moneyShort(d.profit)}</b>
+              </div>
+              <div>
+                <small>Margin</small>
+                <b className={d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
+              </div>
+            </div>
+          )}
           <p className="hint">To edit or cancel this entry, use the web portal.</p>
         </div>
       )}

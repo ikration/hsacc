@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Me, type Saved } from "./api";
-import { cleanNum, money, newKey, parseNum, round2, todayLocal } from "./format";
+import { cleanNum, money, moneyShort, newKey, parseNum, round2, todayLocal } from "./format";
 import { Icon } from "./icons";
 import { useBack, useUi } from "./ui";
 
 const LAST_GROUP = "hs_dayend_group";
 const LAST_BASIS = "hs_dayend_basis";
+const LAST_MARGIN = "hs_dayend_margin";
 const read = (k: string) => {
   try {
     return localStorage.getItem(k);
@@ -23,9 +24,10 @@ const write = (k: string, v: string) => {
 
 /**
  * Day-end retail total: the whole day's counter sales in one entry (amount + margin, qty 1).
- * Group and margin type are remembered, so most days it is: amount, margin, Save.
+ * Group, margin type and the last margin are remembered, so most days it is: amount, Save.
+ * `saved` lists day totals already in the list (by date), to warn before entering a day twice.
  */
-export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; onDone: (saved: Saved | null) => void }) {
+export function DayEndForm({ me, active, onDone, saved = [] }: { me: Me; active: boolean; onDone: (saved: Saved | null) => void; saved?: { date: string; number: string; amount: number }[] }) {
   const ui = useUi();
   const [key, setKey] = useState(newKey);
   const [date, setDate] = useState(todayLocal);
@@ -33,7 +35,8 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
   const remembered = Number(read(LAST_GROUP));
   const [groupId, setGroupId] = useState<number | null>(me.groups.some((g) => g.id === remembered) ? remembered : me.groups.length === 1 ? me.groups[0].id : null);
   const [basis, setBasis] = useState<"pct" | "amt">(read(LAST_BASIS) === "amt" ? "amt" : "pct");
-  const [m, setM] = useState("");
+  const [m, setM] = useState(() => (read(LAST_BASIS) === "amt" ? "" : read(LAST_MARGIN) ?? ""));
+  const marginRef = useRef<HTMLInputElement>(null);
   const banks = me.accounts.filter((a) => a.type !== "CASH");
   const hasCash = me.accounts.some((a) => a.type === "CASH");
   const [bankId, setBankId] = useState<number | null>(banks[0]?.id ?? null);
@@ -47,13 +50,19 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
   const margin = round2(basis === "amt" ? mv || 0 : (total * (mv || 0)) / 100);
   const inBank = parseNum(bankAmt) || 0;
   const inCash = round2(total - inBank);
-  const dirty = !!(sales || m || bankAmt);
+  const dirty = !!(sales || bankAmt);
 
   const cancel = async () => {
     if (dirty && !(await ui.confirm({ title: "Discard the day total?", ok: "Discard", cancel: "Keep editing", danger: true }))) return;
     onDone(null);
   };
   useBack(active, cancel);
+  // like the sale form: the bottom bar hides so Save sits at the bottom
+  useEffect(() => {
+    if (!active) return;
+    document.body.classList.add("in-form");
+    return () => document.body.classList.remove("in-form");
+  }, [active]);
 
   const save = async () => {
     if (busy.current) return;
@@ -76,6 +85,8 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
       setError(problem);
       return;
     }
+    const twice = saved.find((x) => x.date === date);
+    if (twice && !(await ui.confirm({ title: "Day total already saved", text: `${twice.number} for ${money(twice.amount)} is already saved for this date. Save another one?`, ok: "Save another", cancel: "Go back" }))) return;
     busy.current = true;
     setSaving(true);
     setError("");
@@ -91,7 +102,8 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
       const s = await api<Saved>("/day-sales", { method: "POST", body, timeoutMs: 45000 });
       write(LAST_GROUP, String(groupId));
       write(LAST_BASIS, basis);
-      ui.toast(`Day total ${s.number} saved · ${money(s.amount)}`);
+      write(LAST_MARGIN, m.trim());
+      ui.toast(`Day total ${s.number} saved · ${money(s.amount)} · margin ${money(margin)}`);
       setKey(newKey());
       onDone(s);
     } catch (e) {
@@ -117,7 +129,7 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
           <span>Full day's sales</span>
           <span className="amount-in">
             <b>₹</b>
-            <input type="text" inputMode="decimal" enterKeyHint="next" autoComplete="off" aria-label="Full day's sales" placeholder="0" autoFocus style={{ width: `${Math.min(12, Math.max(1, sales.length)) + 0.7}ch` }} value={sales} onChange={(e) => setSales(cleanNum(e.target.value))} />
+            <input type="text" inputMode="decimal" enterKeyHint={m.trim() && groupId ? "done" : "next"} autoComplete="off" aria-label="Full day's sales" placeholder="0" autoFocus style={{ width: `${Math.min(12, Math.max(1, sales.length)) + 0.7}ch` }} value={sales} onChange={(e) => setSales(cleanNum(e.target.value))} onKeyDown={(e) => e.key === "Enter" && (m.trim() && groupId ? save() : marginRef.current?.focus())} />
           </span>
         </label>
         <div className="form-card">
@@ -134,7 +146,7 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
           <div className="field">
             <span>Margin</span>
             <div className="margin-row">
-              <input className="input num" type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Margin" placeholder={basis === "pct" ? "e.g. 15" : "e.g. 1800"} value={m} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setM(cleanNum(e.target.value))} />
+              <input ref={marginRef} className="input num" type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Margin" onKeyDown={(e) => e.key === "Enter" && save()} placeholder={basis === "pct" ? "e.g. 15" : "e.g. 1800"} value={m} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setM(cleanNum(e.target.value))} />
               <div className="seg" role="radiogroup" aria-label="Margin as">
                 <button type="button" role="radio" aria-checked={basis === "pct"} className={basis === "pct" ? "on" : ""} onClick={() => setBasis("pct")}>
                   %
@@ -146,11 +158,22 @@ export function DayEndForm({ me, active, onDone }: { me: Me; active: boolean; on
             </div>
           </div>
           {total > 0 && m.trim() !== "" && (
-            <div className="hint">
-              Profit {money(margin)} · cost {money(round2(total - margin))}
-              {basis === "amt" && total > 0 ? ` · ${round2((margin / total) * 100)}%` : ""}
+            <div className="margin-preview">
+              <div>
+                <small>Margin</small>
+                <b>{moneyShort(margin)}</b>
+              </div>
+              <div>
+                <small>Margin %</small>
+                <b>{round2((margin / total) * 100)}%</b>
+              </div>
+              <div>
+                <small>Cost</small>
+                <b>{moneyShort(round2(total - margin))}</b>
+              </div>
             </div>
           )}
+          {basis === "pct" && read(LAST_BASIS) !== "amt" && read(LAST_MARGIN) && m === read(LAST_MARGIN) && <div className="hint">Same margin as last time. Change it if today was different.</div>}
         </div>
         <div className="form-card">
           {banks.length > 0 && (

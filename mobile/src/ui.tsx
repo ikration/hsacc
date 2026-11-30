@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { cleanNum } from "./format";
 import { Icon } from "./icons";
@@ -119,14 +119,15 @@ export function StatusChip({ status }: { status: string }) {
 }
 
 /** Number box that opens the phone's number keyboard. */
-export function NumInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; id?: string; autoFocus?: boolean; label: string }) {
+export function NumInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; id?: string; autoFocus?: boolean; label: string; inputRef?: Ref<HTMLInputElement>; onEnter?: () => void; done?: boolean }) {
   return (
     <input
+      ref={props.inputRef}
       id={props.id}
       className="input num"
       type="text"
       inputMode="decimal"
-      enterKeyHint="next"
+      enterKeyHint={props.done ? "done" : "next"}
       autoComplete="off"
       aria-label={props.label}
       placeholder={props.placeholder ?? "0"}
@@ -134,6 +135,7 @@ export function NumInput(props: { value: string; onChange: (v: string) => void; 
       autoFocus={props.autoFocus}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => props.onChange(cleanNum(e.target.value))}
+      onKeyDown={props.onEnter ? (e) => e.key === "Enter" && (e.preventDefault(), props.onEnter?.()) : undefined}
     />
   );
 }

@@ -13,6 +13,8 @@ import type { CurrentUser } from "./auth";
 import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
 
 const PAGE = 30;
+/** Remarks saved on a day-end retail total; also how the app recognises one. */
+const DAY_END_NOTE = "Day-end retail total";
 
 /** Recent entries of one type, newest first, with search (number, customer/supplier, remarks, bill no.). */
 export async function listVouchers(type: VoucherType, url: string) {
@@ -73,6 +75,15 @@ export async function voucherDetail(type: VoucherType, id: number) {
   const groups = new Map((await db.productGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })).map((g) => [g.id, g.name]));
   const amount = D(v.amount);
   const paid = D(v.paidAmount);
+  // Sales: cost of goods and profit (margin). Stock lines get their cost when costing has run;
+  // until then the profit is left out rather than shown wrong. Day-end totals carry it as typed.
+  let cost: ReturnType<typeof D> | null = null;
+  if (type === "SALE" && (v.lines.length || v.valueLines.length)) {
+    cost = D(0);
+    for (const l of v.lines) cost = l.cost == null || cost == null ? null : cost.plus(D(l.cost));
+    for (const l of v.valueLines) cost = cost == null ? null : cost.plus(D(l.cost));
+  }
+  const profit = cost != null ? amount.minus(cost) : null;
   return {
     id: v.id,
     number: v.number,
@@ -87,6 +98,10 @@ export async function voucherDetail(type: VoucherType, id: number) {
     amount: num(amount),
     paid: num(paid),
     outstanding: num(amount.minus(paid)),
+    cost: cost != null ? num(money(cost)) : null,
+    profit: profit != null ? num(money(profit)) : null,
+    marginPct: profit != null && amount.gt(0) ? Math.round(profit.div(amount).times(10000).toNumber()) / 100 : null,
+    dayEnd: type === "SALE" && v.note === DAY_END_NOTE,
     lines: [
       ...v.lines.map((l) => ({
         name: l.product.name,
@@ -96,8 +111,9 @@ export async function voucherDetail(type: VoucherType, id: number) {
         rate: l.rate != null ? num(l.rate) : num(l.qty) ? Math.round((num(l.amount) / num(l.qty)) * 100) / 100 : 0,
         // quantity × price as typed; an invoice discount is shown once below, not spread over the lines
         amount: l.rate != null ? num(money(D(l.qty).times(D(l.rate)))) : num(l.amount),
+        cost: l.cost != null ? num(l.cost) : null,
       })),
-      ...v.valueLines.map((l) => ({ name: l.narration || "Sales value", unit: "", group: l.group.name, qty: null, rate: null, amount: num(l.sales) })),
+      ...v.valueLines.map((l) => ({ name: l.narration || "Sales value", unit: "", group: l.group.name, qty: null, rate: null, amount: num(l.sales), cost: num(l.cost) })),
     ],
     payments: v.payments.length
       ? v.payments.map((p) => ({ account: p.account.name, amount: num(p.amount) }))
@@ -212,7 +228,7 @@ export async function createDayEndSale(body: unknown) {
     channel: "RETAIL",
     date: d.date,
     partyId: null,
-    note: "Day-end retail total",
+    note: DAY_END_NOTE,
     lines: [{ groupId: d.groupId, item: "Full day sales", qty: "1", unit: "", rate: sales.toString(), narration: "Full day sales", sales: sales.toString(), cost: sales.minus(margin).toString() }],
     payments: [...(cash ? [{ accountId: cash.id, amount: inCash.toString() }] : []), ...bank.map((b) => ({ accountId: b.accountId, amount: money(D(b.amount)).toString() }))],
     credit: "0",
