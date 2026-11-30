@@ -1,5 +1,5 @@
 "use client";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { saveParty } from "@/lib/party-actions";
 import { Field, Section, SaveBar, btnBig, inputCls } from "./ui";
@@ -25,6 +25,10 @@ export function PartyForm({ p, defaultType, categories = [], isOwner = true }: {
   const [state, action] = useActionState(saveParty, undefined);
   const onSubmit = useKeepForm(action);
   const askDuplicate = !!state?.error && /different party/.test(state.error);
+  // A new party's opening balance type follows its role (supplier: Payable) until it is chosen by hand
+  const [role, setRole] = useState(p?.type ?? defaultType ?? "CUSTOMER");
+  const [side, setSide] = useState(p ? (p.opening < 0 ? "WE_OWE" : "THEY_OWE") : ((defaultType ?? "CUSTOMER") === "SUPPLIER" ? "WE_OWE" : "THEY_OWE"));
+  const [sideTouched, setSideTouched] = useState(!!p);
   return (
     <form onSubmit={onSubmit} className="max-w-3xl space-y-4">
       {p && <input type="hidden" name="id" value={p.id} />}
@@ -40,7 +44,15 @@ export function PartyForm({ p, defaultType, categories = [], isOwner = true }: {
             <input name="name" defaultValue={p?.name} required maxLength={120} className={inputCls} placeholder="e.g. Khozema Kirana Dewas" />
           </Field>
           <Field label="Role">
-            <select name="type" defaultValue={p?.type ?? defaultType ?? "CUSTOMER"} className={inputCls}>
+            <select
+              name="type"
+              value={role}
+              onChange={(e) => {
+                setRole(e.target.value);
+                if (!sideTouched) setSide(e.target.value === "SUPPLIER" ? "WE_OWE" : "THEY_OWE");
+              }}
+              className={inputCls}
+            >
               <option value="CUSTOMER">Customer</option>
               <option value="SUPPLIER">Supplier</option>
               <option value="BOTH">Both (customer &amp; supplier)</option>
@@ -69,11 +81,25 @@ export function PartyForm({ p, defaultType, categories = [], isOwner = true }: {
             <input name="openingBalance" inputMode="decimal" defaultValue={p ? Math.abs(p.opening) : 0} disabled={!!p && !isOwner} className={inputCls} />
           </Field>
           <Field label="Type">
-            <select name="openingSide" defaultValue={p && p.opening < 0 ? "WE_OWE" : "THEY_OWE"} disabled={!!p && !isOwner} className={inputCls}>
-              <option value="THEY_OWE">Receivable (they owe us)</option>
-              <option value="WE_OWE">Payable (we owe them)</option>
+            <select
+              name="openingSide"
+              value={side}
+              onChange={(e) => {
+                setSide(e.target.value);
+                setSideTouched(true);
+              }}
+              disabled={!!p && !isOwner}
+              className={inputCls}
+            >
+              <option value="THEY_OWE">Receivable (they owe us) · Dr</option>
+              <option value="WE_OWE">Payable (we owe them) · Cr</option>
             </select>
           </Field>
+          {role === "SUPPLIER" && side === "THEY_OWE" && (!p || isOwner) && (
+            <p className="text-[12.5px] font-medium text-[#9a5b00] sm:col-span-2">
+              Check: a supplier with a Receivable opening balance means the supplier owes the shop (for example an advance paid to them). If the shop owes this supplier, choose Payable.
+            </p>
+          )}
           {p && !isOwner && (
             <>
               <input type="hidden" name="openingBalance" value={Math.abs(p.opening)} />

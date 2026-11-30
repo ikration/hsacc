@@ -122,7 +122,7 @@ export type Monthly = { month: string; months: number; options: { value: string;
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
 /** out = debit (goods sold / money paid), in = credit (money received / goods bought) */
-export type StatementRow = { date: string; ref: string; kind?: LedgerKind; text: string; in: number; out: number; balance: number; cancelled: boolean };
+export type StatementRow = { date: string; ref: string; kind?: LedgerKind; text: string; in: number; out: number; balance: number; cancelled: boolean; against?: string | null };
 export type Statement = {
   party: { id: number; name: string; type: "CUSTOMER" | "SUPPLIER" | "BOTH"; phone: string | null; town: string | null; contactPerson?: string | null };
   opening: number;
@@ -133,6 +133,8 @@ export type Statement = {
   pay?: number;
   totals?: { sales: number; purchases: number; received: number; paid: number };
   filtered?: boolean;
+  from?: string | null;
+  to?: string | null;
   totalIn: number;
   totalOut: number;
   rows: StatementRow[]; // newest first

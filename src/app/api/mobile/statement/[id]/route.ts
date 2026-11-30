@@ -33,9 +33,11 @@ export const GET = withUser(async (req, _user, ctx: { params: Promise<{ id: stri
     totalIn: num(s.totalCredit),
     totalOut: num(s.totalDebit),
     filtered: s.filtered,
+    from: from ?? null,
+    to: to ?? null,
     // newest first, the way a phone list reads
     rows: s.rows
-      .map((r) => ({ date: r.date, ref: r.ref, kind: r.kind, text: r.text, in: num(r.in), out: num(r.out), balance: num(r.balance), cancelled: r.cancelled }))
+      .map((r) => ({ date: r.date, ref: r.ref, kind: r.kind, text: r.text, in: num(r.in), out: num(r.out), balance: num(r.balance), cancelled: r.cancelled, against: r.against }))
       .reverse(),
   };
 });

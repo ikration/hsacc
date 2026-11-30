@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { SplashScreen } from "@capacitor/splash-screen";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { api, clearToken, loadToken, setSignedOutHandler, type Me } from "./api";
 import { setCurrency } from "./format";
 import { Login } from "./Login";
@@ -11,6 +12,9 @@ import { More } from "./More";
 import { Home, type Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
+
+// Native side (AppLaunchPlugin.java): "freshLaunch" when the app icon is tapped while the app is still in memory
+const AppLaunch = registerPlugin<{ addListener(e: "freshLaunch", fn: () => void): Promise<PluginListenerHandle> }>("AppLaunch");
 
 type Tab = "home" | "sales" | "purchase" | "money" | "more";
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -33,6 +37,8 @@ export default function App() {
   const [newDayEnd, setNewDayEnd] = useState(0);
   const [newWDayEnd, setNewWDayEnd] = useState(0);
   const [openReports, setOpenReports] = useState(0);
+  // closes More's sub-pages (Parties, statements, Reports) so More opens on its main menu
+  const [moreReset, setMoreReset] = useState(0);
   const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
   const go: Go = (where) => {
     if (where === "sale") (setNewSale((n) => n + 1), setTab("sales"));
@@ -77,6 +83,15 @@ export default function App() {
     start().finally(() => SplashScreen.hide().catch(() => {}));
   }, [start, ui]);
 
+  // A fresh launch (app icon) starts More on its main menu. Nothing about the More sub-page is ever
+  // saved to storage, so a cold start is always clean; this covers the app still being in memory.
+  useEffect(() => {
+    const sub = AppLaunch.addListener("freshLaunch", () => setMoreReset((n) => n + 1)).catch(() => null);
+    return () => {
+      sub.then((s) => s?.remove()).catch(() => {});
+    };
+  }, []);
+
   // Android back button: close the open sheet/form first, then go to Home, then leave the app.
   useEffect(() => {
     const sub = CapApp.addListener("backButton", () => {
@@ -95,6 +110,7 @@ export default function App() {
     for (const k of ["hs_draft_sale", "hs_draft_purchase"]) localStorage.removeItem(k);
     setMe(null);
     setTab("home");
+    setMoreReset((n) => n + 1);
     setState("login");
   };
 
@@ -133,12 +149,16 @@ export default function App() {
           <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
         </section>
         <section hidden={tab !== "more"}>
-          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} />
+          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} resetSignal={moreReset} />
         </section>
       </main>
       <nav className="bottom-nav">
         {TABS.map((t) => (
-          <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+          <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => {
+              // tapping More while already on More goes back to its main menu
+              if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
+              setTab(t.id);
+            }}>
             <Icon name={t.icon} size={24} stroke={tab === t.id ? 2.2 : 1.8} />
             <span>{t.label}</span>
           </button>

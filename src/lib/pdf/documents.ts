@@ -475,20 +475,35 @@ export async function statementPdf(partyId: number, sp: SP = {}): Promise<PdfRes
   if (!s || !bal[0]) throw new NotFound("That party was not found.");
   const b = bal[0];
   const profile = await getShopProfile();
-  const first = from ?? s.rows[0]?.date, last = to ?? s.rows[s.rows.length - 1]?.date;
-  const pdf = await start(profile, { title: "Party Statement", date: todayStr(), subtitle: first ? `Ledger from ${pdfDate(first)} to ${pdfDate(last ?? todayStr())}${kind ? ` · ${LEDGER_KINDS[kind]}s only` : ""}` : "No entries yet" });
+  // The period exactly as chosen on the statement screen; "All dates" when no dates were chosen
+  const firstEntry = s.rows[0]?.date;
+  const period = from || to ? `${from ? pdfDate(from) : firstEntry ? pdfDate(firstEntry) : "Beginning"} to ${pdfDate(to ?? todayStr())}` : "All dates";
+  const pdf = await start(profile, { title: "Party Statement", date: todayStr(), subtitle: `Statement Period: ${period}${kind ? ` · ${LEDGER_KINDS[kind]}s only` : ""}` });
   const p = s.party;
   pdf.boxes([
     { title: "Party", lines: [p.name, p.contactPerson ?? "", [p.address, p.town].filter(Boolean).join(", "), p.phone ? `Mobile: ${p.phone}` : "", p.email ?? ""].filter(Boolean) },
-    { title: "Balance now", lines: [`To receive (you owe us): ${m(b.receive)}`, `To pay (we owe you): ${m(b.pay)}`, netWords(b.balance, m)] },
+    {
+      title: "Statement period",
+      lines: [period, `Opening balance: ${balanceDrCr(s.broughtForward, m)}`, `Closing balance: ${balanceDrCr(s.endBalance, m)}`],
+    },
   ]);
   pdf.table(
-    [{ label: "Date", w: 52 }, { label: "Txn no.", w: 52 }, { label: "Type", w: 50 }, { label: "Description", w: 148 }, { label: "Debit", w: 68, align: "right" }, { label: "Credit", w: 68, align: "right" }, { label: "Balance", w: 82, align: "right" }],
+    [{ label: "Date", w: 52 }, { label: "Txn no.", w: 52 }, { label: "Type", w: 50 }, { label: "Description", w: 148 }, { label: "Debit (Out)", w: 68, align: "right" }, { label: "Credit (In)", w: 68, align: "right" }, { label: "Balance", w: 82, align: "right" }],
     [
-      [from ? pdfDate(from) : "", "", "", from ? "Balance brought forward" : "Opening balance", "", "", balanceDrCr(s.broughtForward, m)],
+      [from ? pdfDate(from) : "", "", "", from ? "Opening balance (brought forward)" : "Opening balance", "", "", balanceDrCr(s.broughtForward, m)],
       ...s.rows.map((r) => [pdfDate(r.date), r.ref, LEDGER_KINDS[r.kind], (r.cancelled ? "CANCELLED · " : "") + r.text, r.debit.isZero() ? "" : m(r.debit), r.credit.isZero() ? "" : m(r.credit), balanceDrCr(r.balance, m)]),
+      [to ? pdfDate(to) : "", "", "", "Closing balance", "", "", balanceDrCr(s.endBalance, m)],
     ],
-    { total: ["", "", "", s.filtered ? "Total shown" : "Total", m(s.totalDebit), m(s.totalCredit), balanceDrCr(s.endBalance, m)] },
+    { total: ["", "", "", s.filtered ? "Total for the period" : "Total", m(s.totalDebit), m(s.totalCredit), balanceDrCr(s.endBalance, m)], empty: "No entries in this period" },
+  );
+  pdf.summary(
+    [
+      { label: "Opening balance", value: balanceDrCr(s.broughtForward, m) },
+      { label: "Debit (Out) in the period", value: m(s.totalDebit) },
+      { label: "Credit (In) in the period", value: m(s.totalCredit) },
+      { label: "Closing balance", value: balanceDrCr(s.endBalance, m), strong: true },
+    ],
+    { title: `Period: ${period}` },
   );
   const t = b.totals;
   pdf.summary(
@@ -501,13 +516,13 @@ export async function statementPdf(partyId: number, sp: SP = {}): Promise<PdfRes
       { label: "To pay", value: m(b.pay), tone: "bad" },
       { label: b.balance.gte(0) ? "Net receivable" : "Net payable", value: m(b.balance.abs()), strong: true },
     ],
-    { title: "Account summary (all dates)" },
+    { title: "Account summary (all dates, balance now)" },
   );
   pdf.paragraph(
     "How to read",
     `Debit (Out): goods ${profile.shopName} sold to you or money we paid you. Credit (In): money you paid us or goods you supplied. Balance "Dr" means you owe ${profile.shopName} (to receive); "Cr" means ${profile.shopName} owes you (to pay).`,
   );
-  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "PartyStatement", p.name) };
+  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "PartyStatement", p.name + (from || to ? `_${from ?? "start"}_to_${to ?? todayStr()}` : "")) };
 }
 
 /** Cash / bank day book for a period. */

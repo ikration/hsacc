@@ -129,6 +129,19 @@ describe("Party statement", () => {
     expect(ranged.endBalance.toFixed(0)).toBe("1000");
   });
 
+  it("a period: opening brought forward, entries in the period, closing; empty periods keep the balance", async () => {
+    const before = await partyStatement(partyA, db, { from: "2026-11-21", to: "2026-11-21" });
+    expect(before.broughtForward.toFixed(0)).toBe("-7000"); // the purchase of the 20th, carried forward (not reset to zero)
+    expect(before.rows.map((r) => r.kind)).toEqual(["SALE"]);
+    expect(before.endBalance.toFixed(0)).toBe("3000");
+    const empty = await partyStatement(partyA, db, { from: "2026-12-01", to: "2026-12-31" });
+    expect(empty.rows.length).toBe(0);
+    expect(empty.broughtForward.toFixed(0)).toBe(empty.endBalance.toFixed(0));
+    expect(empty.endBalance.toFixed(0)).toBe(empty.closing.toFixed(0));
+    const pdf = await statementPdf(partyA, { from: "2026-11-01", to: "2026-11-30" });
+    expect(pdf.filename).toMatch(/PartyStatement_Party-A_2026-11-01_to_2026-11-30\.pdf$/);
+  });
+
   it("makes the statement PDF with filters and the party list PDF", async () => {
     const pdf = await statementPdf(partyA, { kind: "SALE" });
     expect(pdf.filename).toMatch(/PartyStatement_Party-A\.pdf$/);
@@ -258,5 +271,51 @@ describe("Reports and reconciliation", () => {
     const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
     for (const stmt of code.split(";").map((s) => s.trim()).filter(Boolean)) await db.$executeRawUnsafe(stmt);
     expect(await db.party.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+  });
+});
+
+describe("Invoice and receipt lines", () => {
+  it("an invoice paid at sale is a Dr line plus its own Cr receipt line naming the invoice (cases A, B, C)", async () => {
+    const c = (await db.party.create({ data: { name: "Case Party", type: "CUSTOMER" } })).id;
+    const sale = (received: number) =>
+      ok(A.saveValueSale(undefined, fd({ channel: "WHOLESALE", date: "2026-11-30", partyId: c, lines: [{ groupId: bags, narration: "Bags maal", sales: 875, cost: 600 }], payments: received ? [{ accountId: cash, amount: received }] : [], credit: 875 - received })));
+    const cashBefore = (await accountBalances()).find((a) => a.account.id === cash)!.balance;
+    await sale(875); // A: full payment
+    await sale(500); // B: part payment
+    await sale(0); // C: on credit
+    const s = await partyStatement(c);
+    const nums = (await db.voucher.findMany({ where: { partyId: c }, orderBy: { id: "asc" }, select: { number: true } })).map((v) => v.number);
+    expect(s.rows.map((r) => [r.kind, r.ref, r.against, r.debit.toFixed(0), r.credit.toFixed(0), r.balance.toFixed(0)])).toEqual([
+      ["SALE", nums[0], null, "875", "0", "875"],
+      ["RECEIPT", nums[0], nums[0], "0", "875", "0"], // A: outstanding 0
+      ["SALE", nums[1], null, "875", "0", "875"],
+      ["RECEIPT", nums[1], nums[1], "0", "500", "375"], // B: outstanding 375
+      ["SALE", nums[2], null, "875", "0", "1250"], // C: no receipt line, 875 outstanding
+    ]);
+    expect(s.rows[1].text).toMatch(new RegExp(`against ${nums[0]}`));
+    // no line carries both a debit and a credit
+    expect(s.rows.every((r) => r.debit.isZero() || r.credit.isZero())).toBe(true);
+    // the money is counted once in cash, and the party owes 375 + 875
+    const cashAfter = (await accountBalances()).find((a) => a.account.id === cash)!.balance;
+    expect(cashAfter.minus(cashBefore).toFixed(2)).toBe("1375.00");
+    expect(fx(await bal(c))).toEqual(["1250.00", "0.00", "1250.00"]);
+    // filtering to receipts shows the two receipt lines
+    expect((await partyStatement(c, db, { kind: "RECEIPT" })).rows.length).toBe(2);
+  });
+});
+
+describe("Statement periods", () => {
+  it("This month, Last month, This year, All time and Custom", async () => {
+    const { periodRange, presetOf, periodText } = await import("@/lib/period");
+    expect(periodRange("month", "2026-11-30")).toEqual({ from: "2026-11-01", to: "2026-11-30" });
+    expect(periodRange("lastmonth", "2026-11-30")).toEqual({ from: "2026-10-01", to: "2026-10-31" });
+    expect(periodRange("lastmonth", "2026-01-15")).toEqual({ from: "2025-12-01", to: "2025-12-31" });
+    expect(periodRange("month", "2028-02-10")).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+    expect(periodRange("year", "2026-11-30")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+    expect(periodRange("all", "2026-11-30")).toEqual({});
+    expect(periodRange("custom", "2026-11-30", { from: "2026-11-20", to: "2026-11-05" })).toEqual({ from: "2026-11-05", to: "2026-11-20" });
+    expect(presetOf("2026-11-30", "2026-10-01", "2026-10-31")).toBe("lastmonth");
+    expect(presetOf("2026-11-30", "2026-10-03", "2026-10-31")).toBe("custom");
+    expect(periodText("2026-11-01", "2026-11-30")).toBe("01-11-2026 to 30-11-2026");
   });
 });

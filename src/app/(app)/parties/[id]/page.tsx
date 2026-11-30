@@ -6,7 +6,8 @@ import { db } from "@/lib/db";
 import { getUser } from "@/lib/auth";
 import { PageHead, LinkButton, Table, th, thR, Notice, Tag, inputCls, btnPrimary, Stat, Stats, MList, MRow } from "@/components/ui";
 import { fmtMoney } from "@/lib/num";
-import { fmtDate, isDateStr } from "@/lib/dates";
+import { fmtDate, isDateStr, todayStr } from "@/lib/dates";
+import { PERIODS, PERIOD_LABELS, periodRange, periodText, presetOf, type PeriodPreset } from "@/lib/period";
 import { PrintButton } from "@/components/print-button";
 import { ExportPdfButton } from "@/components/export-pdf-button";
 import { ReceivePay } from "@/components/party-bits";
@@ -18,8 +19,12 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
   const id = Number((await params).id);
   const sp = await searchParams;
   const kind = (sp.kind && sp.kind in LEDGER_KINDS ? sp.kind : "") as LedgerKind | "";
-  const from = isDateStr(sp.from ?? "") ? sp.from : undefined;
-  const to = isDateStr(sp.to ?? "") ? sp.to : undefined;
+  // Period: This month unless another one (or dates) was chosen; "All time" shows the whole history
+  const typedFrom = isDateStr(sp.from ?? "") ? sp.from : undefined;
+  const typedTo = isDateStr(sp.to ?? "") ? sp.to : undefined;
+  const today = todayStr();
+  const preset: PeriodPreset = PERIODS.includes(sp.period as PeriodPreset) ? (sp.period as PeriodPreset) : typedFrom || typedTo ? presetOf(today, typedFrom, typedTo) : "month";
+  const { from, to } = periodRange(preset, today, { from: typedFrom, to: typedTo });
   const [s, bal, user] = await Promise.all([partyStatement(id, undefined, { from, to, kind }).catch(() => null), partyBalances(undefined, { ids: [id] }), getUser()]);
   if (!s || !bal[0]) notFound();
   const b = bal[0];
@@ -31,7 +36,9 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
   ]);
   const mergedNames = new Map((await db.party.findMany({ where: { id: { in: merges.map((m) => m.fromPartyId) } }, select: { id: true, name: true } })).map((x) => [x.id, x.name]));
   const filt = { ...(kind ? { kind } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) };
-  const link = (extra: Record<string, string>) => `/parties/${id}?` + new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...extra }).toString() + "#statement";
+  const dates = { period: preset, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  const link = (extra: Record<string, string>) => `/parties/${id}?` + new URLSearchParams({ ...dates, ...extra }).toString() + "#statement";
+  const periodLink = (p: PeriodPreset) => `/parties/${id}?` + new URLSearchParams({ period: p, ...(kind ? { kind } : {}), ...(p === "custom" ? { ...(from ? { from } : {}), ...(to ? { to } : {}) } : {}) }).toString() + "#statement";
   const t = b.totals;
   const contact = [p.contactPerson, p.phone && `Mobile ${p.phone}`, p.whatsapp && p.whatsapp !== p.phone && `WhatsApp ${p.whatsapp}`, p.email, [p.address, p.town].filter(Boolean).join(", ")].filter(Boolean);
   return (
@@ -94,18 +101,28 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
           </Link>
         ))}
       </nav>
+      <nav className="no-print mb-2 flex flex-wrap gap-1 text-[13px]" aria-label="Period">
+        {PERIODS.map((p) => (
+          <Link key={p} href={periodLink(p)} scroll={false} className={`whitespace-nowrap rounded-full border px-3 py-1.5 font-medium ${preset === p ? "border-navy bg-navy text-white" : "border-line bg-white text-mute hover:text-ink"}`}>
+            {PERIOD_LABELS[p]}
+          </Link>
+        ))}
+      </nav>
       <form className="no-print mb-3 flex flex-wrap items-end gap-2" action={`/parties/${id}#statement`}>
         {kind && <input type="hidden" name="kind" value={kind} />}
-        <label className="flex flex-col text-[12.5px] font-medium text-mute">From<input type="date" name="from" defaultValue={from} className={`${inputCls} mt-1 w-40!`} /></label>
-        <label className="flex flex-col text-[12.5px] font-medium text-mute">To<input type="date" name="to" defaultValue={to} className={`${inputCls} mt-1 w-40!`} /></label>
-        <button className={`${btnPrimary} min-h-11`}>Show</button>
-        {(from || to) && <Link className="min-h-11 px-2 py-3 text-sm text-navy" href={`/parties/${id}${kind ? `?kind=${kind}` : ""}#statement`}>All dates</Link>}
+        <input type="hidden" name="period" value="custom" />
+        <label className="flex flex-col text-[12.5px] font-medium text-mute">From date<input type="date" name="from" defaultValue={from} className={`${inputCls} mt-1 w-40!`} /></label>
+        <label className="flex flex-col text-[12.5px] font-medium text-mute">To date<input type="date" name="to" defaultValue={to} className={`${inputCls} mt-1 w-40!`} /></label>
+        <button className={`${btnPrimary} min-h-11`}>Apply filter</button>
       </form>
+      <div className="mb-3 rounded-[10px] bg-tint px-3.5 py-2 text-sm font-semibold text-navy">
+        Statement period: {periodText(from, to)} · Opening {balanceDrCr(s.broughtForward, fmtMoney)} · Closing {balanceDrCr(s.endBalance, fmtMoney)}
+      </div>
 
       <Table
         mobile={
           <MList>
-            <MRow title={from ? "Balance brought forward" : "Opening balance"} sub={from ? fmtDate(from) : undefined} amount={balanceDrCr(s.broughtForward, fmtMoney)} />
+            <MRow title={from ? "Opening balance (brought forward)" : "Opening balance"} sub={from ? fmtDate(from) : undefined} amount={balanceDrCr(s.broughtForward, fmtMoney)} />
             {s.rows.map((r, i) => (
               <MRow
                 key={i}
@@ -122,15 +139,15 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
                 tag={<span className="num text-[11.5px] text-mute">Bal {balanceDrCr(r.balance, fmtMoney)}</span>}
               />
             ))}
-            <MRow title={<b>{s.filtered ? "Total shown" : "Total"}</b>} sub={`Debit ${fmtMoney(s.totalDebit)} · Credit ${fmtMoney(s.totalCredit)}`} amount={balanceDrCr(s.endBalance, fmtMoney)} />
+            <MRow title={<b>Closing balance</b>} sub={`Debit (Out) ${fmtMoney(s.totalDebit)} · Credit (In) ${fmtMoney(s.totalCredit)}`} amount={balanceDrCr(s.endBalance, fmtMoney)} />
           </MList>
         }
-        head={<tr><th className={th}>Date</th><th className={th}>Transaction no.</th><th className={th}>Type</th><th className={th}>Description</th><th className={thR}>Debit</th><th className={thR}>Credit</th><th className={thR}>Running balance</th></tr>}
-        foot={<tr><td colSpan={4}>{s.filtered ? "Total shown" : "Total"}</td><td className="num text-right">{fmtMoney(s.totalDebit)}</td><td className="num text-right">{fmtMoney(s.totalCredit)}</td><td className="num text-right">{balanceDrCr(s.endBalance, fmtMoney)}</td></tr>}
+        head={<tr><th className={th}>Date</th><th className={th}>Transaction no.</th><th className={th}>Type</th><th className={th}>Description</th><th className={thR}>Debit (Out)</th><th className={thR}>Credit (In)</th><th className={thR}>Running balance</th></tr>}
+        foot={<tr><td colSpan={4}>Closing balance{to ? ` on ${fmtDate(to)}` : ""} · total for the period</td><td className="num text-right">{fmtMoney(s.totalDebit)}</td><td className="num text-right">{fmtMoney(s.totalCredit)}</td><td className="num text-right">{balanceDrCr(s.endBalance, fmtMoney)}</td></tr>}
       >
         <tr>
           <td className="num" data-label="Date">{from ? fmtDate(from) : ""}</td>
-          <td colSpan={4} className="text-mute">{from ? "Balance brought forward" : "Opening balance"}</td>
+          <td colSpan={4} className="text-mute">{from ? "Opening balance (brought forward)" : "Opening balance"}</td>
           <td></td>
           <td className="num text-right" data-label="Balance">{balanceDrCr(s.broughtForward, fmtMoney)}</td>
         </tr>
@@ -145,7 +162,7 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
             <td className="num whitespace-nowrap text-right" data-label="Balance">{balanceDrCr(r.balance, fmtMoney)}</td>
           </tr>
         ))}
-        {s.rows.length === 0 && <tr><td colSpan={7} className="py-6 text-center text-mute">No transactions for these filters.</td></tr>}
+        {s.rows.length === 0 && <tr><td colSpan={7} className="py-6 text-center text-mute">No transactions in this period.</td></tr>}
       </Table>
       <p className="mt-2 text-xs text-mute">
         Debit (Out): goods sold to them or money paid to them. Credit (In): money received from them or goods bought from them. Dr = to receive, Cr = to pay. Balance now: {balanceWords(s.closing, fmtMoney)}.

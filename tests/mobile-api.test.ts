@@ -242,13 +242,15 @@ describe("mobile API", () => {
     expect(JSON.stringify(c.body)).not.toMatch(/debit|credit"/i);
     const s = await call(Statement.GET, get(`/statement/${sup}`), p(sup));
     expect(s.body.closing).toBe(-2000); // - : we have to pay the supplier
-    expect(s.body.rows.find((r: { text: string }) => r.text === "Money paid")).toMatchObject({ out: 500, in: 0 });
-    // a sale paid hand to hand is listed (goods out, cash in) but leaves the balance as it was
+    expect(s.body.rows.find((r: { text: string }) => r.text.startsWith("Money paid"))).toMatchObject({ out: 500, in: 0 });
+    // a sale paid hand to hand: the invoice is one Out (Dr) line and the money its own In (Cr) receipt line
+    // that names the invoice; the balance ends where it was
     const paidSale = await call(Sales.POST, post("/sales", { clientKey: key("stmt1"), date: today, partyId: cust, received: 150, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 150 }] }));
     expect(paidSale.status).toBe(200);
     const c2 = await call(Statement.GET, get(`/statement/${cust}`), p(cust));
-    expect(c2.body.rows[0]).toMatchObject({ ref: paidSale.body.number, out: 150, in: 150, balance: c.body.closing });
-    expect(c2.body.rows[0].text).toMatch(/paid in full/);
+    expect(c2.body.rows[1]).toMatchObject({ ref: paidSale.body.number, kind: "SALE", out: 150, in: 0, balance: c.body.closing + 150 });
+    expect(c2.body.rows[0]).toMatchObject({ kind: "RECEIPT", against: paidSale.body.number, out: 0, in: 150, balance: c.body.closing });
+    expect(c2.body.rows[0].text).toMatch(new RegExp(`against ${paidSale.body.number}`));
     expect(c2.body.closing).toBe(c.body.closing);
     const missing = await call(Statement.GET, get("/statement/99999"), p(99999));
     expect(missing.status).toBe(404);

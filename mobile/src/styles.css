@@ -451,3 +451,122 @@ input[type=date].input { min-width: 0; max-width: 100%; }
 .ml-grid > span:nth-child(3n+1) { color: var(--muted); }
 .ml-grid > span:nth-child(3n+2), .ml-grid > span:nth-child(3n) { text-align: right; font-variant-numeric: tabular-nums; }
 .menu-sub.block { display: block; }
+
+/* ======================================================================
+   Responsive layer (1.0.11): the app must stay tidy at every Android
+   "Display size" and "Font size" setting. Display size changes how many
+   CSS px wide the screen is (about 412 → 360 → 320); font size scales the
+   text inside the same width. So: nothing important is cut off with "…",
+   rows wrap instead of overflowing, grids drop to one column when there is
+   no room, and buttons grow with their text.
+   ====================================================================== */
+/* any flex/grid child may shrink below its content width (stops sideways spill) */
+.list-row > *, .lr-top > *, .lr-bot > *, .kv > *, .summary > div > *, .figs > *, .row2 > *, .chosen > *, .who > *, .rrow > *, .de-top > * { min-width: 0; }
+
+/* page titles: up to two lines, then "…" (long party names) */
+.bar { min-height: 56px; height: auto; }
+.bar h1, .bar h1.ellipsis {
+  font-size: clamp(17px, 5.2vw, 20px); line-height: 1.2; min-width: 0;
+  white-space: normal; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.sheet-head h2 { min-width: 0; overflow-wrap: anywhere; padding-right: 6px; }
+
+/* figures: amounts are never cut off; labels wrap; drop to one column when narrow */
+.figs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.6em), 1fr)); }
+.fig-l, .fig-s { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.fig-v { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; font-size: clamp(17px, 5.4vw, 19px); }
+.fig-v.big { font-size: clamp(19px, 6.4vw, 23px); }
+
+/* two fields side by side only when both fit */
+.row2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); }
+.seg button { min-width: 0; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; }
+
+/* buttons size to their text and may wrap onto a second line */
+.btn { white-space: normal; text-align: center; line-height: 1.2; max-width: 100%; }
+.btn > svg { flex-shrink: 0; }
+.dialog-btns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5em), 1fr)); }
+.overlay.center { padding: 16px; }
+.dialog { max-height: calc(100% - 16px); overflow-y: auto; padding: 20px 18px; }
+.foot2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+
+/* Download / View / Share PDF: one row when it fits, otherwise wrap; text never spills */
+.pdf-actions { display: flex; flex-wrap: wrap; }
+.pdf-actions .btn { flex: 1 1 0; min-width: fit-content; white-space: nowrap; padding: 8px 6px; }
+
+/* lists: names wrap (no layout break), amounts stay on one line */
+.lr-top { align-items: flex-start; }
+.lr-top > b:first-child, .lr-top > .lr-mid { overflow-wrap: break-word; white-space: normal; }
+.lr-top > b:last-child, .lr-top > span:last-child { flex-shrink: 0; white-space: nowrap; text-align: right; }
+.lr-bot { flex-wrap: wrap; row-gap: 0; }
+.lr-bot > span:first-child { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; flex: 1 1 10em; }
+.lr-bot > span:last-child:not(:first-child) { margin-left: auto; white-space: nowrap; }
+.rrow b, .rrow small { white-space: normal; overflow-wrap: anywhere; }
+.rrow b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kv { align-items: flex-start; }
+.kv > span { flex-shrink: 0; max-width: 45%; }
+.kv > b { overflow-wrap: anywhere; }
+.picker-val b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.line-main b { white-space: normal; overflow-wrap: anywhere; }
+.summary > div { flex-wrap: wrap; }
+.summary > div > b { margin-left: auto; }
+.sum-input { width: auto; flex: 1 1 8em; max-width: 60%; margin-left: auto; }
+.quick { flex-wrap: wrap; }
+.menu button, .menu a { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; row-gap: 2px; }
+.menu .grow { min-width: 0; overflow-wrap: anywhere; }
+.menu .menu-sub { flex-basis: 100%; order: 3; padding-left: 32px; }
+.who small { display: block; overflow-wrap: anywhere; }
+.chip-btn { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.pay-chip { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.legend span { overflow-wrap: anywhere; }
+
+/* item tables (sale / purchase detail): names wrap, numbers don't */
+.items { table-layout: auto; }
+.items td:first-child { overflow-wrap: break-word; }
+.items td:not(:first-child), .items th { white-space: nowrap; }
+@media (max-width: 300px) { .items { font-size: 13px; } }
+@media (max-width: 340px) { .items { font-size: 14px; } .items td, .items th { padding-left: 3px; padding-right: 3px; } }
+
+/* Home quick actions: labels may wrap to two lines */
+.action { white-space: normal; text-align: center; line-height: 1.15; padding: 10px 4px; overflow-wrap: anywhere; }
+
+/* bottom bar: grows with the text size instead of clipping it */
+.bottom-nav { height: auto; min-height: calc(var(--nav-h) + var(--bottom)); }
+.bottom-nav button { padding: 6px 1px; font-size: clamp(10.5px, 3.1vw, 11.5px); white-space: normal; line-height: 1.1; text-align: center; overflow-wrap: anywhere; }
+
+/* monthly chart: at narrow widths label every other month (and always the chosen one) */
+.mcol small { white-space: nowrap; overflow: hidden; max-width: 100%; text-overflow: clip; }
+@media (max-width: 340px) { .mcol small { overflow: visible; } .mcol:nth-child(even):not(.on) small { visibility: hidden; } }
+.ml-grid { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
+.ml-grid > span { overflow-wrap: anywhere; }
+
+/* Cost & Margin: three boxes in a row only when they fit */
+.cm-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.2em), 1fr)); }
+.cm-box > span { white-space: normal; }
+.margin-preview, .profit-strip { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr)); }
+.profit-strip.four { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7em), 1fr)); }
+.de-figs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+.dayend-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); }
+.amount-in input { font-size: clamp(30px, 10vw, 38px); }
+
+/* party statement: period filter */
+.period { display: grid; gap: 10px; }
+.period-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 10px; }
+.period-dates .field { margin-bottom: 0; }
+.period-note { font-size: 14px; color: var(--ink); font-weight: 600; background: var(--tint); border-radius: 10px; padding: 8px 12px; overflow-wrap: anywhere; }
+.stmt-row-sub { display: block; color: var(--muted); font-size: 13px; font-weight: 500; }
+.list-row.bal { background: var(--soft); }
+/* very narrow screens: each item row stacks (name on top, then qty × price and the total) */
+@media (max-width: 340px) {
+  .items thead { display: none; }
+  .items, .items tbody { display: block; }
+  .items tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 10px; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .items td { border-bottom: 0; padding: 2px 0; }
+  .items td:first-child { grid-column: 1 / -1; }
+  .items td:nth-child(2)::after { content: " ×"; color: var(--muted); }
+  .items td:last-child { font-weight: 700; }
+}
+/* statement rows: the amount moves under the text when both don't fit side by side */
+.stmt .lr-top { flex-wrap: wrap; row-gap: 2px; }
+.stmt .lr-top > .lr-mid { flex: 1 1 9em; }
+.stmt .lr-top > :last-child { margin-left: auto; }

@@ -388,44 +388,56 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
     tx.party.findUniqueOrThrow({ where: { id: partyId } }),
     tx.voucher.findMany({
       where: { partyId, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
+      include: { payments: { include: { account: { select: { name: true } } } }, account: { select: { name: true } } },
       orderBy: [{ date: "asc" }, { id: "asc" }],
     }),
     tx.dayCredit.findMany({ where: { partyId }, include: { dayClosing: true } }),
   ]);
-  type Row = { date: string; ref: string; href: string | null; kind: LedgerKind; text: string; out: Decimal; in: Decimal; cancelled: boolean; seq: number };
+  // against: the invoice / bill number a receipt or payment made with it belongs to
+  type Row = { date: string; ref: string; href: string | null; kind: LedgerKind; text: string; out: Decimal; in: Decimal; cancelled: boolean; seq: number; against: string | null };
   const rows: Row[] = [];
   for (const v of vouchers) {
     const amount = D(v.amount), paid = D(v.paidAmount);
-    let out = ZERO, inn = ZERO, label: string;
-    if (v.type === "SALE") {
-      out = amount;
-      inn = paid;
-      label = `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale` + (paid.isZero() ? " on credit" : paid.gte(amount) ? " (paid in full at sale)" : ` (paid ${paid.toFixed(2)} at sale)`);
-    } else if (v.type === "PURCHASE") {
-      inn = amount;
-      out = paid;
-      label = `Purchase ${fmtBill(v.billNo)}`.trim() + (paid.isZero() ? " on credit" : paid.gte(amount) ? " (paid in full)" : ` (paid ${paid.toFixed(2)} with it)`);
-    } else {
-      const e = partyEffect(v.type, amount, paid);
-      out = e.gt(0) ? e : ZERO;
-      inn = e.lt(0) ? e.neg() : ZERO;
-      label = v.type === "RECEIPT" ? "Money received" : "Money paid";
-    }
-    rows.push({
+    const base = {
       date: fromDate(v.date),
       ref: v.number,
       href: `/${v.type === "SALE" ? "sales" : v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
-      kind: v.type as LedgerKind,
-      text: label + (v.note ? ` · ${v.note}` : ""),
-      out,
-      in: inn,
       cancelled: v.status === "CANCELLED",
       seq: v.id,
-    });
+      note: v.note ? ` · ${v.note}` : "",
+    };
+    const accts = [...new Set(v.payments.map((p) => p.account.name).concat(v.account && !v.payments.length ? [v.account.name] : []))].join(", ");
+    if (v.type === "SALE" || v.type === "PURCHASE") {
+      const sale = v.type === "SALE";
+      // The invoice / bill once, on its own line: a sale is a debit (Out), a purchase a credit (In)
+      const label = sale ? `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale` : `Purchase ${fmtBill(v.billNo)}`.trim();
+      rows.push({ ...base, kind: v.type as LedgerKind, text: label + base.note, out: sale ? amount : ZERO, in: sale ? ZERO : amount, against: null });
+      // Money paid with it is its own receipt / payment line that names the invoice (never a Dr and Cr on one line)
+      if (paid.gt(0))
+        rows.push({
+          ...base,
+          seq: v.id + 0.5,
+          kind: sale ? "RECEIPT" : "PAYMENT",
+          text: `${sale ? "Received" : "Paid"} at ${sale ? "sale" : "purchase"} against ${v.number}${accts ? ` · ${accts}` : ""}`,
+          out: sale ? ZERO : paid,
+          in: sale ? paid : ZERO,
+          against: v.number,
+        });
+    } else {
+      const e = partyEffect(v.type, amount, paid);
+      rows.push({
+        ...base,
+        kind: v.type as LedgerKind,
+        text: (v.type === "RECEIPT" ? "Money received" : "Money paid") + (accts ? ` · ${accts}` : "") + base.note,
+        out: e.gt(0) ? e : ZERO,
+        in: e.lt(0) ? e.neg() : ZERO,
+        against: null,
+      });
+    }
   }
   for (const c of credits) {
     const d = fromDate(c.dayClosing.date);
-    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, kind: "SALE", text: "Wholesale on credit (day closing)", out: D(c.amount), in: ZERO, cancelled: false, seq: 0 });
+    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, kind: "SALE", text: "Wholesale on credit (day closing)", out: D(c.amount), in: ZERO, cancelled: false, seq: 0, against: null });
   }
   rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
   const opening = D(party.openingBalance);
