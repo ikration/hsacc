@@ -67,7 +67,10 @@ export async function api<T>(path: string, opts: { method?: "GET" | "POST"; body
 }
 
 // ---------- Types returned by the server ----------
-export type User = { id: number; name: string; username: string; role: "OWNER" | "STAFF" };
+export type User = { id: number; name: string; username: string; role: "OWNER" | "STAFF" | "VIEWER" };
+/** Owner and staff make entries; a view-only login only looks and downloads PDFs. */
+export const canEdit = (me: { user: User }) => me.user.role !== "VIEWER";
+export const ROLE_TEXT: Record<User["role"], string> = { OWNER: "Owner", STAFF: "Staff", VIEWER: "View only" };
 export type Account = { id: number; name: string; type: "CASH" | "BANK" | "UPI" };
 export type Group = { id: number; name: string };
 export type Me = { user: User; shopName: string; currency: string; today: string; groups: Group[]; accounts: Account[] };
@@ -97,12 +100,25 @@ export type Detail = {
   costPending?: boolean;
   pendingSales?: number;
   dayEnd?: boolean;
+  /** RETAIL / WHOLESALE day-end total (portals from 1.0.10), and the notes typed on a wholesale one */
+  dayEndKind?: "RETAIL" | "WHOLESALE" | null;
+  dayEndNotes?: string | null;
   lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null }[];
   payments: { account: string; amount: number }[];
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };
-/** Remarks the portal saves on a day-end retail total. */
+/** Remarks the portal saves on a day-end retail total; a wholesale one starts with WHOLESALE_DAY_END_NOTE. */
 export const DAY_END_NOTE = "Day-end retail total";
+export const WHOLESALE_DAY_END_NOTE = "Day-end wholesale total";
+export function dayEndKind(note: string | null | undefined): "RETAIL" | "WHOLESALE" | null {
+  if (!note) return null;
+  if (note === DAY_END_NOTE) return "RETAIL";
+  if (note === WHOLESALE_DAY_END_NOTE || note.startsWith(WHOLESALE_DAY_END_NOTE + " · ")) return "WHOLESALE";
+  return null;
+}
+export type ChannelMonth = { sales: number; margin: number | null; pending: number; complete: boolean; dayEnds: number };
+export type MonthlyRow = { month: string; label: string; retail: ChannelMonth; wholesale: ChannelMonth; total: ChannelMonth; marginPct: number | null };
+export type Monthly = { month: string; months: number; options: { value: string; label: string }[]; rows: MonthlyRow[]; total: Omit<MonthlyRow, "month" | "label"> };
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
 /** out = debit (goods sold / money paid), in = credit (money received / goods bought) */

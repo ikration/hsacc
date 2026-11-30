@@ -13,6 +13,9 @@ import { ensureStock } from "../stock";
 import { getShopProfile, pdfFileName, type ShopProfile } from "./profile";
 import { BrandedPdf, pdfDate, type PdfCol, type SummaryRow } from "./template";
 import { rupeesInWords } from "./words";
+import { rgb } from "pdf-lib";
+import { isMonthStr, monthLabel, monthShort, monthlySales, parseMonths } from "../monthly-sales";
+import { RETAIL_DAY_END_NOTE, WHOLESALE_DAY_END_NOTE, wholesaleNotes } from "../day-end";
 
 export type PdfResult = { bytes: Uint8Array; filename: string };
 type SP = Record<string, string | undefined>;
@@ -570,6 +573,7 @@ const REPORT_FILE: Record<string, string> = {
 
 export async function reportPdf(sp: SP): Promise<PdfResult> {
   const key = sp.report && sp.report in REPORTS ? sp.report : "groups";
+  if (key === "salesmonthly") return monthlySalesPdf(sp);
   const { from, to } = range(sp, key === "monthly" ? todayStr().slice(0, 4) + "-01-01" : undefined);
   const group = Number(sp.group) || undefined;
   const item = Number(sp.item) || undefined;
@@ -615,4 +619,102 @@ export function renderReport(pdf: BrandedPdf, rep: Report) {
     rep.rows.map((r) => rep.columns.map((c) => reportCell(c, r[c.key]))),
     { total: rep.total ? rep.columns.map((c) => reportCell(c, rep.total![c.key])) : undefined, empty: "No records for this period." },
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Monthly Sales & Margin (retail + wholesale) and the day-end totals of a month
+// ---------------------------------------------------------------------------------------------
+
+const RETAIL_RGB = rgb(9 / 255, 70 / 255, 125 / 255);
+const WHOLESALE_RGB = rgb(214 / 255, 122 / 255, 40 / 255);
+const monthSuffix = (m: string) => monthLabel(m).replace(/\s+/g, "");
+const shortMoney = (v: number) => (Math.abs(v) >= 1e7 ? `${(v / 1e7).toFixed(1)}Cr` : Math.abs(v) >= 1e5 ? `${(v / 1e5).toFixed(1)}L` : Math.abs(v) >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : String(Math.round(v)));
+
+/** /api/pdf?doc=salesmonthly&month=2026-11&months=12 */
+export async function monthlySalesPdf(sp: SP): Promise<PdfResult> {
+  const month = isMonthStr(sp.month) ? sp.month : todayStr().slice(0, 7);
+  const months = parseMonths(sp.months);
+  const [profile, rep, rows] = await Promise.all([getShopProfile(), buildReport("salesmonthly", { from: todayStr(), to: todayStr(), month, months }), monthlySales(month, months)]);
+  const pdf = await start(profile, { title: "Monthly Sales & Margin Report", subtitle: rep.title, landscape: true });
+  pdf.details([
+    ["Months", `${monthLabel(rows[rows.length - 1].month)} to ${monthLabel(month)} (${months})`],
+    ["Sales", "Retail + wholesale (day-end totals and invoices)"],
+    ["Margin", "Sales − cost entered; Cost pending sales are never counted as profit"],
+    ["Internal", "Contains cost and margin. Not for customers."],
+  ]);
+  if (rep.summary?.length) pdf.summary(rep.summary.map((x) => ({ label: x.label, value: x.value, tone: x.tone === "good" ? ("good" as const) : undefined })), { title: "Summary", width: 330 });
+  if (rep.note) pdf.paragraph("Margin incomplete", rep.note);
+  const chrono = [...rows].reverse();
+  pdf.barChart(
+    chrono.map((r) => ({ label: monthShort(r.month), values: [r.retail.sales.toNumber(), r.wholesale.sales.toNumber()] })),
+    [
+      { name: "Retail sales", color: RETAIL_RGB },
+      { name: "Wholesale sales", color: WHOLESALE_RGB },
+    ],
+    { title: "Retail vs wholesale sales by month", height: 130, fmt: shortMoney },
+  );
+  renderReport(pdf, rep);
+  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "MonthlySalesReport", monthSuffix(month)) };
+}
+
+/** /api/pdf?doc=dayend&channel=RETAIL|WHOLESALE&month=2026-11: every day-end total of that month. */
+export async function dayEndPdf(sp: SP): Promise<PdfResult> {
+  const channel = sp.channel === "WHOLESALE" ? "WHOLESALE" : "RETAIL";
+  const month = isMonthStr(sp.month) ? sp.month : todayStr().slice(0, 7);
+  const from = `${month}-01`, to = monthEnd(from);
+  const [profile, vs] = await Promise.all([
+    getShopProfile(),
+    db.voucher.findMany({
+      where: { type: "SALE", status: "ACTIVE", channel, date: { gte: toDate(from), lte: toDate(to) }, note: channel === "RETAIL" ? RETAIL_DAY_END_NOTE : { startsWith: WHOLESALE_DAY_END_NOTE } },
+      orderBy: [{ date: "asc" }, { id: "asc" }],
+      select: { number: true, date: true, amount: true, paidAmount: true, note: true, valueLines: { select: { sales: true, cost: true, costEntered: true, group: { select: { name: true } } } } },
+    }),
+  ]);
+  const name = channel === "RETAIL" ? "Retail" : "Wholesale";
+  let sales = ZERO, costed = ZERO, cost = ZERO, pending = ZERO;
+  const rows = vs.map((v) => {
+    const s = v.valueLines.reduce((a, l) => a.plus(D(l.sales)), ZERO);
+    const done = v.valueLines.every((l) => l.costEntered);
+    const c = done ? v.valueLines.reduce((a, l) => a.plus(D(l.cost)), ZERO) : null;
+    sales = sales.plus(s);
+    if (c) {
+      costed = costed.plus(s);
+      cost = cost.plus(c);
+    } else pending = pending.plus(s);
+    const margin = c ? s.minus(c) : null;
+    return [pdfDate(fromDate(v.date)), v.number, v.valueLines.map((l) => l.group.name).join(", "), m(s), c ? m(c) : "Pending", margin ? m(margin) : "Pending", margin && !s.isZero() ? `${margin.div(s).times(100).toFixed(1)}%` : "", channel === "WHOLESALE" ? wholesaleNotes(v.note) : ""];
+  });
+  const margin = costed.minus(cost);
+  const pdf = await start(profile, { title: `${name} Day-End Sales`, subtitle: `${name} day-end totals for ${monthLabel(month)}`, landscape: false });
+  pdf.details([
+    ["Month", monthLabel(month)],
+    ["Days entered", String(vs.length)],
+    ["Internal", "Contains cost and margin. Not for customers."],
+  ]);
+  pdf.summary(
+    [
+      { label: `${name} sales`, value: m(sales), strong: true },
+      { label: "Cost entered", value: costed.isZero() ? "–" : m(cost) },
+      { label: "Margin", value: costed.isZero() ? "–" : m(margin), tone: "good" },
+      { label: "Margin %", value: costed.isZero() ? "–" : `${margin.div(costed).times(100).toFixed(1)}%${pending.isZero() ? "" : " (on sales with cost)"}` },
+      ...(pending.isZero() ? [] : [{ label: "Cost pending", value: m(pending), tone: "bad" as const }]),
+    ],
+    { title: "Month total" },
+  );
+  if (!pending.isZero()) pdf.paragraph("Margin incomplete", `${m(pending)} of these sales have no cost or margin entered. They are counted in sales but not in the margin.`);
+  pdf.table(
+    [
+      { label: "Date", w: 62 },
+      { label: "No.", w: 52 },
+      { label: "Group", w: 70 },
+      { label: "Sales", w: 72, align: "right" },
+      { label: "Cost", w: 66, align: "right" },
+      { label: "Margin", w: 66, align: "right" },
+      { label: "Margin %", w: 44, align: "right" },
+      { label: channel === "WHOLESALE" ? "Notes" : " ", w: channel === "WHOLESALE" ? 100 : 8 },
+    ],
+    rows,
+    { total: ["Total", "", "", m(sales), costed.isZero() ? "" : m(cost), costed.isZero() ? "" : m(margin), "", ""], empty: `No ${name.toLowerCase()} day-end totals in ${monthLabel(month)}.` },
+  );
+  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, `${name}Sales`, monthSuffix(month)) };
 }

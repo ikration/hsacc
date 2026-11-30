@@ -11,6 +11,7 @@ import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts, groupOpts } from "@/lib/options";
 import { SearchSelectField } from "@/components/search-select";
 import { ExportPdfButton } from "@/components/export-pdf-button";
+import { dayEndKind } from "@/lib/day-end";
 
 const PAGE = 50;
 
@@ -40,7 +41,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
   const [rows, count, sum, customers, groups, dayTotals, closings] = await Promise.all([
     db.voucher.findMany({
       where,
-      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 }, valueLines: { select: { narration: true, sales: true, group: { select: { name: true } } }, take: 4 } },
+      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, note: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 }, valueLines: { select: { narration: true, sales: true, group: { select: { name: true } } }, take: 4 } },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: (page - 1) * PAGE,
       take: PAGE,
@@ -73,7 +74,8 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
         actions={
           <>
             <ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "sales", from, to, ...(channel ? { channel } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(groupId ? { group: String(groupId) } : {}), ...(item ? { item } : {}), ...(q ? { q } : {}) }).toString()} />
-            <LinkButton href="/sales/day-end" kind="brand">+ Day-end retail total</LinkButton>
+            <LinkButton href="/sales/day-end" kind="brand">+ Retail day-end</LinkButton>
+            <LinkButton href="/sales/wholesale-day-end" kind="brand">+ Wholesale day-end</LinkButton>
             <LinkButton href="/sales/new?type=retail">+ Retail sale</LinkButton>
             <LinkButton href="/sales/new?type=wholesale">+ Wholesale sale</LinkButton>
           </>
@@ -144,8 +146,8 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                   <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
                     <td className="num whitespace-nowrap">{fmtDate(r.date)}</td>
                     <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/sales/${r.id}`}>{r.number}</Link></td>
-                    <td>{r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</td>
-                    <td>{r.party?.name ?? "Walk-in"}</td>
+                    <td>{r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}{dayEndKind(r.note) ? <span className="ml-1 rounded bg-tint px-1.5 py-0.5 text-[11px] font-semibold text-navy">Day total</span> : null}</td>
+                    <td>{r.party?.name ?? (dayEndKind(r.note) === "WHOLESALE" ? "All parties" : "Walk-in")}</td>
                     <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>
                     <td className="num text-right">{fmtMoney(r.amount)}</td>
                     <td className="num no-print text-right">{r.status === "ACTIVE" ? profitCell(r.id) : ""}</td>

@@ -33,12 +33,14 @@ export function matchList<T extends { name: string }>(list: T[], q: string) {
     .sort((a, b) => Number(!a.name.toLowerCase().startsWith(t)) - Number(!b.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name));
 }
 
-/** The "+ Add “…”" row shown at the end of a search list. */
-export function AddRow({ text, what, onClick }: { text: string; what: string; onClick: () => void }) {
+/** The "+ Add New …" row, always first in a search list. Typed text that isn't in the list becomes the new name. */
+export function AddRow({ text, what, onClick, exact = false }: { text: string; what: string; onClick: () => void; exact?: boolean }) {
+  const typed = !exact && text.trim() ? text.trim() : "";
+  const What = what.replace(/^./, (c) => c.toUpperCase());
   return (
     <button type="button" className="pick-row add-row" onClick={onClick}>
-      <b>+ Add {text.trim() ? `“${text.trim()}”` : `new ${what}`}</b>
-      <small>{text.trim() ? `Not in the list? Add it as a new ${what}.` : `Create a new ${what}`}</small>
+      <b>+ Add New {What}</b>
+      <small>{typed ? `Name: “${typed}”. The rest of your entry stays as it is.` : `Create a new ${what} without leaving this entry`}</small>
     </button>
   );
 }
@@ -232,6 +234,7 @@ export function GroupSheet({ open, value, onClose, onPick, allLabel }: { open: b
       <Sheet open={open} title="Choose group" onClose={onClose}>
         <input className="input search" type="search" placeholder="Search group" value={q} onChange={(e) => setQ(e.target.value)} autoFocus enterKeyHint="search" aria-label="Search group" />
         <div className="pick-list">
+          <AddRow text={q} exact={exact} what="group" onClick={() => setAdding(exact ? "" : q)} />
           {allLabel && !q.trim() && (
             <button type="button" className={"pick-row" + (!value ? " sel" : "")} onClick={() => onPick(null)}>
               <b>{allLabel}</b>
@@ -243,7 +246,6 @@ export function GroupSheet({ open, value, onClose, onPick, allLabel }: { open: b
             </button>
           ))}
           {rows.length === 0 && q.trim() && <div className="hint">No group called “{q.trim()}”.</div>}
-          {!exact && <AddRow text={q} what="group" onClick={() => setAdding(q)} />}
         </div>
       </Sheet>
       <QuickAddSheet

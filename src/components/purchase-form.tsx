@@ -160,7 +160,7 @@ export function PurchaseForm({
                 ))}
               </div>
             ) : (
-              <SearchSelect options={accounts} value={accountId} onChange={setAccountId} placeholder="Cash or bank…" ariaLabel="Paid from" add={{ kind: "account", label: "account" }} />
+              <SearchSelect options={accounts} value={accountId} onChange={setAccountId} placeholder="Cash or bank…" ariaLabel="Paid from" add={{ kind: "account", label: "payment method" }} />
             )}
           </Field>
         </div>

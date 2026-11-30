@@ -9,6 +9,11 @@ vi.mock("@/lib/auth", () => ({
     if (!signedIn) throw new Error("not signed in");
     return signedIn;
   },
+  requireEditor: async () => {
+    if (!signedIn) throw new Error("not signed in");
+    if ((signedIn as { role: string }).role === "VIEWER") throw new Error("View-only access: you can look at everything and download PDFs, but not make changes.");
+    return signedIn;
+  },
   requireOwner: async () => signedIn,
   getUser: async () => signedIn,
   createSession: async () => {},

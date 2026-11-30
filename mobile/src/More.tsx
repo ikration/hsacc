@@ -1,25 +1,34 @@
-import { useState } from "react";
-import type { Me } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { ROLE_TEXT, type Me } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { useUi } from "./ui";
 import { PartyList } from "./Parties";
+import { Reports } from "./Reports";
 
 declare const __APP_VERSION__: string;
 
 // Pages that live in the web portal; tapping opens them in the phone's browser
 const PORTAL: { path: string; label: string; icon: IconName }[] = [
   { path: "/stock", label: "Inventory", icon: "stock" },
-  { path: "/reports", label: "Reports", icon: "reports" },
+  { path: "/reports", label: "All reports (portal)", icon: "reports" },
   { path: "/accounts", label: "Cash & Bank", icon: "bank" },
   { path: "/expenses", label: "Expenses", icon: "expense" },
 ];
 
 /** More: receipts, payments, Parties with statements, the portal's other pages, the signed-in user and log out. */
-export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => void; go: Go; active: boolean }) {
+export function More({ me, onLogout, go, active, reportsSignal = 0 }: { me: Me; onLogout: () => void; go: Go; active: boolean; reportsSignal?: number }) {
   const ui = useUi();
   const [parties, setParties] = useState(false);
+  const [reports, setReports] = useState(false);
+  // "Reports & PDFs" on Home opens the reports screen straight away
+  const seen = useRef(reportsSignal);
+  useEffect(() => {
+    if (reportsSignal === seen.current) return;
+    seen.current = reportsSignal;
+    setReports(true);
+  }, [reportsSignal]);
   return (
     <>
     <div className="screen">
@@ -32,7 +41,7 @@ export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => voi
           <div style={{ minWidth: 0 }}>
             <b>{me.user.name}</b>
             <small>
-              {me.user.role === "OWNER" ? "Owner" : "Staff"} · {me.user.username} · {me.shopName}
+              {ROLE_TEXT[me.user.role] ?? me.user.role} · {me.user.username} · {me.shopName}
             </small>
           </div>
         </div>
@@ -50,6 +59,18 @@ export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => voi
             <button type="button" onClick={() => go("payment")}>
               <Icon name="payments" />
               <span className="grow">Payments</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+        </ul>
+
+        <div className="cap">Reports</div>
+        <ul className="menu">
+          <li>
+            <button type="button" onClick={() => setReports(true)}>
+              <Icon name="reports" />
+              <span className="grow">Reports &amp; PDFs</span>
+              <small className="menu-sub">Monthly sales · Download PDFs</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>
@@ -102,6 +123,7 @@ export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => voi
       </div>
     </div>
     {parties && <PartyList active={active} onClose={() => setParties(false)} />}
+    {reports && <Reports active={active} onClose={() => setReports(false)} />}
     </>
   );
 }

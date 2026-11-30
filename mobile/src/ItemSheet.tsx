@@ -158,9 +158,10 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
             <input className="input search" type="search" placeholder="Type item name or code" value={q} onChange={(e) => setQ(e.target.value)} autoFocus enterKeyHint="search" aria-label="Search item" />
           </label>
           <div className="pick-list">
+            <AddRow text={q} exact={exact} what="item" onClick={() => setAdding(exact ? "" : q)} />
             {err && <div className="error-box">{err}</div>}
             {!rows && !err && <Spinner label="Searching…" />}
-            {rows && rows.length === 0 && <Empty title="No item found" text={dq ? (groupId ? `Try fewer letters, choose All groups, or add “${q.trim()}” below.` : `Try fewer letters, or add “${q.trim()}” below.`) : "No items in this group yet."} />}
+            {rows && rows.length === 0 && <Empty title="No item found" text={dq ? (groupId ? `Try fewer letters, choose All groups, or tap “+ Add New Item” above.` : `Try fewer letters, or tap “+ Add New Item” above.`) : "No items in this group yet."} />}
             {rows?.map((it) => (
               <button type="button" key={it.id} className="pick-row" onClick={() => choose(it)}>
                 <b>{it.name}</b>
@@ -171,7 +172,6 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
               </button>
             ))}
             {rows && rows.length >= 50 && <div className="hint">Showing the first 50. Type more of the name to narrow down.</div>}
-            {rows && !exact && <AddRow text={q} what="item" onClick={() => setAdding(q)} />}
           </div>
         </>
       ) : (

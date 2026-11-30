@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Me } from "./api";
+import { api, canEdit, type Me } from "./api";
 import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
 import { PullScroll, Spinner } from "./ui";
 
-export type Go = (where: "sale" | "dayend" | "purchase" | "receipt" | "payment") => void;
+export type Go = (where: "sale" | "dayend" | "wdayend" | "purchase" | "receipt" | "payment" | "reports") => void;
 
 type Summary = {
   today: string;
@@ -25,7 +25,8 @@ type Summary = {
 
 const ACTIONS: { go: Parameters<Go>[0]; label: string; icon: IconName; c: string }[] = [
   { go: "sale", label: "Sale", icon: "sales", c: "bg-sale" },
-  { go: "dayend", label: "Day total", icon: "calendar", c: "bg-sale" },
+  { go: "dayend", label: "Retail day", icon: "calendar", c: "bg-sale" },
+  { go: "wdayend", label: "Wholesale day", icon: "calendar", c: "bg-sale" },
   { go: "purchase", label: "Purchase", icon: "purchase", c: "bg-purchase" },
   { go: "receipt", label: "Receive", icon: "arrowIn", c: "bg-in" },
   { go: "payment", label: "Pay", icon: "arrowOut", c: "bg-out" },
@@ -97,7 +98,15 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <small>{dateText(s?.today ?? me.today)}</small>
         </div>
 
-        <div className="actions">
+        {!canEdit(me) && (
+          <div className="pad" style={{ marginTop: 12 }}>
+            <button type="button" className="btn ghost block" onClick={() => go("reports")}>
+              <Icon name="reports" size={19} /> Reports &amp; PDFs
+            </button>
+            <div className="hint" style={{ marginTop: 6 }}>View-only login: you can see everything and download PDFs. Adding or changing entries is turned off.</div>
+          </div>
+        )}
+        <div className="actions" hidden={!canEdit(me)}>
           {ACTIONS.map((a) => (
             <button type="button" key={a.go} className="action" onClick={() => go(a.go)}>
               <span className={"dot " + a.c}>

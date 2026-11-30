@@ -9,6 +9,7 @@ import { getUser, type CurrentUser } from "./auth";
 import { db } from "./db";
 import { type Decimal } from "./num";
 import { partyBalances } from "./ledger";
+import { canEdit, VIEW_ONLY } from "./roles";
 
 const LOCAL_ORIGIN = /^(https?|capacitor):\/\/localhost(:\d+)?$/;
 
@@ -54,6 +55,14 @@ export function withUser<C>(fn: (req: Request, user: CurrentUser, ctx: C) => Pro
       return json(req, { error: errorText(e) }, status);
     }
   };
+}
+
+/** Like withUser, for endpoints that save something: a view-only login gets a clear refusal. */
+export function withEditor<C>(fn: (req: Request, user: CurrentUser, ctx: C) => Promise<unknown>) {
+  return withUser<C>(async (req, user, ctx) => {
+    if (!canEdit(user.role)) throw new ApiError(403, VIEW_ONLY);
+    return fn(req, user, ctx);
+  });
 }
 
 export const preflight = (req: Request) => new NextResponse(null, { status: 204, headers: corsHeaders(req.headers.get("origin")) });

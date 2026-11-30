@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, DAY_END_NOTE, type Detail, type Me, type Row, type Saved } from "./api";
+import { api, canEdit, dayEndKind, type Detail, type Me, type Row, type Saved } from "./api";
 import { dateText, money, moneyShort, qtyText } from "./format";
 import { hasDraft, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
+import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
+import { PdfActions } from "./pdf";
 import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
-export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number; dayEndSignal?: number }) {
+export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0, wholesaleDayEndSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number; dayEndSignal?: number; wholesaleDayEndSignal?: number }) {
   const ui = useUi();
   const sale = mode === "sale";
+  const editor = canEdit(me);
   const path = sale ? "/sales" : "/purchases";
-  const [view, setView] = useState<"list" | "form" | "dayend">("list");
+  const [view, setView] = useState<"list" | "form" | "dayend" | "wdayend">("list");
   const [formKey, setFormKey] = useState(0);
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
@@ -81,7 +84,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
   useEffect(() => {
     if (openSignal === lastSignal.current) return;
     lastSignal.current = openSignal;
-    if (view !== "form") openForm();
+    if (view !== "form" && editor) openForm();
     // openForm only bumps the form key; it never changes between renders in a way that matters here
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal]);
@@ -91,16 +94,34 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
   useEffect(() => {
     if (dayEndSignal === lastDay.current) return;
     lastDay.current = dayEndSignal;
-    if (view === "list") setView("dayend");
-  }, [dayEndSignal, view]);
+    if (view === "list" && editor) setView("dayend");
+  }, [dayEndSignal, view, editor]);
+  const lastWDay = useRef(wholesaleDayEndSignal);
+  useEffect(() => {
+    if (wholesaleDayEndSignal === lastWDay.current) return;
+    lastWDay.current = wholesaleDayEndSignal;
+    if (view === "list" && editor) setView("wdayend");
+  }, [wholesaleDayEndSignal, view, editor]);
 
+  if (view === "wdayend")
+    return (
+      <WholesaleDayEndForm
+        me={me}
+        active={active}
+        saved={(rows ?? []).filter((r) => dayEndKind(r.note) === "WHOLESALE" && r.status !== "Cancelled").map((r) => ({ date: r.date, number: r.number, amount: r.amount }))}
+        onDone={(s) => {
+          setView("list");
+          if (s) load();
+        }}
+      />
+    );
   if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
   if (view === "dayend")
     return (
       <DayEndForm
         me={me}
         active={active}
-        saved={(rows ?? []).filter((r) => r.note === DAY_END_NOTE && r.status !== "Cancelled").map((r) => ({ date: r.date, number: r.number, amount: r.amount }))}
+        saved={(rows ?? []).filter((r) => dayEndKind(r.note) === "RETAIL" && r.status !== "Cancelled").map((r) => ({ date: r.date, number: r.number, amount: r.amount }))}
         onDone={(s) => {
           setView("list");
           if (s) load();
@@ -118,16 +139,25 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
       </header>
       <PullScroll onRefresh={load}>
         <div className="pad top">
-          <button type="button" className="btn primary big block" onClick={openForm}>
-            {!draft && <Icon name="plus" size={22} stroke={2.2} />}
-            {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
-          </button>
-          {sale && (
-            <button type="button" className="btn big block dayend" onClick={() => setView("dayend")}>
-              <Icon name="calendar" size={21} /> Day-end retail total
-              <small>Whole day's sales in one entry</small>
+          {editor && (
+            <button type="button" className="btn primary big block" onClick={openForm}>
+              {!draft && <Icon name="plus" size={22} stroke={2.2} />}
+              {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
             </button>
           )}
+          {sale && editor && (
+            <div className="dayend-pair">
+              <button type="button" className="btn big block dayend" onClick={() => setView("dayend")}>
+                <Icon name="calendar" size={21} /> Retail day-end
+                <small>Day's counter sales</small>
+              </button>
+              <button type="button" className="btn big block dayend" onClick={() => setView("wdayend")}>
+                <Icon name="calendar" size={21} /> Wholesale day-end
+                <small>Day's wholesale sales</small>
+              </button>
+            </div>
+          )}
+          {!editor && <div className="hint">View-only login: you can open entries and download their PDFs.</div>}
           <input className="input search" type="search" placeholder={sale ? "Search invoice, party" : "Search purchase, party, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
         </div>
         {err && (
@@ -147,12 +177,12 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
             <li key={r.id}>
               <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
                 <div className="lr-top">
-                  {sale && r.note === DAY_END_NOTE ? (
+                  {sale && dayEndKind(r.note) ? (
                     <b className="lr-mid">
                       <span className="tag-day">
                         <Icon name="calendar" size={13} stroke={2.2} /> Day total
                       </span>{" "}
-                      Retail counter sales
+                      {dayEndKind(r.note) === "WHOLESALE" ? "Wholesale, all parties" : "Retail counter sales"}
                     </b>
                   ) : (
                     <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No party")}</b>
@@ -179,12 +209,12 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
           </div>
         )}
       </PullScroll>
-      <DetailSheet path={path} id={openId} sale={sale} onClose={() => setOpenId(null)} />
+      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} />
     </div>
   );
 }
 
-function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | null; sale: boolean; onClose: () => void }) {
+function DetailSheet({ path, id, sale, editor, onClose }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -203,7 +233,7 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
             <div className="dayend-card">
               <div className="de-top">
                 <span>
-                  <Icon name="calendar" size={16} stroke={2.2} /> Day-end retail total
+                  <Icon name="calendar" size={16} stroke={2.2} /> {d.dayEndKind === "WHOLESALE" ? "Wholesale day-end total" : "Retail day-end total"}
                 </span>
                 <b>{dateText(d.date)}</b>
               </div>
@@ -214,12 +244,13 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
                 </div>
                 <div className="m">
                   <small>Margin{d.marginPct != null ? ` · ${d.marginPct}%` : ""}</small>
-                  <b>{d.profit != null ? moneyShort(d.profit) : "Needs portal update"}</b>
+                  <b>{d.profit != null ? moneyShort(d.profit) : d.costPending ? "Cost pending" : "Needs portal update"}</b>
                 </div>
               </div>
               <div className="de-group">
                 {d.lines[0]?.group ? `Group ${d.lines[0].group}` : ""}
                 {d.cost != null ? `${d.lines[0]?.group ? " · " : ""}Cost ${moneyShort(d.cost)}` : ""}
+                {d.dayEndNotes ? ` · ${d.dayEndNotes}` : ""}
               </div>
             </div>
           )}
@@ -315,7 +346,7 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               </div>
             ))}
             <div className={"grand " + (d.outstanding > 0.001 ? "bad" : "")}>
-              <span>Outstanding</span>
+              <span>{d.dayEndKind === "WHOLESALE" ? "Not received with it" : "Outstanding"}</span>
               <b>{money(d.outstanding)}</b>
             </div>
             <div className="kv">
@@ -344,7 +375,8 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
             </p>
           )}
-          <p className="hint">To edit or cancel this entry, use the web portal.</p>
+          <PdfActions q={{ doc: "voucher", id: d.id }} title={`${sale ? "Invoice" : "Purchase"} ${d.number}`} />
+          <p className="hint">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
         </div>
       )}
     </Sheet>

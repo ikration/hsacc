@@ -81,6 +81,7 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
       <Sheet open={open} title={`Choose ${who}`} onClose={() => setOpen(false)}>
         <input className="input search" type="search" placeholder="Search party name, mobile or town" value={q} onChange={(e) => setQ(e.target.value)} autoFocus enterKeyHint="search" />
         <div className="pick-list">
+          <AddRow text={q} exact={exact} what={who} onClick={() => setAdding(exact ? "" : q)} />
           {none && (
             <button type="button" className={"pick-row" + (!value ? " sel" : "")} onClick={() => pick(null)}>
               <b>{none.label}</b>
@@ -89,7 +90,7 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
           )}
           {err && <div className="error-box">{err}</div>}
           {!rows && !err && <Spinner />}
-          {rows && rows.length === 0 && <Empty title={`No ${who} found`} text={dq ? `Check the spelling, or add “${q.trim()}” below.` : `Tap below to add a ${who}.`} />}
+          {rows && rows.length === 0 && <Empty title={`No ${who} found`} text={dq ? `Check the spelling, or tap “+ Add New Party” above.` : `Tap “+ Add New Party” above.`} />}
           {rows?.map((p) => (
             <button type="button" key={p.id} className={"pick-row" + (value?.id === p.id ? " sel" : "")} onClick={() => pick(p)}>
               <b>{p.name}</b>
@@ -100,7 +101,6 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
               </small>
             </button>
           ))}
-          {rows && !exact && <AddRow text={q} what={who} onClick={() => setAdding(q)} />}
         </div>
       </Sheet>
       <QuickAddSheet kind={kind === "CUSTOMER" ? "customer" : "supplier"} open={adding !== null} name={adding ?? ""} onClose={() => setAdding(null)} onDone={added} />

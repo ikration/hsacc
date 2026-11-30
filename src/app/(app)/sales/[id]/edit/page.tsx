@@ -1,4 +1,5 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { dayEndKind } from "@/lib/day-end";
 import { db } from "@/lib/db";
 import { PageHead } from "@/components/ui";
 import { SaleForm } from "@/components/sale-form";
@@ -10,6 +11,8 @@ import { D } from "@/lib/num";
 export default async function EditSale({ params }: { params: Promise<{ id: string }> }) {
   const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { lines: { orderBy: { id: "asc" } }, valueLines: { orderBy: { id: "asc" } }, payments: true } });
   if (!v || v.type !== "SALE") notFound();
+  // a wholesale day-end total is edited on its own simple screen
+  if (dayEndKind(v.note) === "WHOLESALE" && v.channel === "WHOLESALE" && v.valueLines.length === 1) redirect(`/sales/wholesale-day-end?id=${v.id}`);
   if (!v.lines.length) {
     const [groups, customers, accounts, items, narrations] = await Promise.all([
       groupOpts(),

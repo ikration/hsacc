@@ -16,9 +16,10 @@ export type SOpt = { id: number; name: string; hint?: string; disabled?: boolean
 const RoleCtx = createContext<string>("STAFF");
 export const RoleProvider = ({ role, children }: { role: string; children: ReactNode }) => <RoleCtx.Provider value={role}>{children}</RoleCtx.Provider>;
 const OWNER_ONLY: QuickKind[] = ["narration", "ledger", "category", "account"];
+export const useRole = () => useContext(RoleCtx);
 export function useCanAdd(kind: QuickKind | undefined) {
   const role = useContext(RoleCtx);
-  return !!kind && (role === "OWNER" || !OWNER_ONLY.includes(kind));
+  return !!kind && role !== "VIEWER" && (role === "OWNER" || !OWNER_ONLY.includes(kind));
 }
 
 // ---------- records added on this page ----------
@@ -120,12 +121,18 @@ export function SearchSelect({
   const listId = useId();
 
   const matches = useMemo(() => search(all, q), [all, q]);
-  const showAdd = !!add && canAdd && q.trim() !== "" && !hasExact(all, q);
+  // "+ Add New …" is always the first row (for users who may add): typed text that isn't in the list
+  // becomes the new record's name
+  const showAdd = !!add && canAdd;
+  const typedNew = q.trim() !== "" && !hasExact(all, q);
   const showEmpty = emptyLabel !== undefined && q.trim() === "";
-  // rows: [empty?] [matches…] [add?]
+  // rows: [add?] [empty?] [matches…]
   type Row = { t: "empty" } | { t: "opt"; o: SOpt } | { t: "add" };
-  const rows: Row[] = [...(showEmpty ? [{ t: "empty" } as Row] : []), ...matches.map((o) => ({ t: "opt", o }) as Row), ...(showAdd ? [{ t: "add" } as Row] : [])];
+  const rows: Row[] = [...(showAdd ? [{ t: "add" } as Row] : []), ...(showEmpty ? [{ t: "empty" } as Row] : []), ...matches.map((o) => ({ t: "opt", o }) as Row)];
+  // the keyboard starts on the first real choice, so Enter after typing still picks the best match
+  const firstHi = showAdd && rows.length > 1 ? 1 : 0;
   const total = all.length;
+  const addWhat = add?.label ? add.label.replace(/^./, (c) => c.toUpperCase()) : "";
 
   useEffect(() => {
     // keep the highlighted row in view while using the arrow keys
@@ -135,7 +142,7 @@ export function SearchSelect({
   function choose(r: Row | undefined) {
     if (!r) return;
     if (r.t === "add") {
-      setAdding(q.trim());
+      setAdding(typedNew ? q.trim() : "");
       setOpen(false);
       return;
     }
@@ -165,7 +172,7 @@ export function SearchSelect({
         onFocus={(e) => {
           setOpen(true);
           setQ("");
-          setHi(0);
+          setHi(showAdd ? (emptyLabel !== undefined || all.length ? 1 : 0) : 0);
           e.currentTarget.select();
         }}
         onMouseDown={(e) => document.activeElement === e.currentTarget && !open && setOpen(true)}
@@ -173,14 +180,14 @@ export function SearchSelect({
         onChange={(e) => {
           setQ(e.target.value);
           setOpen(true);
-          setHi(0);
+          setHi(showAdd && search(all, e.target.value).length ? 1 : 0);
         }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") (e.preventDefault(), setOpen(true), setHi((h) => Math.min(h + 1, rows.length - 1)));
           else if (e.key === "ArrowUp") (e.preventDefault(), setHi((h) => Math.max(h - 1, 0)));
           else if (e.key === "Enter" && open) {
             e.preventDefault();
-            choose(rows[hi] ?? (showAdd ? { t: "add" } : undefined));
+            choose(rows[hi] ?? rows[firstHi]);
           } else if (e.key === "Escape") setOpen(false);
           else if (e.key === "Tab" && open && q.trim() && matches.length === 1) choose({ t: "opt", o: matches[0] });
         }}
@@ -189,7 +196,7 @@ export function SearchSelect({
       <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-mute">▾</span>
       {open && (
         <ul ref={listRef} id={listId} role="listbox" className="absolute z-30 mt-1 max-h-72 w-full min-w-56 overflow-auto rounded-xl border border-line bg-white p-1 shadow-[0_8px_24px_rgba(16,24,40,.12)]">
-          {rows.length === 0 && <li className="px-3 py-2 text-sm text-mute">{q.trim() ? "Nothing found." : "The list is empty."}</li>}
+          {rows.filter((r) => r.t !== "add").length === 0 && <li className="px-3 py-2 text-sm text-mute">{q.trim() ? "Nothing found." : "The list is empty."}</li>}
           {rows.map((r, i) => (
             <li
               key={r.t === "opt" ? r.o.id : r.t}
@@ -198,7 +205,7 @@ export function SearchSelect({
               aria-selected={r.t === "opt" ? r.o.id === value : r.t === "empty" ? value === "" : false}
               onMouseDown={(e) => (e.preventDefault(), choose(r))}
               onMouseEnter={() => setHi(i)}
-              className={`flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${i === hi ? "bg-tint" : ""} ${r.t === "opt" && r.o.disabled ? "cursor-not-allowed opacity-50" : ""} ${r.t === "add" ? "mt-1 font-semibold text-navy" : ""}`}
+              className={`flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${i === hi ? "bg-tint" : ""} ${r.t === "opt" && r.o.disabled ? "cursor-not-allowed opacity-50" : ""} ${r.t === "add" ? "mb-1 border-b border-line font-semibold text-navy" : ""}`}
             >
               {r.t === "empty" && <span className="text-mute">{emptyLabel}</span>}
               {r.t === "opt" && (
@@ -207,11 +214,15 @@ export function SearchSelect({
                   {r.o.hint && <span className="shrink-0 text-xs text-mute">{r.o.hint}</span>}
                 </>
               )}
-              {r.t === "add" && <span>+ Add &ldquo;{q.trim()}&rdquo;{add?.label ? ` as a new ${add.label}` : ""}</span>}
+              {r.t === "add" && (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span aria-hidden className="text-base leading-none">+</span>
+                  <span className="truncate">Add New {addWhat}{typedNew ? <>: &ldquo;{q.trim()}&rdquo;</> : null}</span>
+                </span>
+              )}
             </li>
           ))}
           {!q && total > matches.length && <li className="px-3 py-1.5 text-xs text-mute">Type to search all {total}…</li>}
-          {!q && add && canAdd && <li className="px-3 py-1.5 text-xs text-mute">Not in the list? Type its name to add it.</li>}
         </ul>
       )}
       {adding !== null && add && (

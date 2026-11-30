@@ -32,7 +32,7 @@ export default async function Settings() {
         </Card>
         <Card>
           <h2 className="mb-1 font-semibold">Users</h2>
-          <p className="mb-3 text-sm text-mute">Staff can enter purchases, payments, expenses and close days. Only owners can cancel entries, reopen days, enter opening stock and change settings.</p>
+          <p className="mb-3 text-sm text-mute"><b>Admin</b> (owner): full access, including cancelling entries, reopening days, opening stock, settings and users. <b>Editor</b> (staff): enters and edits sales, purchases, payments, receipts, expenses and parties, and closes days. <b>Viewer</b>: read only. Sees the dashboard, every list, report and statement and downloads PDFs, but can&apos;t add, edit or delete anything (also refused by the server and the app).</p>
           <div className="space-y-3">{users.map((u) => <UserForm key={u.id} u={{ id: u.id, name: u.name, username: u.username, role: u.role, active: u.active }} />)}<UserForm /></div>
         </Card>
         <Card>

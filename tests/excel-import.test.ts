@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 const currentUser = { id: 1, name: "Owner", username: "owner", role: "OWNER" as const };
 vi.mock("@/lib/auth", () => ({
   requireUser: async () => currentUser,
+  requireEditor: async () => {
+    if (currentUser && (currentUser as { role: string }).role === "VIEWER") throw new Error("View-only access: you can look at everything and download PDFs, but not make changes.");
+    return currentUser;
+  },
   requireOwner: async () => currentUser,
   getUser: async () => currentUser,
   createSession: async () => {},

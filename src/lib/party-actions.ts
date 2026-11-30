@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { requireUser, requireOwner } from "./auth";
+import { requireEditor, requireOwner } from "./auth";
 import { audit } from "./audit";
 import { D, money } from "./num";
 import { cleanName } from "./quick-add";
@@ -48,7 +48,7 @@ const partyS = z.object({
 export async function saveParty(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = partyS.parse(Object.fromEntries(fd));
     const name = cleanName(d.name);
     const ob = money(D(d.openingBalance).times(d.openingSide === "WE_OWE" ? -1 : 1));

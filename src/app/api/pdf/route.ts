@@ -5,8 +5,11 @@
 //   /api/pdf?doc=stock&date=&group=&…  /api/pdf?doc=product&id=   stock report, item stock movement
 //   /api/pdf?doc=parties&show=&q=   /api/pdf?doc=statement&party=&from=&to=&kind=   party balances, party statement
 //   /api/pdf?doc=accounts   /api/pdf?doc=book&account=&from=&to=       cash & bank
+//   /api/pdf?doc=salesmonthly&month=2026-11&months=12   monthly sales & margin (retail + wholesale)
+//   /api/pdf?doc=dayend&channel=RETAIL|WHOLESALE&month=2026-11   day-end totals of a month
 import { getUser } from "@/lib/auth";
 import * as P from "@/lib/pdf/documents";
+import { makePdf } from "@/lib/pdf/make";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,24 +17,9 @@ export const runtime = "nodejs";
 export async function GET(req: Request) {
   if (!(await getUser())) return new Response("Please log in", { status: 401 });
   const sp = Object.fromEntries(new URL(req.url).searchParams);
-  const id = Number(sp.id) || 0;
   try {
-    let r: P.PdfResult;
-    switch (sp.doc) {
-      case "voucher": r = await P.voucherPdf(id); break;
-      case "sales": r = await P.salesListPdf(sp); break;
-      case "purchases": r = await P.purchasesListPdf(sp); break;
-      case "money": r = await P.moneyListPdf(sp); break;
-      case "expenses": r = await P.expensesListPdf(sp); break;
-      case "stock": r = await P.stockPdf(sp); break;
-      case "product": r = await P.productMovementPdf(id, sp); break;
-      case "parties": r = await P.partiesPdf(sp); break;
-      case "statement": r = await P.statementPdf(Number(sp.party) || id, sp); break;
-      case "accounts": r = await P.accountsPdf(); break;
-      case "book": r = await P.accountBookPdf(Number(sp.account) || id, sp); break;
-      case "report": r = await P.reportPdf(sp); break;
-      default: return new Response("Unknown document", { status: 400 });
-    }
+    const r = await makePdf(sp);
+    if (!r) return new Response("Unknown document", { status: 400 });
     return new Response(Buffer.from(r.bytes), {
       headers: {
         "Content-Type": "application/pdf",

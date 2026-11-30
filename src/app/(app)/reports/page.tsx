@@ -13,6 +13,8 @@ import { db } from "@/lib/db";
 import { inputCls } from "@/components/ui";
 import type { Period } from "@/lib/group-reports";
 import { SearchSelectField } from "@/components/search-select";
+import { MonthlySalesView } from "@/components/monthly-sales-view";
+import { isMonthStr, parseMonths } from "@/lib/monthly-sales";
 
 
 function cell(c: Col, v: unknown) {
@@ -24,9 +26,30 @@ function cell(c: Col, v: unknown) {
   return String(v);
 }
 
+function ReportTabs({ tab }: { tab: string }) {
+  return (
+    <nav className="no-print -mx-4 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
+      {Object.entries(REPORTS).map(([k, label]) => (
+        <Link key={k} href={`/reports?tab=${k}`} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white text-ink hover:bg-bg"}`}>{label}</Link>
+      ))}
+    </nav>
+  );
+}
+
 export default async function Reports({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
   const tab = sp.tab && sp.tab in REPORTS ? sp.tab : "groups";
+  if (tab === "salesmonthly") {
+    // month selector only, no day dates
+    const month = isMonthStr(sp.month) ? sp.month : todayStr().slice(0, 7);
+    return (
+      <>
+        <PageHead title="Reports" sub="Monthly Sales & Margin Report: retail and wholesale, month by month" />
+        <ReportTabs tab={tab} />
+        <MonthlySalesView month={month} months={parseMonths(sp.months)} />
+      </>
+    );
+  }
   const defFrom = tab === "monthly" ? todayStr().slice(0, 4) + "-01-01" : monthStart(todayStr());
   const from = isDateStr(sp.from) ? sp.from : defFrom;
   const to = isDateStr(sp.to) ? sp.to : todayStr();
@@ -66,11 +89,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   return (
     <>
       <PageHead title="Reports" actions={<><ExportPdfButton href={`/api/pdf?doc=report&report=${tab}&${exportQs}`} /><LinkButton href={`/api/export?report=${tab}&${exportQs}`}>Excel</LinkButton><PrintButton /></>} />
-      <nav className="no-print -mx-4 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0">
-        {Object.entries(REPORTS).map(([k, label]) => (
-          <Link key={k} href={`/reports?tab=${k}`} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap ${k === tab ? "border-navy bg-navy text-white" : "border-line bg-white text-ink hover:bg-bg"}`}>{label}</Link>
-        ))}
-      </nav>
+      <ReportTabs tab={tab} />
       {tab === "groups" && (
         <div className="no-print -mx-4 mb-3 flex gap-3 overflow-x-auto px-4 text-[13px] font-medium whitespace-nowrap md:mx-0 md:px-0">
           <Link className="text-navy" href={qs({ from: today, to: today, period: undefined })}>Today</Link>

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logoutAction } from "@/lib/actions";
 import { RoleProvider } from "./search-select";
+import { ROLE_SHORT, type Role } from "@/lib/roles";
 import { Icon, type IconName } from "./icons";
 
 type NavItem = { href: string; label: string; icon: IconName; match: string[] };
@@ -55,13 +56,17 @@ const TABS: NavItem[] = [
 
 const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
   { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
-  { href: "/sales/day-end", label: "Day-end total", icon: "closing", c: "text-sale bg-blue-50" },
+  { href: "/sales/day-end", label: "Retail day-end", icon: "closing", c: "text-sale bg-blue-50" },
   { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
+  { href: "/sales/wholesale-day-end", label: "Wholesale day-end", icon: "closing", c: "text-sale bg-blue-50" },
   { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
   { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },
   { href: "/money/new?type=PAYMENT", label: "Payment", icon: "arrowOut", c: "text-bad bg-orange-50" },
   { href: "/expenses/new", label: "Expense", icon: "expense", c: "text-bad bg-orange-50" },
 ];
+
+/** Entry screens a view-only login can't open. */
+const VIEWER_BLOCKED = [/\/(new|edit)$/, /^\/sales\/(wholesale-)?day-end/, /^\/stock\/(count|import|unassigned)/, /^\/closing\/\d/, /^\/parties\/duplicates/];
 
 const MORE_LINKS: NavItem[] = [
   { href: "/receipts", label: "Receipts", icon: "receipt", match: ["/receipts"] },
@@ -84,6 +89,10 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
     return pick;
   };
   const owner = user.role === "OWNER";
+  const viewer = user.role === "VIEWER";
+  const roleText = ROLE_SHORT[user.role as Role] ?? user.role;
+  // a view-only login can open every list, report and PDF, but not the entry screens
+  const blocked = viewer && VIEWER_BLOCKED.some((r) => r.test(path));
   const allDesk = [...MENU.flatMap((g) => g.items), ...(owner ? OWNER : [])];
   const deskActive = best(allDesk);
   const tabActive = best(TABS);
@@ -92,7 +101,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
 
   return (
     <RoleProvider role={user.role}>
-      <div className="min-h-screen md:grid md:grid-cols-[232px_minmax(0,1fr)]">
+      <div data-viewer={viewer ? "" : undefined} className="min-h-screen md:grid md:grid-cols-[232px_minmax(0,1fr)]">
         {/* ---------- desktop side menu ---------- */}
         <aside className="no-print sticky top-0 hidden h-screen flex-col overflow-y-auto border-r border-line bg-white px-3 py-4 md:flex">
           <Link prefetch={false} href="/" className="mb-5 block px-2">
@@ -120,7 +129,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-tint text-sm font-semibold text-navy">{user.name.slice(0, 1).toUpperCase()}</span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{user.name}</div>
-              <div className="text-xs text-mute">{owner ? "Owner" : "Staff"}</div>
+              <div className="text-xs text-mute">{roleText}</div>
             </div>
             <form action={logoutAction}>
               <button title="Log out" aria-label="Log out" className="flex size-9 items-center justify-center rounded-lg text-mute hover:bg-bg hover:text-ink">
@@ -142,7 +151,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
               <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-7 w-auto" priority />
             </Link>
           </div>
-          {!entry && (
+          {!entry && !viewer && (
             <button onClick={() => setSheet("add")} className="flex h-9 items-center gap-1 rounded-full bg-navy pr-3.5 pl-2.5 text-sm font-semibold text-white">
               <Icon name="plus" className="size-[18px]" strokeWidth={2.2} />
               New
@@ -158,7 +167,16 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
                 Back
               </button>
             )}
-            {children}
+            {viewer && !blocked && <div className="no-print mb-3 rounded-lg border border-line bg-bg px-3 py-1.5 text-[12.5px] text-mute">View-only access: you can see everything and download PDFs. Changes are turned off.</div>}
+            {blocked ? (
+              <div className="mx-auto mt-10 max-w-md rounded-2xl border border-line bg-white p-6 text-center">
+                <div className="text-lg font-semibold">View-only access</div>
+                <p className="mt-2 text-sm text-mute">Your login can view records, reports and PDFs, but can&apos;t add or change entries. Ask the owner if you need to make changes.</p>
+                <Link href="/" className="mt-4 inline-block font-semibold text-navy">Go to Home</Link>
+              </div>
+            ) : (
+              children
+            )}
           </div>
         </main>
 
@@ -182,8 +200,8 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
             <div className="hs-sheet pb-safe absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-2xl bg-white" onClick={(e) => e.stopPropagation()}>
               <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-line" />
               <div className="px-4 pt-3 pb-20">
-                <div className="mb-3 text-[13px] font-semibold text-mute">New entry</div>
-                <div className="grid grid-cols-3 gap-2">
+                {!viewer && <div className="mb-3 text-[13px] font-semibold text-mute">New entry</div>}
+                <div className={`grid grid-cols-3 gap-2 ${viewer ? "hidden" : ""}`}>
                   {QUICK.map((q) => (
                     <Link prefetch={false} key={q.href} href={q.href} onClick={() => setSheet(null)} className="flex flex-col items-center gap-1.5 rounded-xl border border-line py-3 text-[13px] font-medium active:bg-bg">
                       <span className={`flex size-9 items-center justify-center rounded-full ${q.c}`}>
@@ -209,7 +227,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
                       <span className="flex size-9 items-center justify-center rounded-full bg-white text-sm font-semibold text-navy">{user.name.slice(0, 1).toUpperCase()}</span>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-semibold">{user.name}</div>
-                        <div className="text-xs text-mute">{owner ? "Owner" : "Staff"}</div>
+                        <div className="text-xs text-mute">{roleText}</div>
                       </div>
                       <form action={logoutAction}>
                         <button className="min-h-9 rounded-lg border border-line bg-white px-3 text-sm font-semibold">Log out</button>
