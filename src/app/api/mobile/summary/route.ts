@@ -39,7 +39,7 @@ export const GET = withUser(async () => {
   const { receive: toReceive, pay: toPay } = partyTotalsOf(parties);
   return {
     today,
-    sales: { total: num(sales.total), retail: num(sales.retail), wholesale: num(sales.wholesale), profit: num(sales.profit), cash: num(sales.cash), bank: num(sales.bank), credit: num(sales.credit.plus(sales.unlinked)) },
+    sales: { total: num(sales.total), retail: num(sales.retail), wholesale: num(sales.wholesale), profit: num(sales.profit), costedSales: num(sales.costedSales), pendingSales: num(sales.pendingSales), cash: num(sales.cash), bank: num(sales.bank), credit: num(sales.credit.plus(sales.unlinked)) },
     moneyIn: num(sales.cash.plus(sales.bank).plus(receipts)),
     moneyOut: num(supplierPaid.plus(expenses)),
     receipts: num(receipts),

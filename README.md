@@ -45,6 +45,19 @@ Sales are recorded by value, the way the shop works: no need to list every walk-
 - A value-based sale takes its cost off its group's stock value (Stock shows items value, value-based sales cost and the group's stock value).
 - **Group stock count** (Stock → Group stock count): enter a group's counted stock value on a date; from then on that group's value starts from the count ("Counted" instead of "Estimated").
 
+## Cost & margin on sales (manual)
+
+Purchases aren't complete enough to work out profit, so the cost is typed when the sale is recorded. It is always optional.
+
+- Every sale line (portal retail / wholesale by value, item-wise, and the Android app's items) has a folded **Cost & Margin (optional)** section: Cost price, Profit and Margin %. Type any one; the other two fill in. With a quantity, cost and profit are per unit (or tap Line total). The section stays open for the next lines once opened.
+- Line sales = qty × selling price; line cost = qty × cost price; profit = sales − cost; margin % = profit ÷ sales × 100.
+- A line without a cost is **Cost pending**: never taken as zero cost, never shown as 100% profit. Cost, profit and margin % everywhere are worked out on the sales with a cost entered only, and pending sales are shown apart ("Profit incomplete").
+- The bottom of the sale form shows Total sales, Total cost (entered), Total profit and Profit margin, plus what is pending. The sale page shows the same; edit the sale to add a cost later.
+- **Reports → Sales profit**: Total sales, Total cost entered, Gross profit, Gross profit margin %, Sales with cost entered, Sales pending cost entry; Sales-wise, Item-wise or Party-wise, filtered by dates, retail/wholesale, party, item and cost status (entered / pending). Screen, PDF (marked internal) and Excel.
+- **Dashboard → Sales margin**: revenue, cost entered, gross profit, margin %, cost-pending sales, a sales vs cost vs profit chart, and a warning when the profit is incomplete.
+- Invoices and receipts (PDF and print) never show cost, profit or margin.
+- Data: `SaleValueLine.costEntered` and `VoucherLine.enteredCost` (migration `20261130150000_manual_sale_cost`, additive). Old value lines saved without a margin (cost = sales) are marked Cost pending; old item-wise sales are Cost pending (the stock average cost is still used for stock value, not for profit). Stock, cash, bank, party balances, receipts and payments are unchanged. Calculations: `src/lib/margin.ts` (copied to `mobile/src/margin.ts`), reports: `src/lib/sale-profit.ts`.
+
 ## Daily report
 
 Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.

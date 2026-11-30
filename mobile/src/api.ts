@@ -93,6 +93,9 @@ export type Detail = {
   cost?: number | null;
   profit?: number | null;
   marginPct?: number | null;
+  /** some lines have no cost entered (Cost pending); cost / profit / margin are for the others */
+  costPending?: boolean;
+  pendingSales?: number;
   dayEnd?: boolean;
   lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null }[];
   payments: { account: string; amount: number }[];

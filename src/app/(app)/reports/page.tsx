@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { buildReport, REPORTS, PARTY_REPORTS, type Col } from "@/lib/reports";
+import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col } from "@/lib/reports";
+import { COST_FILTERS, parseCostFilter } from "@/lib/sale-profit";
 import { LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
 import { partyOpts } from "@/lib/options";
 import { PageHead, LinkButton, Table, Empty } from "@/components/ui";
@@ -34,27 +35,31 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const channel = sp.channel === "RETAIL" || sp.channel === "WHOLESALE" ? sp.channel : undefined;
   const period: Period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const usesGroup = tab === "groups" || tab === "products" || tab === "stock" || tab === "register";
-  const usesChannel = tab === "groups" || tab === "register";
+  const usesChannel = tab === "groups" || tab === "register" || tab === "profit";
+  const profitTab = tab === "profit";
+  const by = profitTab ? parseProfitView(sp.by) : undefined;
+  const itemQ = profitTab ? sp.itemq?.trim().slice(0, 60) || undefined : undefined;
+  const cost = profitTab ? parseCostFilter(sp.cost) : undefined;
   const usesSearch = PARTY_REPORTS.includes(tab);
   const q = usesSearch ? sp.q?.trim() || undefined : undefined;
-  const party = tab === "ledger" ? Number(sp.party) || undefined : undefined;
+  const party = tab === "ledger" || profitTab ? Number(sp.party) || undefined : undefined;
   const kind = tab === "ledger" && sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined;
   const [groups, items, parties] = await Promise.all([
     usesGroup ? db.productGroup.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
     // only the chosen group's items, never the full list
     tab === "groups" && group ? db.product.findMany({ where: { groupId: group }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
-    tab === "ledger" ? partyOpts("ANY", party) : [],
+    tab === "ledger" || profitTab ? partyOpts("ANY", party) : [],
   ]);
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind });
+    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind, by, itemQ, cost });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, by: by === "sale" ? undefined : by, itemq: itemQ, cost, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -118,6 +123,27 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 </label>
               </>
             )}
+            {profitTab && (
+              <>
+                <label className="flex flex-col text-[13px] text-mute">View
+                  <select name="by" defaultValue={by} className={`${inputCls} mt-1 w-36!`}>
+                    {Object.entries(PROFIT_VIEWS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                  </select>
+                </label>
+                <label className="flex flex-col text-[13px] text-mute">Party
+                  <SearchSelectField name="party" defaultValue={party ?? null} options={parties} emptyLabel="All parties" placeholder="All parties" className="mt-1 w-52" ariaLabel="Party" />
+                </label>
+                <label className="flex flex-col text-[13px] text-mute">Item
+                  <input name="itemq" defaultValue={itemQ} placeholder="Item name" className={`${inputCls} mt-1 w-40!`} />
+                </label>
+                <label className="flex flex-col text-[13px] text-mute">Cost
+                  <select name="cost" defaultValue={cost ?? ""} className={`${inputCls} mt-1 w-36!`}>
+                    <option value="">All sales</option>
+                    {Object.entries(COST_FILTERS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
             {usesSearch && (
               <label className="flex flex-col text-[13px] text-mute">Search
                 <input name="q" defaultValue={q} placeholder="Party name or mobile" className={`${inputCls} mt-1 w-48!`} />
@@ -145,6 +171,24 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       {error && <Empty>{error}</Empty>}
       {tab === "ledger" && !party && <Empty>Choose a party above to see its combined ledger: sales, purchases, receipts and payments with a running balance.</Empty>}
       {(tab === "outstanding" || tab === "receivable" || tab === "payable") && <p className="no-print mb-2 text-[13px] text-mute">Balances as at the &quot;To&quot; date. To receive and To pay are shown separately for each party.</p>}
+      {profitTab && (
+        <nav className="no-print mb-3 inline-flex rounded-[10px] bg-[#eef0f3] p-1 text-[13px]" aria-label="View">
+          {Object.entries(PROFIT_VIEWS).map(([k, l]) => (
+            <Link key={k} href={qs({ by: k === "sale" ? undefined : k })} className={`rounded-lg px-3 py-1.5 font-medium ${by === k ? "bg-white text-ink shadow-[0_1px_2px_rgba(16,24,40,.12)]" : "text-mute hover:text-ink"}`}>{l}</Link>
+          ))}
+        </nav>
+      )}
+      {rep.summary && (
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {rep.summary.map((x) => (
+            <div key={x.label} className={`rounded-xl border p-3 ${x.tone === "warn" ? "border-amber-200 bg-amber-50" : "border-line bg-white"}`}>
+              <div className="text-[12px] text-mute">{x.label}</div>
+              <div className={`num text-[15px] font-semibold ${x.tone === "good" ? "text-good" : x.tone === "bad" ? "text-bad" : x.tone === "warn" ? "text-amber-800" : ""}`}>{x.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {rep.note && <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">{rep.note}</div>}
       <h2 className="mb-2 font-semibold">{rep.title}</h2>
       {error || (tab === "ledger" && !party) ? null : rep.rows.length === 0 ? <Empty>No records available for this period yet. Add sales or purchases and they will show here.</Empty> : (
         <Table
@@ -152,10 +196,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{profitTab && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}
+      {profitTab && <p className="mt-2 text-sm text-mute">Cost and profit come from the cost price or margin typed when the sale was recorded. Sales without one are Cost pending: they count in sales but not in cost, profit or margin %. Edit a sale to add its cost.</p>}
+      {tab === "products" && <p className="mt-2 text-sm text-mute">This report uses the weighted average purchase cost from stock. For profit from the cost typed at each sale, see <Link className="text-navy underline" href="/reports?tab=profit">Sales profit</Link>.</p>}
       {tab === "stock" && <p className="mt-2 text-sm text-mute">Stock is valued at weighted average purchase cost, as at the &quot;To&quot; date.</p>}
     </>
   );

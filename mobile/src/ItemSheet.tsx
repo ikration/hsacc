@@ -4,8 +4,11 @@ import { AddRow, GroupSheet, itemFromRec, nameKey, QuickAddSheet, useGroups, typ
 import { money, parseNum, qtyText, round2 } from "./format";
 import { Empty, NumInput, Sheet, Spinner, useDebounced } from "./ui";
 import { Icon } from "./icons";
+import { CostMargin } from "./CostMargin";
+import { costInputFrom, EMPTY_COST, type CostInput } from "./margin";
 
-export type Line = { key: string; productId: number; name: string; groupId: number; group: string; unit: string; stock: number; qty: number; rate: number };
+/** ci: optional Cost & Margin of a sale item (missing on drafts from older versions = Cost pending). */
+export type Line = { key: string; productId: number; name: string; groupId: number; group: string; unit: string; stock: number; qty: number; rate: number; ci?: CostInput };
 
 const cache = new Map<string, Item[]>();
 
@@ -25,6 +28,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
   const [item, setItem] = useState<Item | null>(null);
   const [qty, setQty] = useState("");
   const [rate, setRate] = useState("");
+  const [ci, setCi] = useState<CostInput>(EMPTY_COST);
   const seq = useRef(0);
   const rateRef = useRef<HTMLInputElement>(null);
   const [addedCount, setAddedCount] = useState(0);
@@ -41,12 +45,14 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
       setGroupId(edit.groupId);
       setQty(qtyText(edit.qty));
       setRate(String(edit.rate));
+      setCi(edit.ci ?? costInputFrom(null, edit.qty));
     } else {
       setItem(null);
       setGroupId(0);
       pickedGroup.current = 0;
       setQty("");
       setRate("");
+      setCi(EMPTY_COST);
     }
   }, [open, edit]);
 
@@ -70,6 +76,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
     setGroupId(it.groupId);
     setQty("");
     setRate(it.lastRate > 0 ? String(it.lastRate) : "");
+    setCi(EMPTY_COST);
   };
 
   /** After "+ Add": choose the new item (or the existing one picked from "similar names"). */
@@ -95,7 +102,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
   /** more: keep the sheet open on the item list for the next item (keeps the chosen group). */
   const save = (more = false) => {
     if (!item || !valid) return;
-    onSave({ key: edit?.key ?? `${item.id}-${Date.now()}`, productId: item.id, name: item.name, groupId: item.groupId, group: item.group, unit: item.unit, stock: item.stock, qty: nQty, rate: nRate }, more && !edit);
+    onSave({ key: edit?.key ?? `${item.id}-${Date.now()}`, productId: item.id, name: item.name, groupId: item.groupId, group: item.group, unit: item.unit, stock: item.stock, qty: nQty, rate: nRate, ...(mode === "sale" ? { ci } : {}) }, more && !edit);
     if (more && !edit) {
       setAddedCount((n) => n + 1);
       setItem(null);
@@ -103,6 +110,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
       setQ("");
       setQty("");
       setRate("");
+      setCi(EMPTY_COST);
     }
   };
 
@@ -202,6 +210,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
               {Number.isFinite(nQty) && nQty > 0 ? qtyText(nQty) : 0} × {money(Number.isFinite(nRate) ? nRate : 0)}
             </small>
           </div>
+          {mode === "sale" && <CostMargin sales={total} qty={Number.isFinite(nQty) && nQty > 0 ? nQty : null} unit={item.unit} value={ci} onChange={setCi} />}
         </>
       )}
     </Sheet>

@@ -6,6 +6,8 @@ import { PartyPicker } from "./PartyPicker";
 import { AccountChips } from "./AccountChips";
 import { NumInput, useBack, useUi } from "./ui";
 import { Icon } from "./icons";
+import { CostTag, ProfitSummary } from "./CostMargin";
+import { lineCost, saleTotals } from "./margin";
 
 type Draft = {
   clientKey: string;
@@ -80,6 +82,10 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
   const paidMode = d.paidMode ?? "part";
   const paidN = paidMode === "full" ? Math.max(0, total) : paidMode === "none" ? 0 : parseNum(d.paid) || 0;
   const outstanding = round2(total - paidN);
+  // Cost & Margin (optional): cost of each item from what was typed; null = Cost pending, never zero
+  const costOf = (l: Line) => (l.ci ? lineCost(round2(l.qty * l.rate), l.qty, l.ci) : null);
+  const share = subtotal > 0 ? total / subtotal : 1;
+  const totals = sale ? saleTotals(d.lines.map((l) => ({ sales: round2(round2(l.qty * l.rate) * share), cost: costOf(l) }))) : null;
 
   const cancel = async () => {
     if (saving) return;
@@ -108,6 +114,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     else if (discount < 0 || discount > subtotal) problem = "Discount can't be more than the subtotal.";
     else if (paidN > total + 0.001) problem = `${sale ? "Amount received" : "Amount paid"} can't be more than the total.`;
     else if (paidN > 0 && !d.accountId) problem = "Choose the payment method.";
+    else if (sale && d.lines.some((l) => (costOf(l) ?? 0) < 0)) problem = "An item's cost is below zero. Check its margin.";
     else if (outstanding > 0.001 && !d.party) problem = sale ? `${money(outstanding)} is unpaid. Choose the party to put it on their account, or enter the full amount received.` : `${money(outstanding)} is unpaid. Choose the party, or enter the full amount paid.`;
     if (problem) {
       setError(problem);
@@ -118,7 +125,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     setError("");
     try {
       const body = sale
-        ? { clientKey: d.clientKey, date: d.date, channel: d.channel, partyId: d.party?.id ?? null, mobile: d.mobile.trim() || null, note: d.note.trim() || null, discount, received: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) }
+        ? { clientKey: d.clientKey, date: d.date, channel: d.channel, partyId: d.party?.id ?? null, mobile: d.mobile.trim() || null, note: d.note.trim() || null, discount, received: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, cost: costOf(l) })) }
         : { clientKey: d.clientKey, date: d.date, partyId: d.party?.id ?? null, billNo: d.billNo.trim() || null, note: d.note.trim() || null, paid: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) };
       const saved = await api<Saved>(sale ? "/sales" : "/purchases", { method: "POST", body, timeoutMs: 45000 });
       localStorage.removeItem(draftKey(mode));
@@ -191,6 +198,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
                 <small>
                   {l.group} · {qtyText(l.qty)} {l.unit} × {money(l.rate)}
                 </small>
+                {sale && <CostTag sales={round2(l.qty * l.rate)} cost={costOf(l)} />}
               </button>
               <div className="line-amt">{money(round2(l.qty * l.rate))}</div>
               <button type="button" className="icon-btn del" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l)}>
@@ -261,6 +269,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             <b>{money(outstanding)}</b>
           </div>
         </div>
+        {totals && <ProfitSummary t={totals} />}
         <div className="form-card" style={{ marginTop: 16 }}>
         {sale && (
           <label className="field">

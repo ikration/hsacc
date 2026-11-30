@@ -449,7 +449,17 @@ const saleS = z.object({
   note: optStr,
   discount: amountS.optional().default(0),
   lines: z
-    .array(z.object({ productId: idS, groupId: optId.optional(), qty: qtyS.positive("Quantity must be more than zero"), rate: z.coerce.number().finite().nonnegative().nullable().optional(), amount: amountS }))
+    .array(
+      z.object({
+        productId: idS,
+        groupId: optId.optional(),
+        qty: qtyS.positive("Quantity must be more than zero"),
+        rate: z.coerce.number().finite().nonnegative().nullable().optional(),
+        amount: amountS,
+        // cost of the whole line typed at the sale (qty × cost price); null or left out = Cost pending
+        cost: z.preprocess((v) => (v === "" || v === undefined ? null : v), amountS.nullable()).optional(),
+      }),
+    )
     .min(1, "Add at least one item"),
   payments: z.array(z.object({ accountId: idS, amount: amountS })).default([]),
 });
@@ -486,7 +496,7 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
     await ensureStock();
     const groupIds = await classify(db, d.lines);
     const net = allocateDiscount(d.lines.map((l) => D(l.amount)), discount);
-    const lines = d.lines.map((l, i) => ({ productId: l.productId, groupId: groupIds[i], qty: String(l.qty), rate: l.rate != null ? String(l.rate) : null, amount: net[i].toString() }));
+    const lines = d.lines.map((l, i) => ({ productId: l.productId, groupId: groupIds[i], qty: String(l.qty), rate: l.rate != null ? String(l.rate) : null, amount: net[i].toString(), enteredCost: l.cost != null ? money(D(l.cost)).toString() : null }));
     const payments = pays.map((p) => ({ accountId: p.accountId, amount: money(D(p.amount)).toString() }));
     const data = {
       type: "SALE" as VoucherType,
@@ -546,7 +556,8 @@ const valueSaleS = z.object({
         unit: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? null : v), z.string().trim().max(20).nullable()).optional(),
         rate: z.preprocess((v) => (v === "" || v === null || v === undefined ? null : v), amountS.nullable()).optional(),
         sales: posAmountS,
-        cost: amountS,
+        // null or left out: no cost or margin typed (Cost pending)
+        cost: z.preprocess((v) => (v === "" || v === undefined ? null : v), amountS.nullable()),
         saveTemplate: z.boolean().optional(),
       }),
     )
@@ -567,7 +578,7 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     const d = valueSaleS.parse(parseJson(fd));
     d.lines.forEach((l, i) => {
       if (!l.groupId) throw new Error(`Line ${i + 1}: choose the inventory group.`);
-      if (D(l.cost).gt(D(l.sales))) throw new Error(`Line ${i + 1}: cost (${l.cost}) is more than the sales value (${l.sales}). Check the margin.`);
+      if (l.cost != null && D(l.cost).gt(D(l.sales))) throw new Error(`Line ${i + 1}: cost (${l.cost}) is more than the sales value (${l.sales}). Check the margin.`);
       if (l.qty != null && l.rate != null && !money(D(l.qty).times(D(l.rate))).eq(money(D(l.sales))))
         throw new Error(`Line ${i + 1}: quantity × price (${money(D(l.qty).times(D(l.rate))).toFixed(2)}) doesn't match the total (${money(D(l.sales)).toFixed(2)}).`);
     });
@@ -594,7 +605,10 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
       unit: l.unit ?? null,
       rate: l.rate != null ? String(l.rate) : null,
       sales: money(D(l.sales)).toString(),
-      cost: money(D(l.cost)).toString(),
+      // Without a cost the group's stock value goes down by the sales value, as it always has; the line
+      // is marked so that profit reports show it as Cost pending instead of a made-up profit.
+      cost: money(D(l.cost ?? l.sales)).toString(),
+      costEntered: l.cost != null,
     }));
     const payments = pays.map((p) => ({ accountId: p.accountId, amount: money(D(p.amount)).toString() }));
     const data = {

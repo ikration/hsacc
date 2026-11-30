@@ -5,12 +5,14 @@ import { groupReport, type Period } from "./group-reports";
 import { salesRegister } from "./register";
 import { ensureStock } from "./stock";
 import { Prisma } from "@prisma/client";
-import { D, Decimal, ZERO } from "./num";
+import { D, Decimal, ZERO, fmtMoney } from "./num";
 import { marginPct, markupPct } from "./costing";
 import { fmtDate, fromDate } from "./dates";
+import { profitLines, profitTotals, profitBySale, profitByItem, profitByParty, COST_FILTERS, type CostFilter, type ProfitTotals } from "./sale-profit";
 
 export type Col = { key: string; label: string; kind?: "money" | "qty" | "pct" | "text" | "date" };
-export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null> };
+/** summary: headline figures shown above the table (and in the PDF / Excel); note: a warning line. */
+export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null>; summary?: { label: string; value: string; tone?: "good" | "bad" | "warn" }[]; note?: string };
 
 const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 
@@ -19,7 +21,8 @@ export const REPORTS = {
   register: "Sales register",
   daily: "Daily sales & profit",
   monthly: "Monthly summary",
-  products: "Profit by item",
+  profit: "Sales profit",
+  products: "Profit by item (stock cost)",
   stock: "Stock & valuation",
   expenses: "Expenses by category",
   ledger: "Party ledger",
@@ -36,7 +39,13 @@ export const REPORTS = {
 export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "customers"];
 export type ReportKey = keyof typeof REPORTS;
 
+export type ProfitView = "sale" | "item" | "party";
+export const PROFIT_VIEWS: Record<ProfitView, string> = { sale: "Sales-wise", item: "Item-wise", party: "Party-wise" };
+export const parseProfitView = (v: unknown): ProfitView => (v === "item" || v === "party" ? v : "sale");
+
 export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE"; q?: string; kind?: LedgerKind | "";
+  /** Sales profit only: view, item name search and cost-entry status */
+  by?: ProfitView; itemQ?: string; cost?: CostFilter;
   /** party statement only: the dates actually chosen (none = the whole history) */
   stFrom?: string; stTo?: string };
 
@@ -99,22 +108,26 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "sales", label: "Total sales", kind: "money" },
           { key: "profit", label: "Gross profit", kind: "money" },
           { key: "margin", label: "Margin %", kind: "pct" },
+          { key: "pendingSales", label: "Cost pending sales", kind: "money" },
           { key: "purchases", label: "Purchases", kind: "money" },
           { key: "expenses", label: "Expenses", kind: "money" },
           { key: "status", label: "Day", kind: "text" },
         ],
-        rows: rows.map((r) => ({ ...r, margin: pct(marginPct(r.profit, r.sales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
-        total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))), purchases: t("purchases"), expenses: t("expenses") },
+        // profit and margin % only from sales with a cost entered; the rest is shown as Cost pending
+        rows: rows.map((r) => ({ ...r, pendingSales: r.pendingSales.isZero() ? null : r.pendingSales, margin: pct(marginPct(r.profit, r.costedSales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
+        total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costedSales"))), pendingSales: t("pendingSales"), purchases: t("purchases"), expenses: t("expenses") },
+        note: t("pendingSales").isZero() ? undefined : incompleteNote(t("pendingSales")),
       };
     }
     case "monthly": {
       const rows = await dailySummary(p.from, p.to);
-      const m = new Map<string, { sales: Decimal; cost: Decimal; profit: Decimal; rs: Decimal; ws: Decimal; purchases: Decimal; expenses: Decimal }>();
+      const m = new Map<string, { sales: Decimal; costed: Decimal; pending: Decimal; cost: Decimal; profit: Decimal; rs: Decimal; ws: Decimal; purchases: Decimal; expenses: Decimal }>();
       for (const r of rows) {
         const k = r.date.slice(0, 7);
-        const a = m.get(k) ?? { sales: ZERO, cost: ZERO, profit: ZERO, rs: ZERO, ws: ZERO, purchases: ZERO, expenses: ZERO };
-        m.set(k, { sales: a.sales.plus(r.sales), cost: a.cost.plus(r.cost), profit: a.profit.plus(r.profit), rs: a.rs.plus(r.retailSales), ws: a.ws.plus(r.wholesaleSales), purchases: a.purchases.plus(r.purchases), expenses: a.expenses.plus(r.expenses) });
+        const a = m.get(k) ?? { sales: ZERO, costed: ZERO, pending: ZERO, cost: ZERO, profit: ZERO, rs: ZERO, ws: ZERO, purchases: ZERO, expenses: ZERO };
+        m.set(k, { sales: a.sales.plus(r.sales), costed: a.costed.plus(r.costedSales), pending: a.pending.plus(r.pendingSales), cost: a.cost.plus(r.cost), profit: a.profit.plus(r.profit), rs: a.rs.plus(r.retailSales), ws: a.ws.plus(r.wholesaleSales), purchases: a.purchases.plus(r.purchases), expenses: a.expenses.plus(r.expenses) });
       }
+      const pendingAll = [...m.values()].reduce((x, a) => x.plus(a.pending), ZERO);
       return {
         title: `Monthly summary ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
@@ -122,15 +135,17 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "rs", label: "Retail sales", kind: "money" },
           { key: "ws", label: "Wholesale sales", kind: "money" },
           { key: "sales", label: "Total sales", kind: "money" },
-          { key: "cost", label: "Cost of sales", kind: "money" },
+          { key: "cost", label: "Cost entered", kind: "money" },
           { key: "profit", label: "Gross profit", kind: "money" },
           { key: "margin", label: "Margin %", kind: "pct" },
           { key: "markup", label: "Markup %", kind: "pct" },
+          { key: "pending", label: "Cost pending sales", kind: "money" },
           { key: "expenses", label: "Expenses", kind: "money" },
           { key: "net", label: "Net profit", kind: "money" },
           { key: "purchases", label: "Purchases", kind: "money" },
         ],
-        rows: [...m.entries()].sort().reverse().map(([k, a]) => ({ month: k, ...a, margin: pct(marginPct(a.profit, a.sales)), markup: pct(markupPct(a.profit, a.cost)), net: a.profit.minus(a.expenses) })),
+        rows: [...m.entries()].sort().reverse().map(([k, a]) => ({ month: k, ...a, pending: a.pending.isZero() ? null : a.pending, margin: pct(marginPct(a.profit, a.costed)), markup: pct(markupPct(a.profit, a.cost)), net: a.profit.minus(a.expenses) })),
+        note: pendingAll.isZero() ? undefined : incompleteNote(pendingAll),
       };
     }
     case "products": {
@@ -267,6 +282,8 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         return { date: fromDate(r.date), channel: r.channel === "WHOLESALE" ? "Wholesale" : "Retail", number: r.number ?? "", customer: r.customer ?? "", group: r.grp ?? "No group", item: r.item ?? "", qty: r.qty === null ? null : D(r.qty), unit: r.unit ?? "", rate: r.rate === null ? null : D(r.rate), narration: r.narration ?? "", sales, cost, profit, margin: profit === null ? null : pct(marginPct(profit, sales)) };
       });
       const ts = rows.reduce((a, r) => a.plus(r.sales), ZERO), tc = rows.reduce((a, r) => a.plus(r.cost ?? ZERO), ZERO);
+      // profit and margin only over the lines with a cost entered
+      const tcs = rows.reduce((a, r) => (r.cost === null ? a : a.plus(r.sales)), ZERO), tpend = ts.minus(tcs);
       return {
         title: `Sales register${p.channel ? (p.channel === "RETAIL" ? " (retail)" : " (wholesale)") : ""} ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
@@ -286,40 +303,75 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "margin", label: "Margin %", kind: "pct" },
         ],
         rows,
-        total: { date: null, narration: "Total", sales: ts, cost: tc, profit: ts.minus(tc), margin: pct(marginPct(ts.minus(tc), ts)) },
+        total: { date: null, narration: "Total", sales: ts, cost: tc, profit: tcs.minus(tc), margin: pct(marginPct(tcs.minus(tc), tcs)) },
+        note: tpend.isZero() ? undefined : incompleteNote(tpend),
       };
     }
     case "customers": {
-      type R = { pid: number | null; name: string | null; n: bigint; sales: Prisma.Decimal; received: Prisma.Decimal; cost: Prisma.Decimal | null };
+      type R = { pid: number | null; name: string | null; n: bigint; sales: Prisma.Decimal; received: Prisma.Decimal; cost: Prisma.Decimal | null; costed: Prisma.Decimal | null };
       const raw = await db.$queryRaw<R[]>`
         SELECT v."partyId" AS pid, pa."name", COUNT(*) AS n, SUM(v."amount") AS sales, SUM(v."paidAmount") AS received,
-          SUM(COALESCE((SELECT SUM(l."cost") FROM "SaleValueLine" l WHERE l."voucherId" = v."id"), 0) + COALESCE((SELECT SUM(l."cost") FROM "VoucherLine" l WHERE l."voucherId" = v."id"), 0)) AS cost
+          SUM(COALESCE((SELECT SUM(l."cost") FROM "SaleValueLine" l WHERE l."voucherId" = v."id" AND l."costEntered"), 0) + COALESCE((SELECT SUM(l."enteredCost") FROM "VoucherLine" l WHERE l."voucherId" = v."id"), 0)) AS cost,
+          SUM(COALESCE((SELECT SUM(l."sales") FROM "SaleValueLine" l WHERE l."voucherId" = v."id" AND l."costEntered"), 0) + COALESCE((SELECT SUM(l."amount") FROM "VoucherLine" l WHERE l."voucherId" = v."id" AND l."enteredCost" IS NOT NULL), 0)) AS costed
         FROM "Voucher" v LEFT JOIN "Party" pa ON pa."id" = v."partyId"
         WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."channel" = 'WHOLESALE' AND v."date" BETWEEN ${p.from}::date AND ${p.to}::date
         GROUP BY v."partyId", pa."name" ORDER BY SUM(v."amount") DESC`;
       const bal = new Map((await partyBalances()).map((b) => [b.party.id, b.balance]));
       const match = partyMatch(p.q);
       const rows = raw.filter((r) => match(r.name)).map((r) => {
-        const sales = D(r.sales), cost = D(r.cost ?? 0), profit = sales.minus(cost), received = D(r.received);
-        return { customer: r.name ?? "-", invoices: Number(r.n), sales, cost, profit, margin: pct(marginPct(profit, sales)), received, outstanding: sales.minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
+        const sales = D(r.sales), cost = D(r.cost ?? 0), costed = D(r.costed ?? 0), profit = costed.minus(cost), received = D(r.received);
+        return { customer: r.name ?? "-", invoices: Number(r.n), sales, costed, cost, profit, margin: pct(marginPct(profit, costed)), pending: sales.minus(costed).isZero() ? null : sales.minus(costed), received, outstanding: sales.minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
       });
-      const t = (k: "sales" | "cost" | "profit" | "received" | "outstanding") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
+      const t = (k: "sales" | "costed" | "cost" | "profit" | "received" | "outstanding") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
+      const tPend = t("sales").minus(t("costed"));
       return {
         title: `Party-wise wholesale profit ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
           { key: "customer", label: "Party" },
           { key: "invoices", label: "Sales", kind: "qty" },
           { key: "sales", label: "Sales value", kind: "money" },
-          { key: "cost", label: "Cost", kind: "money" },
+          { key: "cost", label: "Cost entered", kind: "money" },
           { key: "profit", label: "Gross profit", kind: "money" },
           { key: "margin", label: "Margin %", kind: "pct" },
+          { key: "pending", label: "Cost pending sales", kind: "money" },
           { key: "received", label: "Received at sale", kind: "money" },
           { key: "outstanding", label: "Credit from these sales", kind: "money" },
           { key: "balance", label: "Net balance now (+ receivable)", kind: "money" },
         ],
         rows,
-        total: { customer: "Total", sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))), received: t("received"), outstanding: t("outstanding") },
+        total: { customer: "Total", sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costed"))), pending: tPend.isZero() ? null : tPend, received: t("received"), outstanding: t("outstanding") },
+        note: tPend.isZero() ? undefined : incompleteNote(tPend),
       };
+    }
+    case "profit": {
+      const by = p.by ?? "sale";
+      const lines = await profitLines(p.from, p.to, { channel: p.channel, partyId: p.party, item: p.itemQ, cost: p.cost });
+      const tot = profitTotals(lines);
+      const nums = (t: ProfitTotals) => ({ sales: t.totalSales, cost: t.costedSales.isZero() ? null : t.totalCost, profit: t.costedSales.isZero() ? null : t.grossProfit, margin: t.marginPct === null ? null : pct(t.marginPct), pending: t.pendingSales.isZero() ? null : t.pendingSales });
+      const money4 = [
+        { key: "sales", label: "Sales", kind: "money" as const },
+        { key: "cost", label: "Cost entered", kind: "money" as const },
+        { key: "profit", label: "Gross profit", kind: "money" as const },
+        { key: "margin", label: "Margin %", kind: "pct" as const },
+        { key: "pending", label: "Cost pending sales", kind: "money" as const },
+      ];
+      const filt = [p.channel ? (p.channel === "RETAIL" ? "retail" : "wholesale") : "", p.cost ? COST_FILTERS[p.cost].toLowerCase() : "", p.itemQ ? `item "${p.itemQ}"` : ""].filter(Boolean).join(", ");
+      const title = `Sales profit, ${PROFIT_VIEWS[by].toLowerCase()}${filt ? ` (${filt})` : ""} ${fmtDate(p.from)} to ${fmtDate(p.to)}`;
+      let columns: Col[], rows: Report["rows"], total: Report["total"];
+      if (by === "item") {
+        columns = [{ key: "item", label: "Item" }, { key: "group", label: "Group" }, { key: "qty", label: "Qty", kind: "qty" }, { key: "unit", label: "Unit" }, ...money4];
+        rows = profitByItem(lines).map((r) => ({ item: r.label, group: r.extra.group, qty: r.extra.qty, unit: r.extra.unit, ...nums(r) }));
+        total = { item: "Total", ...nums(tot) };
+      } else if (by === "party") {
+        columns = [{ key: "party", label: "Party" }, { key: "n", label: "Sales", kind: "qty" }, ...money4, { key: "status", label: "Cost" }];
+        rows = profitByParty(lines).map((r) => ({ party: r.label, n: r.salesWithCost + r.salesPending, ...nums(r), status: r.complete ? "Entered" : r.costedSales.isZero() ? "Pending" : `Pending on ${r.salesPending} of ${r.salesWithCost + r.salesPending}` }));
+        total = { party: "Total", n: tot.salesWithCost + tot.salesPending, ...nums(tot) };
+      } else {
+        columns = [{ key: "date", label: "Date", kind: "date" }, { key: "number", label: "No." }, { key: "channel", label: "Type" }, { key: "party", label: "Party" }, { key: "items", label: "Items" }, ...money4, { key: "status", label: "Cost" }];
+        rows = profitBySale(lines).map((r) => ({ date: r.extra.date, number: r.label, _vid: r.extra.vid, channel: r.extra.channel, party: r.extra.party, items: r.extra.items, ...nums(r), status: r.complete ? "Entered" : r.costedSales.isZero() ? "Pending" : `Pending on ${r.pendingLines} of ${r.lines} lines` }));
+        total = { date: null, items: "Total", ...nums(tot) };
+      }
+      return { title, columns, rows, total, ...profitSummary(tot) };
     }
     case "expenses": {
       const g = await db.voucher.groupBy({ by: ["expenseCategoryId"], where: { type: "EXPENSE", status: "ACTIVE", date: { gte: new Date(p.from + "T00:00:00Z"), lte: new Date(p.to + "T00:00:00Z") } }, _sum: { amount: true }, _count: true });
@@ -357,4 +409,25 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
     }
   }
   throw new Error("Unknown report");
+}
+
+
+/** Warning shown when some sales in the report have no cost entered. */
+export function incompleteNote(pending: Decimal) {
+  return `Profit is incomplete: ${fmtMoney(pending)} of sales have no cost entered (Cost pending). Gross profit and margin % are for the sales with cost entered only.`;
+}
+
+/** Headline figures of the Sales profit report (also used by the PDF and Excel export). */
+export function profitSummary(t: ProfitTotals): Pick<Report, "summary" | "note"> {
+  return {
+    summary: [
+      { label: "Total sales", value: fmtMoney(t.totalSales) },
+      { label: "Total cost entered", value: t.costedSales.isZero() ? "–" : fmtMoney(t.totalCost) },
+      { label: "Gross profit", value: t.costedSales.isZero() ? "–" : fmtMoney(t.grossProfit), tone: t.grossProfit.isNegative() ? "bad" : "good" },
+      { label: "Gross profit margin", value: t.marginPct === null ? "–" : t.marginPct.toFixed(1) + "%" },
+      { label: "Sales with cost entered", value: `${t.salesWithCost} · ${fmtMoney(t.costedSales)}` },
+      { label: "Sales pending cost entry", value: `${t.salesPending} · ${fmtMoney(t.pendingSales)}`, tone: t.salesPending ? "warn" : undefined },
+    ],
+    note: t.complete ? undefined : incompleteNote(t.pendingSales),
+  };
 }

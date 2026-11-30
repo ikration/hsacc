@@ -137,10 +137,11 @@ function retailPage(p: Pg, d: DailyReport["retail"]) {
   table(
     p,
     [{ title: "Group", w: 75 }, { title: "Item", w: 80 }, { title: "Qty × price", w: 85 }, { title: "Narration", w: 95 }, { title: "Sales value", w: 72, right: true }, { title: "Cost", w: 68, right: true }, { title: "Gross profit", w: 68, right: true }, { title: "Margin", w: 44, right: true }],
-    d.rows.map((x) => [x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales)]),
-    d.rows.length ? ["Total", "", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.sales)] : null,
+    d.rows.map((x) => [x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "Pending" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales)]),
+    d.rows.length ? ["Total", "", "", "", r(t.sales), t.profit === null ? "Pending" : r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.costedSales)] : null,
     "No retail sales recorded for this date.",
   );
+  pendingNote(p, t.pendingSales);
 }
 
 function wholesalePage(p: Pg, d: DailyReport["wholesale"]) {
@@ -148,10 +149,18 @@ function wholesalePage(p: Pg, d: DailyReport["wholesale"]) {
   table(
     p,
     [{ title: "Customer", w: 78 }, { title: "Group", w: 54 }, { title: "Item", w: 70 }, { title: "Qty × price", w: 66 }, { title: "Narration", w: 74 }, { title: "Sales value", w: 62, right: true }, { title: "Cost", w: 58, right: true }, { title: "Profit", w: 58, right: true }, { title: "Received", w: 58, right: true }, { title: "Due", w: 62, right: true }],
-    d.rows.map((x) => [x.customer, x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "not known" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
-    d.rows.length ? ["Total", "", "", "", "", r(t.sales), r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
+    d.rows.map((x) => [x.customer, x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "Pending" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
+    d.rows.length ? ["Total", "", "", "", "", r(t.sales), t.profit === null ? "Pending" : r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
     "No wholesale sales recorded for this date.",
   );
+  pendingNote(p, t.pendingSales);
+}
+
+/** Under a sales table: how much of the day's sales has no cost entered yet. */
+function pendingNote(p: Pg, pending: Decimal) {
+  if (pending.isZero()) return;
+  p.text(`Cost pending on ${r(pending)} of sales: profit and margin above are for the sales with cost entered only.`, M, p.y - 10, 8, { color: BAD });
+  p.y -= 18;
 }
 
 function summaryBox(p: Pg, rows: [string, string][], title?: string) {

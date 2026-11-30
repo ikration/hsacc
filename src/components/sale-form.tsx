@@ -7,10 +7,12 @@ import { Sheet } from "./sheet";
 import { Icon } from "./icons";
 import { ProductPicker, findProduct, type ProductOpt, type GroupOpt } from "./product-picker";
 import { SearchSelect } from "./search-select";
+import { CostMarginFields, CostStatus, SaleProfitSummary, useCostOpen } from "./cost-margin";
+import { costInputFrom, lineCost, saleTotals, type CostInput } from "@/lib/margin";
 
 type Opt = { id: number; name: string };
 type Acc = { id: number; name: string; type: string };
-type Line = { key: number; productId: number | ""; qty: string; rate: string; amount: string };
+type Line = { key: number; productId: number | ""; qty: string; rate: string; amount: string; ci: CostInput };
 
 const n = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? 0 : Number(s));
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -23,7 +25,8 @@ export type SaleInitial = {
   partyId: number | null;
   note: string;
   discount: string;
-  lines: { productId: number; qty: string; rate: string; amount: string }[];
+  /** cost: the line cost typed at the sale, null = Cost pending */
+  lines: { productId: number; qty: string; rate: string; amount: string; cost: string | null }[];
   payments: { accountId: number; amount: string }[];
 };
 
@@ -37,12 +40,15 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [note, setNote] = useState(initial.note);
   const [discount, setDiscount] = useState(initial.discount);
   const [lines, setLines] = useState<Line[]>(
-    initial.lines.length ? initial.lines.map((l, i) => ({ key: i, ...l })) : [],
+    initial.lines.length ? initial.lines.map((l, i) => ({ key: i, productId: l.productId, qty: l.qty, rate: l.rate, amount: l.amount, ci: costInputFrom(l.cost === null ? null : n(l.cost), n(l.qty) || null) })) : [],
   );
   const [typed, setTyped] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   // "cash"/"bank": the whole total is received there and follows the total as items change
   const [mode, setMode] = useState<"cash" | "bank" | "credit" | "split">(initial.id ? "split" : wholesale ? "split" : "cash");
   const prod = (pid: number | "") => findProduct(products, pid);
+  const [costOpen, setCostOpen] = useCostOpen(initial.lines.some((l) => l.cost !== null));
+  /** Cost of the line from the Cost & Margin boxes (on the amount before any invoice discount); null = Cost pending. */
+  const costOf = (l: Line) => lineCost(n(l.amount), n(l.qty) > 0 ? n(l.qty) : null, l.ci);
 
   /** A new item's selling price starts the price; amount follows qty × price unless the amount itself was typed. */
   const patch = (l: Line, p: Partial<Line>): Line => {
@@ -58,7 +64,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [draft, setDraft] = useState<Line | null>(null);
   const [showDiscount, setShowDiscount] = useState(!!n(initial.discount));
   const setD = (p: Partial<Line>) => setDraft((d) => (d ? patch(d, p) : d));
-  const openNew = () => setDraft({ key: -1, productId: "", qty: "", rate: "", amount: "" });
+  const openNew = () => setDraft({ key: -1, productId: "", qty: "", rate: "", amount: "", ci: costInputFrom(null, 1) });
   const close = useCallback(() => setDraft(null), []);
   const draftOk = !!draft && draft.productId !== "" && n(draft.qty) > 0;
   const commit = (again: boolean) => {
@@ -70,7 +76,9 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
 
   const gross = r2(lines.reduce((a, l) => a + n(l.amount), 0));
   const total = r2(gross - n(discount));
-  const cost = r2(lines.reduce((a, l) => a + n(l.qty) * (prod(l.productId)?.cost ?? 0), 0));
+  // profit is on the amount after the invoice discount, shared over the lines like the saved sale
+  const share = gross > 0 ? total / gross : 1;
+  const totals = saleTotals(lines.map((l) => ({ sales: r2(n(l.amount) * share), cost: costOf(l) })));
   const cash = accounts.find((a) => a.type === "CASH");
   const bank = accounts.find((a) => a.type !== "CASH");
   const pay: Record<number, string> =
@@ -97,7 +105,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
     discount: discount || "0",
     lines: lines
       .filter((l) => l.productId !== "" || n(l.qty) || n(l.amount))
-      .map((l) => ({ productId: l.productId, groupId: prod(l.productId)?.groupId ?? null, qty: l.qty, rate: l.rate === "" ? null : l.rate, amount: l.amount || "0" })),
+      .map((l) => ({ productId: l.productId, groupId: prod(l.productId)?.groupId ?? null, qty: l.qty, rate: l.rate === "" ? null : l.rate, amount: l.amount || "0", cost: costOf(l) })),
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
   });
 
@@ -140,6 +148,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
                       <span className="block truncate font-medium">{p?.name ?? "Choose item"}</span>
                       <span className="block text-[13px] text-mute">
                         {l.qty || 0} {p?.unit} × ₹{fmt(n(l.rate))}
+                        {" · "}<CostStatus sales={n(l.amount)} cost={costOf(l)} />
                         {short && <span className="text-bad"> · only {p!.stock} in stock</span>}
                       </span>
                     </span>
@@ -194,10 +203,12 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
         </Field>
       </Section>
 
+      <SaleProfitSummary t={totals} />
+
       <SaveBar
         summary={
           <>
-            <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span>{cost > 0 && <span className="ml-2 text-[13px]">profit ≈ ₹{fmt(r2(total - cost))}</span>}</div>
+            <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span>{totals.costedLines > 0 && <span className="ml-2 text-[13px]">profit ₹{fmt(totals.profit)}{totals.pendingLines ? " (part)" : ""}</span>}</div>
             <div className={`text-[13px] ${credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : "text-mute"}`}>
               {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the party` : `₹${fmt(credit)} on the party's account`) : total > 0 ? "Fully paid" : "Add items to see the total"}
             </div>
@@ -237,6 +248,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
             <Field label="Amount (₹)">
               <input inputMode="decimal" value={draft.amount} onChange={(e) => setD({ amount: e.target.value })} className={`${inputCls} text-right text-lg font-semibold`} />
             </Field>
+            <CostMarginFields sales={n(draft.amount)} qty={n(draft.qty) > 0 ? n(draft.qty) : null} unit={dp?.unit} value={draft.ci} onChange={(ci) => setDraft((d) => (d ? { ...d, ci } : d))} open={costOpen} onToggle={setCostOpen} />
           </div>
         )}
       </Sheet>

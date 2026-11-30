@@ -19,6 +19,8 @@ export const C = {
   outBank: "#fdba8c",
   purchase: "#7c3aed",
   profit: "#15803d",
+  cost: "#94a3b8",
+  pending: "#f5c56b",
   track: "#eef1f5",
 } as const;
 
