@@ -11,6 +11,8 @@ export function setCurrency(c: string) {
   }
 }
 export const money = (n: number) => fmt.format(n || 0);
+/** Money without ".00" when it is whole rupees, for tight figure boxes. */
+export const moneyShort = (n: number) => money(n).replace(/\.00$/, "");
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const qtyText = (n: number) => String(Math.round(n * 1000) / 1000);
 

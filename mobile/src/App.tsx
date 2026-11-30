@@ -30,9 +30,11 @@ export default function App() {
   // a quick action from Home or More: which tab, and a counter so the same action can be repeated
   const [newSale, setNewSale] = useState(0);
   const [newPurchase, setNewPurchase] = useState(0);
+  const [newDayEnd, setNewDayEnd] = useState(0);
   const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
   const go: Go = (where) => {
     if (where === "sale") (setNewSale((n) => n + 1), setTab("sales"));
+    else if (where === "dayend") (setNewDayEnd((n) => n + 1), setTab("sales"));
     else if (where === "purchase") (setNewPurchase((n) => n + 1), setTab("purchase"));
     else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1 })), setTab("money"));
   };
@@ -118,7 +120,7 @@ export default function App() {
           <Home me={me} active={tab === "home"} go={go} />
         </section>
         <section hidden={tab !== "sales"}>
-          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} />
+          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} dayEndSignal={newDayEnd} />
         </section>
         <section hidden={tab !== "purchase"}>
           <VoucherTab mode="purchase" me={me} active={tab === "purchase"} openSignal={newPurchase} />

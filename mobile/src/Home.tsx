@@ -4,7 +4,7 @@ import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
 import { PullScroll, Spinner } from "./ui";
 
-export type Go = (where: "sale" | "purchase" | "receipt" | "payment") => void;
+export type Go = (where: "sale" | "dayend" | "purchase" | "receipt" | "payment") => void;
 
 type Summary = {
   today: string;
@@ -25,6 +25,7 @@ type Summary = {
 
 const ACTIONS: { go: Parameters<Go>[0]; label: string; icon: IconName; c: string }[] = [
   { go: "sale", label: "Sale", icon: "sales", c: "bg-sale" },
+  { go: "dayend", label: "Day total", icon: "calendar", c: "bg-sale" },
   { go: "purchase", label: "Purchase", icon: "purchase", c: "bg-purchase" },
   { go: "receipt", label: "Receive", icon: "arrowIn", c: "bg-in" },
   { go: "payment", label: "Pay", icon: "arrowOut", c: "bg-out" },

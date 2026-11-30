@@ -89,10 +89,17 @@ export type Detail = {
   amount: number;
   paid: number;
   outstanding: number;
-  lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number }[];
+  // sales only, from portals with this update: cost of goods, profit and margin % (null while not worked out)
+  cost?: number | null;
+  profit?: number | null;
+  marginPct?: number | null;
+  dayEnd?: boolean;
+  lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null }[];
   payments: { account: string; amount: number }[];
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };
+/** Remarks the portal saves on a day-end retail total. */
+export const DAY_END_NOTE = "Day-end retail total";
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
 /** out = debit (goods sold / money paid), in = credit (money received / goods bought) */

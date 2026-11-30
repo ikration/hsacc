@@ -3,6 +3,7 @@ import { api, type Group, type Item } from "./api";
 import { AddRow, GroupSheet, itemFromRec, nameKey, QuickAddSheet, useGroups, type QuickRec } from "./quick";
 import { money, parseNum, qtyText, round2 } from "./format";
 import { Empty, NumInput, Sheet, Spinner, useDebounced } from "./ui";
+import { Icon } from "./icons";
 
 export type Line = { key: string; productId: number; name: string; groupId: number; group: string; unit: string; stock: number; qty: number; rate: number };
 
@@ -12,7 +13,7 @@ const cache = new Map<string, Item[]>();
  * Add Item bottom sheet: group, searchable item list (searched on the server), quantity, price,
  * and the total worked out as quantity × price.
  */
-export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean; mode: "sale" | "purchase"; groups?: Group[]; edit: Line | null; onSave: (l: Line) => void; onClose: () => void }) {
+export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean; mode: "sale" | "purchase"; groups?: Group[]; edit: Line | null; onSave: (l: Line, more: boolean) => void; onClose: () => void }) {
   const groups = useGroups();
   const [groupId, setGroupId] = useState(0);
   const [pickGroup, setPickGroup] = useState(false);
@@ -25,12 +26,16 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
   const [qty, setQty] = useState("");
   const [rate, setRate] = useState("");
   const seq = useRef(0);
+  const rateRef = useRef<HTMLInputElement>(null);
+  const [addedCount, setAddedCount] = useState(0);
+  const pickedGroup = useRef(0); // the group chosen in the picker (not the one taken from an item)
 
   // Start fresh each time it opens (or with the line being edited)
   useEffect(() => {
     if (!open) return;
     setQ("");
     setErr("");
+    setAddedCount(0);
     if (edit) {
       setItem({ id: edit.productId, name: edit.name, code: null, unit: edit.unit, groupId: edit.groupId, group: edit.group, stock: edit.stock, lastRate: edit.rate });
       setGroupId(edit.groupId);
@@ -39,6 +44,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
     } else {
       setItem(null);
       setGroupId(0);
+      pickedGroup.current = 0;
       setQty("");
       setRate("");
     }
@@ -86,9 +92,18 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
   const valid = !!item && nQty > 0 && Number.isFinite(nRate) && nRate >= 0;
   const short = mode === "sale" && item && nQty > 0 && nQty > item.stock;
 
-  const save = () => {
+  /** more: keep the sheet open on the item list for the next item (keeps the chosen group). */
+  const save = (more = false) => {
     if (!item || !valid) return;
-    onSave({ key: edit?.key ?? `${item.id}-${Date.now()}`, productId: item.id, name: item.name, groupId: item.groupId, group: item.group, unit: item.unit, stock: item.stock, qty: nQty, rate: nRate });
+    onSave({ key: edit?.key ?? `${item.id}-${Date.now()}`, productId: item.id, name: item.name, groupId: item.groupId, group: item.group, unit: item.unit, stock: item.stock, qty: nQty, rate: nRate }, more && !edit);
+    if (more && !edit) {
+      setAddedCount((n) => n + 1);
+      setItem(null);
+      setGroupId(pickedGroup.current);
+      setQ("");
+      setQty("");
+      setRate("");
+    }
   };
 
   return (
@@ -99,8 +114,23 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
       onClose={onClose}
       footer={
         item ? (
-          <button type="button" className="btn primary big block" disabled={!valid} onClick={save}>
-            {edit ? "Update item" : "Add item"} {valid ? "· " + money(total) : ""}
+          edit ? (
+            <button type="button" className="btn primary big block" disabled={!valid} onClick={() => save()}>
+              Update item {valid ? "· " + money(total) : ""}
+            </button>
+          ) : (
+            <div className="foot2">
+              <button type="button" className="btn ghost big" disabled={!valid} onClick={() => save(true)}>
+                <Icon name="plus" size={20} stroke={2.2} /> Add &amp; next
+              </button>
+              <button type="button" className="btn primary big" disabled={!valid} onClick={() => save()}>
+                Add {valid ? "· " + money(total) : ""}
+              </button>
+            </div>
+          )
+        ) : addedCount > 0 ? (
+          <button type="button" className="btn primary big block" onClick={onClose}>
+            Done · {addedCount} item{addedCount === 1 ? "" : "s"} added
           </button>
         ) : undefined
       }
@@ -157,11 +187,11 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
           <div className="row2">
             <label className="field">
               <span>Quantity ({item.unit})</span>
-              <NumInput label="Quantity" value={qty} onChange={setQty} autoFocus={!edit} />
+              <NumInput label="Quantity" value={qty} onChange={setQty} autoFocus={!edit} onEnter={() => rateRef.current?.focus()} />
             </label>
             <label className="field">
               <span>{mode === "sale" ? "Selling price" : "Purchase price"} / {item.unit}</span>
-              <NumInput label={mode === "sale" ? "Selling price" : "Purchase price"} value={rate} onChange={setRate} placeholder="0.00" />
+              <NumInput label={mode === "sale" ? "Selling price" : "Purchase price"} value={rate} onChange={setRate} placeholder="0.00" inputRef={rateRef} done onEnter={() => save()} />
             </label>
           </div>
           {short && <div className="warn-box">Only {qtyText(item.stock)} {item.unit} in stock. You can still add it.</div>}
@@ -182,6 +212,7 @@ export function ItemSheet({ open, mode, edit, onSave, onClose }: { open: boolean
       onClose={() => setPickGroup(false)}
       onPick={(g) => {
         setGroupId(g?.id ?? 0);
+        pickedGroup.current = g?.id ?? 0;
         setPickGroup(false);
       }}
     />

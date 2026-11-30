@@ -18,11 +18,13 @@ type Draft = {
   lines: Line[];
   discount: string;
   paid: string;
+  // full: the whole total is received/paid (the default, so a cash sale needs no tap); none; part: the typed amount
+  paidMode?: "full" | "none" | "part";
   accountId: number | null;
 };
 
 const draftKey = (mode: string) => `hs_draft_${mode}`;
-const blank = (me: Me): Draft => ({
+const blank = (me: Me, mode: string): Draft => ({
   clientKey: newKey(),
   date: todayLocal(),
   channel: "RETAIL",
@@ -33,6 +35,7 @@ const blank = (me: Me): Draft => ({
   lines: [],
   discount: "",
   paid: "",
+  paidMode: mode === "sale" ? "full" : "none",
   accountId: me.accounts.find((a) => a.type === "CASH")?.id ?? me.accounts[0]?.id ?? null,
 });
 function loadDraft(mode: string): Draft | null {
@@ -49,7 +52,7 @@ export const hasDraft = (mode: string) => !!loadDraft(mode)?.lines.length;
 export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purchase"; me: Me; active: boolean; onDone: (saved: Saved | null) => void }) {
   const ui = useUi();
   const sale = mode === "sale";
-  const [d, setD] = useState<Draft>(() => loadDraft(mode) ?? blank(me));
+  const [d, setD] = useState<Draft>(() => loadDraft(mode) ?? blank(me, mode));
   const [sheet, setSheet] = useState<{ edit: Line | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [showDiscount, setShowDiscount] = useState(false);
@@ -73,7 +76,9 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
   const subtotal = useMemo(() => round2(d.lines.reduce((a, l) => a + round2(l.qty * l.rate), 0)), [d.lines]);
   const discount = sale ? parseNum(d.discount) || 0 : 0;
   const total = round2(subtotal - discount);
-  const paidN = parseNum(d.paid) || 0;
+  // drafts from older versions have no paidMode: they keep the typed amount
+  const paidMode = d.paidMode ?? "part";
+  const paidN = paidMode === "full" ? Math.max(0, total) : paidMode === "none" ? 0 : parseNum(d.paid) || 0;
   const outstanding = round2(total - paidN);
 
   const cancel = async () => {
@@ -225,31 +230,32 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
           <div>
             <span>{sale ? "Amount received" : "Amount paid"}</span>
             <span className="sum-input">
-              <NumInput label={sale ? "Amount received" : "Amount paid"} value={d.paid} onChange={(v) => set({ paid: v })} />
+              <NumInput label={sale ? "Amount received" : "Amount paid"} value={paidMode === "full" ? (total > 0 ? cleanNum(total.toFixed(2)) : "") : paidMode === "none" ? "" : d.paid} onChange={(v) => set({ paid: v, paidMode: "part" })} />
             </span>
           </div>
           <div className="quick" role="radiogroup" aria-label={sale ? "Amount received" : "Amount paid"}>
             {(() => {
-              const p = parseNum(d.paid) || 0;
-              const full = total > 0 && Math.abs(p - total) < 0.005;
-              const none = p === 0;
+              const full = paidMode === "full" || (total > 0 && Math.abs(paidN - total) < 0.005);
+              const none = !full && paidN === 0;
               return (
                 <>
                   {!full && !none && <span className="part-tag">Part {sale ? "received" : "paid"}</span>}
-                  <button type="button" role="radio" aria-checked={full} className={"btn small choice" + (full ? " on" : "")} onClick={() => set({ paid: total > 0 ? cleanNum(total.toFixed(2)) : "" })}>
+                  <button type="button" role="radio" aria-checked={full} className={"btn small choice" + (full ? " on" : "")} onClick={() => set({ paidMode: "full", paid: "" })}>
                     {full && <Icon name="check" size={16} stroke={2.6} />} Full amount
                   </button>
-                  <button type="button" role="radio" aria-checked={none} className={"btn small choice" + (none ? " on" : "")} onClick={() => set({ paid: "" })}>
-                    {none && <Icon name="check" size={16} stroke={2.6} />} Nothing {sale ? "received" : "paid"}
+                  <button type="button" role="radio" aria-checked={none} className={"btn small choice" + (none ? " on" : "")} onClick={() => set({ paidMode: "none", paid: "" })}>
+                    {none && <Icon name="check" size={16} stroke={2.6} />} {sale ? "On credit" : "Nothing paid"}
                   </button>
                 </>
               );
             })()}
           </div>
+          {paidN > 0 && (
           <div className="field">
             <span>Payment method</span>
             <AccountChips accounts={me.accounts} value={d.accountId} onChange={(id) => set({ accountId: id })} />
           </div>
+          )}
           <div className={"grand " + (outstanding > 0.001 ? "bad" : "")}>
             <span>{sale ? "Outstanding balance" : "Outstanding payable"}</span>
             <b>{money(outstanding)}</b>
@@ -285,9 +291,9 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
         groups={me.groups}
         edit={sheet?.edit ?? null}
         onClose={() => setSheet(null)}
-        onSave={(l) => {
+        onSave={(l, more) => {
           set({ lines: sheet?.edit ? d.lines.map((x) => (x.key === l.key ? l : x)) : [...d.lines, l] });
-          setSheet(null);
+          if (!more) setSheet(null);
         }}
       />
     </div>
