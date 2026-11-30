@@ -5,6 +5,10 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 const owner = { id: 1, name: "Owner", username: "owner", role: "OWNER" as const };
 vi.mock("@/lib/auth", () => ({
   requireUser: async () => owner,
+  requireEditor: async () => {
+    if (owner && (owner as { role: string }).role === "VIEWER") throw new Error("View-only access: you can look at everything and download PDFs, but not make changes.");
+    return owner;
+  },
   requireOwner: async () => owner,
   getUser: async () => owner,
   createSession: async () => {},

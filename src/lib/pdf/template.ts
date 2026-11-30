@@ -427,6 +427,49 @@ export class BrandedPdf {
     this.y -= h + 10;
   }
 
+  /**
+   * Simple grouped bar chart (e.g. retail vs wholesale per month), oldest group on the left.
+   * Values are plain numbers; labels go under each group, a legend on top.
+   */
+  barChart(groups: { label: string; values: number[] }[], series: { name: string; color: RGB }[], o: { title?: string; height?: number; fmt?: (v: number) => string } = {}) {
+    const h = o.height ?? 150;
+    const legendH = 16;
+    this.ensure(h + legendH + 34 + (o.title ? 18 : 0));
+    if (o.title) this.heading(o.title);
+    // legend
+    let lx = MARGIN;
+    for (const s of series) {
+      this.page.drawRectangle({ x: lx, y: this.y - 9, width: 9, height: 9, color: s.color });
+      this.text(s.name, lx + 13, this.y - 8.5, 8.5, { color: INK });
+      lx += 13 + this.f.widthOfTextAtSize(s.name, 8.5) + 18;
+    }
+    this.y -= legendH;
+    const max = Math.max(1, ...groups.flatMap((g) => g.values.map((v) => Math.max(0, v))));
+    const axisW = 52;
+    const x0 = MARGIN + axisW, w = this.cw - axisW, base = this.y - h;
+    const fmt = o.fmt ?? ((v: number) => String(Math.round(v)));
+    // grid lines: 0, 1/2, max
+    for (const f of [0, 0.5, 1]) {
+      const y = base + f * h;
+      this.page.drawLine({ start: { x: x0, y }, end: { x: x0 + w, y }, thickness: f === 0 ? 0.8 : 0.4, color: f === 0 ? MUTE : LINE });
+      this.text(fmt(max * f), 0, y - 3, 7, { right: x0 - 4, color: MUTE });
+    }
+    const n = Math.max(1, groups.length);
+    const slot = w / n;
+    const barW = Math.min(16, (slot * 0.72) / series.length);
+    groups.forEach((g, i) => {
+      const gx = x0 + i * slot + (slot - barW * series.length) / 2;
+      g.values.forEach((v, j) => {
+        const bh = Math.max(0, v) / max * h;
+        if (bh > 0) this.page.drawRectangle({ x: gx + j * barW, y: base, width: barW - 1, height: bh, color: series[j].color });
+      });
+      let z = 7;
+      while (z > 5 && this.f.widthOfTextAtSize(g.label, z) > slot - 2) z -= 0.25;
+      this.text(g.label, 0, base - 10, z, { center: x0 + i * slot + slot / 2, color: MUTE });
+    });
+    this.y = base - 22;
+  }
+
   /** A titled block of text, e.g. notes or terms & conditions. */
   paragraph(title: string, body: string) {
     if (!body.trim()) return;

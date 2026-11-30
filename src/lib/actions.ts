@@ -7,8 +7,10 @@ import { z } from "zod";
 import { redirect } from "next/navigation";
 import { Prisma, type VoucherType } from "@prisma/client";
 import { db } from "./db";
-import { requireUser, requireOwner, createSession, destroySession, verifyLogin, hashPassword, type CurrentUser } from "./auth";
+import { requireEditor, requireOwner, createSession, destroySession, verifyLogin, hashPassword, type CurrentUser } from "./auth";
 import { audit } from "./audit";
+import { ROLE_LABEL } from "./roles";
+import { dayEndKind, WHOLESALE_DAY_END_NOTE } from "./day-end";
 import { nextNumber, isDateLocked, closingView, snapshotOf } from "./ledger";
 import { D, money, type Decimal } from "./num";
 import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
@@ -119,7 +121,7 @@ export async function setupOwnerAction(_: FormState, fd: FormData): Promise<Form
 export async function saveProduct(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = z
       .object({
         id: optId,
@@ -167,7 +169,7 @@ export async function saveProduct(_: FormState, fd: FormData): Promise<FormState
 
 export async function saveGroup(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = z
       .object({ id: optId, name: z.string().trim().min(1, "Group name is required").max(60), active: z.preprocess((v) => v === undefined || v === "on" || v === "true", z.boolean()) })
       .parse(Object.fromEntries(fd));
@@ -196,7 +198,7 @@ export async function saveGroup(_: FormState, fd: FormData): Promise<FormState> 
 export async function assignGroups(_: FormState, fd: FormData): Promise<FormState> {
   let n = 0;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const rows = z.array(z.object({ productId: idS, groupId: idS })).parse(parseJson(fd));
     if (!rows.length) throw new Error("Choose a group for at least one item.");
     await db.$transaction(async (tx) => {
@@ -322,7 +324,7 @@ export async function saveUser(_: FormState, fd: FormData): Promise<FormState> {
         name: z.string().trim().min(1),
         username: z.string().trim().toLowerCase().min(3),
         password: z.string().optional(),
-        role: z.enum(["OWNER", "STAFF"]),
+        role: z.enum(["OWNER", "STAFF", "VIEWER"]),
         active: z.preprocess((v) => v === "on" || v === "true", z.boolean()),
       })
       .parse(Object.fromEntries(fd));
@@ -335,10 +337,10 @@ export async function saveUser(_: FormState, fd: FormData): Promise<FormState> {
       if (d.id) {
         await tx.user.update({ where: { id: d.id }, data });
         if (!d.active || pw) await tx.session.deleteMany({ where: { userId: d.id } });
-        await audit(tx, owner, "user", d.id, "edit", `User ${d.username} updated${pw ? " (password reset)" : ""}`);
+        await audit(tx, owner, "user", d.id, "edit", `User ${d.username} updated (${ROLE_LABEL[d.role]})${pw ? " (password reset)" : ""}`);
       } else {
         const u = await tx.user.create({ data: data as Prisma.UserCreateInput });
-        await audit(tx, owner, "user", u.id, "create", `User ${d.username} added as ${d.role}`);
+        await audit(tx, owner, "user", u.id, "create", `User ${d.username} added as ${ROLE_LABEL[d.role]}`);
       }
     });
   } catch (e) {
@@ -390,7 +392,7 @@ const purchaseS = z.object({
 export async function savePurchase(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = purchaseS.parse(parseJson(fd));
     const total = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0)));
     const paid = money(D(d.paidAmount));
@@ -480,7 +482,7 @@ function allocateDiscount(amounts: Decimal[], discount: Decimal) {
 export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = saleS.parse(parseJson(fd));
     const gross = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0)));
     const discount = money(D(d.discount));
@@ -574,7 +576,7 @@ const valueSaleS = z.object({
 export async function saveValueSale(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = valueSaleS.parse(parseJson(fd));
     d.lines.forEach((l, i) => {
       if (!l.groupId) throw new Error(`Line ${i + 1}: choose the inventory group.`);
@@ -589,8 +591,18 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     const credit = money(D(d.credit));
     const diff = total.minus(paid).minus(credit);
     if (!diff.isZero()) throw new Error(`Cash + bank + credit (${paid.plus(credit).toFixed(2)}) must equal the sales value (${total.toFixed(2)}). Difference ${diff.toFixed(2)}.`);
-    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the party for a wholesale sale.");
-    if (credit.gt(0) && !d.partyId) throw new Error(`₹${credit.toFixed(2)} is on credit, so choose the party it goes on.`);
+    // A wholesale day-end total is the day's wholesale sales of all parties together: no party, and
+    // what wasn't received with it is collected through each party's receipts.
+    const wholesaleDayEnd = d.channel === "WHOLESALE" && dayEndKind(d.note) === "WHOLESALE";
+    if (d.channel === "WHOLESALE" && !d.partyId && !wholesaleDayEnd) throw new Error("Choose the party for a wholesale sale.");
+    if (credit.gt(0) && !d.partyId && !wholesaleDayEnd) throw new Error(`₹${credit.toFixed(2)} is on credit, so choose the party it goes on.`);
+    if (wholesaleDayEnd) {
+      if (d.partyId) throw new Error("A wholesale day-end total is for all parties together; leave the party empty.");
+      if (d.lines.length !== 1) throw new Error("A wholesale day-end total has one line.");
+      // one per date, so the day's wholesale sales are never counted twice
+      const same = await db.voucher.findFirst({ where: { type: "SALE", status: "ACTIVE", channel: "WHOLESALE", date: toDate(d.date), note: { startsWith: WHOLESALE_DAY_END_NOTE }, ...(d.id ? { id: { not: d.id } } : {}), ...(d.clientKey ? { NOT: { clientKey: d.clientKey } } : {}) }, select: { number: true } });
+      if (same) throw new Error(`The wholesale day-end total for ${d.date} is already saved (${same.number}). Open it and edit it instead of adding a second one.`);
+    }
     await assertUnlocked(d.date, "The sale date");
     const groups = new Set((await db.productGroup.findMany({ where: { id: { in: d.lines.map((l) => l.groupId!) } }, select: { id: true } })).map((g) => g.id));
     if (d.lines.some((l) => !groups.has(l.groupId!))) throw new Error("A chosen group no longer exists.");
@@ -731,7 +743,7 @@ export async function saveLedger(_: FormState, fd: FormData): Promise<FormState>
 /** Physically counted stock value of a group on a date. Later stock values start from this figure. */
 export async function saveGroupCount(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = z.object({ groupId: idS, date: dateS, value: amountS, note: optStr }).parse({ groupId: fd.get("groupId"), date: fd.get("date"), value: fd.get("value"), note: fd.get("note") });
     if (d.date > todayStr()) throw new Error("The count date can't be in the future.");
     await db.$transaction(async (tx) => {
@@ -778,7 +790,7 @@ const moneyS = z.object({
 export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> {
   let path: string;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = moneyS.parse(parseJson(fd));
     if ((d.type === "RECEIPT" || d.type === "PAYMENT") && !d.partyId) throw new Error("Choose the party.");
     if (d.type === "EXPENSE" && !d.expenseCategoryId) throw new Error("Choose an expense category.");
@@ -831,7 +843,7 @@ const adjS = z.object({
 export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormState> {
   let id: number;
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = adjS.parse(parseJson(fd));
     if (d.type === "OPENING_STOCK" && user.role !== "OWNER") throw new Error("Only the owner can enter opening stock.");
     for (const l of d.lines) {
@@ -880,7 +892,7 @@ export async function saveAdjustment(_: FormState, fd: FormData): Promise<FormSt
 
 export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const id = idS.parse(fd.get("id"));
     const reason = z.string().trim().min(3, "Give a reason for cancelling").max(300).parse(fd.get("reason"));
     await ensureStock();
@@ -957,7 +969,7 @@ async function writeClosing(user: CurrentUser, d: z.infer<typeof closingS>) {
 
 export async function saveClosing(_: FormState, fd: FormData): Promise<FormState> {
   try {
-    const user = await requireUser();
+    const user = await requireEditor();
     const d = closingS.parse(parseJson(fd));
     await writeClosing(user, d);
     const close = fd.get("intent") === "close";

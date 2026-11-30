@@ -11,11 +11,10 @@ import { saveSale, savePurchase, saveMoney, saveValueSale } from "./actions";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
 import { saleTotals } from "./margin";
+import { DAY_END_ITEM, dayEndKind, RETAIL_DAY_END_NOTE, wholesaleNote, wholesaleNotes } from "./day-end";
 import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
 
 const PAGE = 30;
-/** Remarks saved on a day-end retail total; also how the app recognises one. */
-const DAY_END_NOTE = "Day-end retail total";
 
 /** Recent entries of one type, newest first, with search (number, customer/supplier, remarks, bill no.). */
 export async function listVouchers(type: VoucherType, url: string) {
@@ -102,7 +101,10 @@ export async function voucherDetail(type: VoucherType, id: number) {
     marginPct: t && t.costedLines ? t.marginPct : null,
     costPending: t ? t.pendingLines > 0 : false,
     pendingSales: t ? t.pendingSales : 0,
-    dayEnd: type === "SALE" && v.note === DAY_END_NOTE,
+    // day-end totals: dayEnd (retail, as before) and dayEndKind (RETAIL / WHOLESALE) with the notes typed
+    dayEnd: type === "SALE" && dayEndKind(v.note) !== null,
+    dayEndKind: type === "SALE" ? dayEndKind(v.note) : null,
+    dayEndNotes: type === "SALE" && dayEndKind(v.note) === "WHOLESALE" ? wholesaleNotes(v.note) : null,
     lines: [
       ...v.lines.map((l) => ({
         name: l.product.name,
@@ -200,41 +202,52 @@ export async function createSale(user: CurrentUser, body: unknown) {
 const dayEndS = z.object({
   clientKey: clientKeyS,
   date: dateS,
+  // RETAIL (default, as before) or WHOLESALE
+  channel: z.enum(["RETAIL", "WHOLESALE"]).default("RETAIL"),
   groupId: z.number().int().positive({ message: "Choose the group." }),
   sales: z.number().finite().positive("Type the day's sales amount.").max(1e11),
-  // margin as an amount (marginAmt) or as % of the sales (marginPct)
+  // margin as an amount (marginAmt), as % of the sales (marginPct), or the cost itself (cost).
+  // Retail needs one of them; wholesale may leave all empty (Cost pending).
   marginAmt: amountS.nullable().optional(),
   marginPct: z.number().finite().min(0).max(100, "Margin % must be 100 or less.").nullable().optional(),
-  // money received in bank / UPI accounts; the rest is cash
+  cost: amountS.nullable().optional(),
+  notes: optText(300),
+  // money received in bank / UPI accounts. Retail: the rest is cash. Wholesale: cash is given too
+  // (cashAmt); the rest is collected later through each party's receipts.
   bank: z.array(z.object({ accountId: z.number().int().positive(), amount: amountS })).max(20).default([]),
+  cashAmt: amountS.nullable().optional(),
 });
 
 /**
- * Day-end retail total: the whole day's counter sales as one value line (qty 1, price = the day's
- * sales) with its margin, saved through the portal's saveValueSale. Money: bank / UPI amounts as
- * given, the rest in the cash account.
+ * Day-end total: the whole day's retail or wholesale sales as one value line (qty 1, price = the
+ * day's sales) with its margin, saved through the portal's saveValueSale (same rules as the portal's
+ * day-end screens). Retail money: bank / UPI as given, the rest cash. Wholesale money: only what was
+ * typed; the rest is not in cash or bank.
  */
 export async function createDayEndSale(body: unknown) {
   const d = dayEndS.parse(body);
+  const wholesale = d.channel === "WHOLESALE";
   const sales = money(D(d.sales));
-  const margin = money(d.marginAmt != null ? D(d.marginAmt) : d.marginPct != null ? sales.times(d.marginPct).div(100) : D(-1));
-  if (margin.lt(0)) throw new ApiError(400, "Type the margin.");
-  if (margin.gt(sales)) throw new ApiError(400, "The margin is more than the day's sales.");
+  const cost = d.cost != null ? money(D(d.cost)) : d.marginAmt != null ? sales.minus(money(D(d.marginAmt))) : d.marginPct != null ? sales.minus(money(sales.times(d.marginPct).div(100))) : null;
+  if (cost === null && !wholesale) throw new ApiError(400, "Type the margin.");
+  if (cost !== null && cost.lt(0)) throw new ApiError(400, "The margin is more than the day's sales.");
+  if (cost !== null && cost.gt(sales)) throw new ApiError(400, "The cost is more than the day's sales.");
   const bank = d.bank.filter((b) => b.amount > 0);
   const inBank = money(bank.reduce((a, b) => a.plus(D(b.amount)), D(0)));
-  const inCash = sales.minus(inBank);
-  if (inCash.lt(0)) throw new ApiError(400, "Bank / UPI is more than the day's sales.");
+  const inCash = wholesale ? money(D(d.cashAmt ?? 0)) : sales.minus(inBank);
+  if (inCash.lt(0) || inBank.plus(wholesale ? inCash : 0).gt(sales)) throw new ApiError(400, "Money received is more than the day's sales.");
   const cash = inCash.gt(0) ? await db.account.findFirst({ where: { active: true, type: "CASH" }, orderBy: { id: "asc" }, select: { id: true } }) : null;
   if (inCash.gt(0) && !cash) throw new ApiError(400, "There is no cash account; put the amount in a bank account.");
+  const credit = wholesale ? sales.minus(inBank).minus(inCash) : D(0);
   return saveOnce(d.clientKey, () => callAction(saveValueSale, {
     clientKey: d.clientKey,
-    channel: "RETAIL",
+    channel: d.channel,
     date: d.date,
     partyId: null,
-    note: DAY_END_NOTE,
-    lines: [{ groupId: d.groupId, item: "Full day sales", qty: "1", unit: "", rate: sales.toString(), narration: "Full day sales", sales: sales.toString(), cost: sales.minus(margin).toString() }],
+    note: wholesale ? wholesaleNote(d.notes) : RETAIL_DAY_END_NOTE,
+    lines: [{ groupId: d.groupId, item: DAY_END_ITEM, qty: "1", unit: "", rate: sales.toString(), narration: wholesale ? "Full day wholesale sales" : "Full day sales", sales: sales.toString(), cost: cost === null ? null : cost.toString() }],
     payments: [...(cash ? [{ accountId: cash.id, amount: inCash.toString() }] : []), ...bank.map((b) => ({ accountId: b.accountId, amount: money(D(b.amount)).toString() }))],
-    credit: "0",
+    credit: credit.toString(),
   }));
 }
 

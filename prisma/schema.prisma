@@ -13,6 +13,8 @@ datasource db {
 enum Role {
   OWNER
   STAFF
+  // Read-only login: sees everything, downloads PDFs, changes nothing
+  VIEWER
 }
 
 enum PartyType {

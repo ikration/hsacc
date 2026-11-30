@@ -260,3 +260,51 @@ export function Bars({ rows, empty, max }: { rows: { label: string; value: Decim
     </ul>
   );
 }
+
+/**
+ * Side-by-side columns per period (e.g. retail and wholesale sales per month), oldest on the left,
+ * every label shown. `href` makes a period clickable (e.g. pick that month).
+ */
+export function PairColumns({ cols, height = 200, empty }: { cols: { label: string; href?: string; active?: boolean; bars: Seg[]; note?: string }[]; height?: number; empty: string }) {
+  const top = niceMax(Math.max(0, ...cols.flatMap((c) => c.bars.map((b) => b.value.toNumber()))));
+  if (cols.every((c) => c.bars.every((b) => b.value.toNumber() <= 0))) return <div className="flex items-center justify-center rounded-lg bg-bg text-sm text-mute" style={{ height }}>{empty}</div>;
+  const ticks = [top, top / 2, 0];
+  const n = cols.length;
+  return (
+    <div>
+      <div className="flex">
+        <div className="relative w-11 shrink-0 text-right text-[11px] text-mute" style={{ height }}>
+          {ticks.map((t, i) => (
+            <span key={i} className="num absolute right-2 -translate-y-1/2" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }}>{fmtShort(t)}</span>
+          ))}
+        </div>
+        <div className="relative min-w-0 flex-1" style={{ height }}>
+          {ticks.map((_, i) => (
+            <div key={i} className={`absolute inset-x-0 border-t ${i === ticks.length - 1 ? "border-mute/40" : "border-dashed border-line"}`} style={{ top: `${(i / (ticks.length - 1)) * 100}%` }} />
+          ))}
+          <div className="absolute inset-0 flex gap-1 px-px">
+            {cols.map((c, i) => {
+              const body = (
+                <>
+                  <div className="flex h-full items-end justify-center gap-[2px]">
+                    {c.bars.map((b) => (
+                      <div key={b.name} className="w-full max-w-5 rounded-t-[3px]" style={{ height: `${b.value.toNumber() > 0 ? Math.max(1, (b.value.toNumber() / top) * 100) : 0}%`, background: b.color }} />
+                    ))}
+                  </div>
+                  <Tip col={{ label: c.label + (c.note ? ` · ${c.note}` : ""), up: c.bars }} i={i} n={n} />
+                </>
+              );
+              const cls = `group relative h-full min-w-0 flex-1 rounded-t-md ${c.active ? "bg-navy/8" : "hover:bg-navy/5"}`;
+              return c.href ? <Link key={i} href={c.href} scroll={false} className={cls}>{body}</Link> : <div key={i} className={cls}>{body}</div>;
+            })}
+          </div>
+        </div>
+      </div>
+      <div className="ml-11 mt-1 flex gap-1 px-px text-[10.5px] text-mute">
+        {cols.map((c, i) => (
+          <span key={i} className={`min-w-0 flex-1 truncate text-center ${c.active ? "font-semibold text-ink" : ""} ${n > 12 && i % 2 ? "invisible" : ""}`}>{c.label}</span>
+        ))}
+      </div>
+    </div>
+  );
+}

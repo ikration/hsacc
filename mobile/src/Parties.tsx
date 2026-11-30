@@ -5,6 +5,7 @@ import { api, type LedgerKind, type Party, type Statement } from "./api";
 import { dateText, drCr, money, netWords, receivePayText } from "./format";
 import { Icon } from "./icons";
 import { Empty, PullScroll, Spinner, useBack, useUi } from "./ui";
+import { PdfActions } from "./pdf";
 
 const tone = (b: number) => (Math.abs(b) < 0.005 ? "" : b > 0 ? "t-in" : "t-out");
 const ROLE = { CUSTOMER: "Customer", SUPPLIER: "Supplier", BOTH: "Customer & supplier" } as const;
@@ -242,9 +243,7 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                 )}
               </div>
               <div className="pad" style={{ marginTop: 10 }}>
-                <button type="button" className="btn ghost block" disabled={sharing} onClick={sharePdf}>
-                  <Icon name="share" size={18} /> {sharing ? "Making PDF…" : "Share statement PDF"}
-                </button>
+                <PdfActions q={{ doc: "statement", party: party.id, kind: kind || undefined }} title={`Statement: ${party.name}`} />
               </div>
               <div className="pad top">
                 <div className="chips">

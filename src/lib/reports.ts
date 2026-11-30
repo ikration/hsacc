@@ -7,7 +7,8 @@ import { ensureStock } from "./stock";
 import { Prisma } from "@prisma/client";
 import { D, Decimal, ZERO, fmtMoney } from "./num";
 import { marginPct, markupPct } from "./costing";
-import { fmtDate, fromDate } from "./dates";
+import { fmtDate, fromDate, todayStr } from "./dates";
+import { isMonthStr, monthLabel, monthlySales, monthsTotal, parseMonths, type ChannelMonth } from "./monthly-sales";
 import { profitLines, profitTotals, profitBySale, profitByItem, profitByParty, COST_FILTERS, type CostFilter, type ProfitTotals } from "./sale-profit";
 
 export type Col = { key: string; label: string; kind?: "money" | "qty" | "pct" | "text" | "date" };
@@ -17,6 +18,7 @@ export type Report = { title: string; columns: Col[]; rows: Record<string, strin
 const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 
 export const REPORTS = {
+  salesmonthly: "Monthly sales & margin",
   groups: "Group-wise",
   register: "Sales register",
   daily: "Daily sales & profit",
@@ -46,6 +48,8 @@ export const parseProfitView = (v: unknown): ProfitView => (v === "item" || v ==
 export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE"; q?: string; kind?: LedgerKind | "";
   /** Sales profit only: view, item name search and cost-entry status */
   by?: ProfitView; itemQ?: string; cost?: CostFilter;
+  /** Monthly sales & margin only: the latest month shown (YYYY-MM) and how many months */
+  month?: string; months?: number;
   /** party statement only: the dates actually chosen (none = the whole history) */
   stFrom?: string; stTo?: string };
 
@@ -117,6 +121,53 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         rows: rows.map((r) => ({ ...r, pendingSales: r.pendingSales.isZero() ? null : r.pendingSales, margin: pct(marginPct(r.profit, r.costedSales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
         total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costedSales"))), pendingSales: t("pendingSales"), purchases: t("purchases"), expenses: t("expenses") },
         note: t("pendingSales").isZero() ? undefined : incompleteNote(t("pendingSales")),
+      };
+    }
+    case "salesmonthly": {
+      const toMonth = isMonthStr(p.month) ? p.month : todayStr().slice(0, 7);
+      const months = parseMonths(p.months);
+      const rows = await monthlySales(toMonth, months);
+      const t = monthsTotal(rows);
+      const status = (c: ChannelMonth) => (c.sales.isZero() ? "" : c.complete ? "Complete" : `Incomplete: ${fmtMoney(c.pendingSales)} cost pending`);
+      const line = (r: { retail: ChannelMonth; wholesale: ChannelMonth; total: ChannelMonth; marginPct: Decimal | null }) => ({
+        retail: r.retail.sales,
+        retailMargin: r.retail.costedSales.isZero() ? null : r.retail.margin,
+        wholesale: r.wholesale.sales,
+        wholesaleMargin: r.wholesale.costedSales.isZero() ? null : r.wholesale.margin,
+        total: r.total.sales,
+        totalMargin: r.total.costedSales.isZero() ? null : r.total.margin,
+        pct: r.marginPct,
+        pending: r.total.pendingSales.isZero() ? null : r.total.pendingSales,
+        status: status(r.total),
+      });
+      const latest = rows[0];
+      return {
+        title: `Monthly sales & margin: ${monthLabel(rows[rows.length - 1].month)} to ${monthLabel(toMonth)}`,
+        columns: [
+          { key: "month", label: "Month", kind: "text" },
+          { key: "retail", label: "Retail sales", kind: "money" },
+          { key: "retailMargin", label: "Retail margin", kind: "money" },
+          { key: "wholesale", label: "Wholesale sales", kind: "money" },
+          { key: "wholesaleMargin", label: "Wholesale margin", kind: "money" },
+          { key: "total", label: "Total sales", kind: "money" },
+          { key: "totalMargin", label: "Total margin", kind: "money" },
+          { key: "pct", label: "Margin %", kind: "pct" },
+          { key: "pending", label: "Cost pending sales", kind: "money" },
+          { key: "status", label: "Margin status", kind: "text" },
+        ],
+        rows: rows.map((r) => ({ month: r.label, _month: r.month, ...line(r) })),
+        total: { month: `Total (${months} months)`, ...line(t) },
+        summary: [
+          { label: `${monthLabel(latest.month)} retail`, value: fmtMoney(latest.retail.sales) },
+          { label: `${monthLabel(latest.month)} wholesale`, value: fmtMoney(latest.wholesale.sales) },
+          { label: `${monthLabel(latest.month)} total`, value: fmtMoney(latest.total.sales) },
+          { label: `${monthLabel(latest.month)} margin`, value: latest.total.costedSales.isZero() ? "Cost pending" : `${fmtMoney(latest.total.margin)}${latest.marginPct ? ` · ${latest.marginPct.toFixed(1)}%` : ""}`, tone: latest.total.complete ? "good" : "warn" },
+          { label: `${months} months total`, value: fmtMoney(t.total.sales) },
+          { label: `${months} months margin`, value: t.total.costedSales.isZero() ? "Cost pending" : fmtMoney(t.total.margin), tone: t.total.complete ? "good" : "warn" },
+        ],
+        note: t.total.complete
+          ? undefined
+          : `Margin incomplete: ${fmtMoney(t.total.pendingSales)} of sales in these months have no cost or margin entered (Cost pending). Margins shown are only for the sales with a cost entered, and Margin % is shown only for months where every sale has a cost. Add the cost by editing those sales or day-end totals.`,
       };
     }
     case "monthly": {

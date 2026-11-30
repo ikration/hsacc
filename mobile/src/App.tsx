@@ -31,10 +31,14 @@ export default function App() {
   const [newSale, setNewSale] = useState(0);
   const [newPurchase, setNewPurchase] = useState(0);
   const [newDayEnd, setNewDayEnd] = useState(0);
+  const [newWDayEnd, setNewWDayEnd] = useState(0);
+  const [openReports, setOpenReports] = useState(0);
   const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
   const go: Go = (where) => {
     if (where === "sale") (setNewSale((n) => n + 1), setTab("sales"));
     else if (where === "dayend") (setNewDayEnd((n) => n + 1), setTab("sales"));
+    else if (where === "wdayend") (setNewWDayEnd((n) => n + 1), setTab("sales"));
+    else if (where === "reports") (setOpenReports((n) => n + 1), setTab("more"));
     else if (where === "purchase") (setNewPurchase((n) => n + 1), setTab("purchase"));
     else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1 })), setTab("money"));
   };
@@ -120,7 +124,7 @@ export default function App() {
           <Home me={me} active={tab === "home"} go={go} />
         </section>
         <section hidden={tab !== "sales"}>
-          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} dayEndSignal={newDayEnd} />
+          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} dayEndSignal={newDayEnd} wholesaleDayEndSignal={newWDayEnd} />
         </section>
         <section hidden={tab !== "purchase"}>
           <VoucherTab mode="purchase" me={me} active={tab === "purchase"} openSignal={newPurchase} />
@@ -129,7 +133,7 @@ export default function App() {
           <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
         </section>
         <section hidden={tab !== "more"}>
-          <More me={me} onLogout={logout} go={go} active={tab === "more"} />
+          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} />
         </section>
       </main>
       <nav className="bottom-nav">

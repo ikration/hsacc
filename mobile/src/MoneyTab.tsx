@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Me, type Party, type Row, type Saved } from "./api";
+import { api, canEdit, type Me, type Party, type Row, type Saved } from "./api";
 import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal } from "./format";
 import { AccountChips } from "./AccountChips";
 import { PartyPicker } from "./PartyPicker";
-import { Empty, PullScroll, Spinner, StatusChip, useUi } from "./ui";
+import { Empty, PullScroll, Sheet, Spinner, StatusChip, useUi } from "./ui";
+import { PdfActions } from "./pdf";
 import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
@@ -67,7 +68,9 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
   const [error, setError] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [listErr, setListErr] = useState("");
+  const [openRow, setOpenRow] = useState<Row | null>(null);
   const loaded = useRef(false);
+  const editor = canEdit(me);
 
   const load = useCallback(async () => {
     setListErr("");
@@ -115,6 +118,7 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
 
   return (
     <>
+      {editor && (
       <div className="pad card-form">
         <label className={"amount-box " + (rec ? "in" : "out")}>
           <span>{rec ? "Amount received" : "Amount paid"}</span>
@@ -161,8 +165,13 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
           {saving ? "Saving…" : `${rec ? "Save receipt" : "Save payment"}${parseNum(amount) > 0 ? " · " + money(parseNum(amount)) : ""}`}
         </button>
       </div>
+      )}
       <div className="section-head pad">
         <h2>Recent {rec ? "receipts" : "payments"}</h2>
+      </div>
+      <div className="pad">
+        <PdfActions compact q={{ doc: "money", dir: rec ? "in" : "out", from: todayLocal().slice(0, 8) + "01", to: todayLocal() }} title={`${rec ? "Receipts" : "Payments"} this month`} />
+        <div className="hint" style={{ marginTop: 4 }}>PDF of this month&apos;s {rec ? "receipts" : "payments"}. Tap an entry for its voucher PDF.</div>
       </div>
       {listErr && (
         <div className="pad">
@@ -178,7 +187,7 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
       {rows && rows.length === 0 && <Empty title={rec ? "No receipts yet" : "No payments yet"} />}
       <ul className="list">
         {rows?.map((r) => (
-          <li key={r.id} className="list-row static">
+          <li key={r.id} className="list-row" role="button" tabIndex={0} onClick={() => setOpenRow(r)}>
             <div className="lr-top">
               <b>{r.party}</b>
               <b className={rec ? "t-in" : "t-out"}>{money(r.amount)}</b>
@@ -194,6 +203,18 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
           </li>
         ))}
       </ul>
+      <Sheet open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
+        {openRow && (
+          <div className="detail">
+            <div className="kv"><span>Party</span><b>{openRow.party}</b></div>
+            <div className="kv"><span>Date</span><b>{dateText(openRow.date)}</b></div>
+            <div className="kv"><span>Amount</span><b>{money(openRow.amount)}</b></div>
+            {openRow.account && <div className="kv"><span>{rec ? "Received in" : "Paid from"}</span><b>{openRow.account}</b></div>}
+            {openRow.note && <div className="kv"><span>Note</span><b>{openRow.note}</b></div>}
+            <PdfActions q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }

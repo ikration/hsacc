@@ -7,6 +7,10 @@ const staff = { id: 2, name: "Staff", username: "staff", role: "STAFF" as const 
 let signedIn: typeof owner | typeof staff = owner;
 vi.mock("@/lib/auth", () => ({
   requireUser: async () => signedIn,
+  requireEditor: async () => {
+    if (signedIn && (signedIn as { role: string }).role === "VIEWER") throw new Error("View-only access: you can look at everything and download PDFs, but not make changes.");
+    return signedIn;
+  },
   requireOwner: async () => signedIn,
   getUser: async () => signedIn,
 }));

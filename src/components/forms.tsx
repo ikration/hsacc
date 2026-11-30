@@ -4,10 +4,19 @@ import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
 import type { FormState } from "@/lib/actions";
 import { btnPrimary } from "./ui";
+import { useRole } from "./search-select";
 
-export function Submit({ children, className = btnPrimary, name, value, busy }: { children: React.ReactNode; className?: string; name?: string; value?: string; busy?: boolean }) {
+/** Save button. A view-only login sees "View only" instead (the server refuses its changes anyway); allowViewer is for read-only forms such as downloads. */
+export function Submit({ children, className = btnPrimary, name, value, busy, allowViewer }: { children: React.ReactNode; className?: string; name?: string; value?: string; busy?: boolean; allowViewer?: boolean }) {
   const status = useFormStatus();
+  const viewer = useRole() === "VIEWER" && !allowViewer;
   const pending = busy ?? status.pending;
+  if (viewer)
+    return (
+      <button type="button" disabled className={className} title="View-only access">
+        View only
+      </button>
+    );
   return (
     <button type="submit" disabled={pending} className={className} name={name} value={value}>
       {pending ? "Saving…" : children}

@@ -12,6 +12,7 @@ import { db } from "./db";
 import { audit } from "./audit";
 import { D, money } from "./num";
 import type { CurrentUser } from "./auth";
+import { VIEW_ONLY } from "./roles";
 
 export const QUICK_KINDS = ["item", "group", "customer", "supplier", "narration", "ledger", "category", "account"] as const;
 export type QuickKind = (typeof QUICK_KINDS)[number];
@@ -125,6 +126,7 @@ export async function quickCreate(user: CurrentUser, raw: unknown): Promise<Quic
   const name = cleanName(d.name);
   if (name.length > maxLen[kind]) return { ok: false, error: `The name can be at most ${maxLen[kind]} letters.` };
   if (!nameKey(name)) return { ok: false, error: "Type a name with letters or numbers." };
+  if (user.role === "VIEWER") return { ok: false, error: VIEW_ONLY };
   if (OWNER_ONLY.includes(kind) && user.role !== "OWNER") return { ok: false, error: `Only the owner can add a new ${label[kind]}. Ask the owner, or pick one from the list.` };
 
   try {

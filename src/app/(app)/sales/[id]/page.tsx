@@ -12,6 +12,7 @@ import { marginPct } from "@/lib/costing";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 import { pdfDate } from "@/lib/pdf/template";
 import { saleTotals } from "@/lib/margin";
+import { dayEndKind } from "@/lib/day-end";
 
 export default async function SaleDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
   const [v, user] = await Promise.all([
@@ -30,16 +31,17 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
   const pend = <span className="text-[12.5px] font-medium text-amber-700">Pending</span>;
   const gross = v.lines.reduce((a, l) => a.plus(l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount)), ZERO);
   const wholesale = v.channel === "WHOLESALE";
+  const dayEnd = dayEndKind(v.note);
   return (
     <>
       {(await searchParams).saved && <div className="no-print"><Notice>Saved {v.number}. Stock{v.partyId ? ", the customer's account" : ""} and cash/bank are updated.</Notice></div>}
       <div className="no-print">
       <PageHead
-        title={`${wholesale ? "Wholesale invoice" : "Retail sale"} ${v.number}`}
+        title={`${dayEnd === "WHOLESALE" ? "Wholesale day-end total" : dayEnd === "RETAIL" ? "Retail day-end total" : wholesale ? "Wholesale invoice" : "Retail sale"} ${v.number}`}
         sub={fmtDateLong(fromDate(v.date))}
         actions={
           <>
-            {v.status === "ACTIVE" && <LinkButton href={`/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
+            {v.status === "ACTIVE" && <LinkButton href={dayEnd === "WHOLESALE" ? "/sales/wholesale-day-end" : dayEnd === "RETAIL" ? "/sales/day-end" : `/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
             <ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />
             <a href={`/api/pdf?doc=voucher&id=${v.id}&inline=1`} target="_blank" rel="noopener" className="no-print inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-ink hover:bg-tint">Print invoice</a>
             {v.status === "ACTIVE" && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
@@ -51,10 +53,10 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}. Stock, the customer&apos;s account and cash/bank no longer include it.</Notice>}
       <PrintLetterhead title={v.status === "CANCELLED" ? "Sales invoice (cancelled)" : "Sales invoice"} number={v.number} date={pdfDate(fromDate(v.date))} to={v.party ? [v.party.name, v.party.town ?? "", v.party.phone ?? ""] : ["Walk-in customer"]} />
       <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
-        <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : "Walk-in"}</div></Card>
+        <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : dayEnd === "WHOLESALE" ? "All wholesale parties (day total)" : "Walk-in"}</div></Card>
         <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
         <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : "–"}</div></Card>
-        <Card><div className="text-[13px] text-mute">Credit</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
+        <Card><div className="text-[13px] text-mute">{dayEnd === "WHOLESALE" ? "Not received with it" : "Credit"}</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
       </div>
       {(t.costedLines > 0 || t.pendingLines > 0) && (
         <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">

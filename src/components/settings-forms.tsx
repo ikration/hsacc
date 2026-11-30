@@ -49,7 +49,7 @@ export function UserForm({ u }: { u?: { id: number; name: string; username: stri
       <Field label="Name"><input name="name" defaultValue={u?.name} required className={inputCls} /></Field>
       <Field label="Username"><input name="username" defaultValue={u?.username} required autoCapitalize="none" className={inputCls} /></Field>
       <Field label={u ? "New password (optional)" : "Password"}><input name="password" type="password" autoComplete="new-password" className={inputCls} /></Field>
-      <Field label="Role"><select name="role" defaultValue={u?.role ?? "STAFF"} className={inputCls}><option value="STAFF">Staff</option><option value="OWNER">Owner</option></select></Field>
+      <Field label="Role"><select name="role" defaultValue={u?.role ?? "STAFF"} className={inputCls}><option value="OWNER">Admin – full access</option><option value="STAFF">Editor – entries &amp; editing</option><option value="VIEWER">Viewer – read only</option></select></Field>
       <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={u?.active ?? true} className="h-5 w-5" />Active</label>
       <Submit className={btnGhost}>{u ? "Save" : "Add user"}</Submit>
     </ActionForm>

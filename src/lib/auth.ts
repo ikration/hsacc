@@ -5,12 +5,13 @@ import { redirect } from "next/navigation";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
+import { canEdit, VIEW_ONLY } from "./roles";
 
 const COOKIE = "hs_session";
 const DAYS = 30;
 const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
-export type CurrentUser = { id: number; name: string; username: string; role: "OWNER" | "STAFF" };
+export type CurrentUser = { id: number; name: string; username: string; role: "OWNER" | "STAFF" | "VIEWER" };
 
 export async function createSession(userId: number) {
   const token = crypto.randomBytes(32).toString("base64url");
@@ -66,6 +67,13 @@ export const getUser = cache(async (): Promise<CurrentUser | null> => {
 export async function requireUser(): Promise<CurrentUser> {
   const u = await getUser();
   if (!u) redirect("/login");
+  return u;
+}
+
+/** Any signed-in user who may create, edit or delete (owner or staff, never a viewer). */
+export async function requireEditor(): Promise<CurrentUser> {
+  const u = await requireUser();
+  if (!canEdit(u.role)) throw new Error(VIEW_ONLY);
   return u;
 }
 

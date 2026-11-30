@@ -83,3 +83,18 @@
 .hs-bar { animation: hs-bar 1.1s ease-in-out infinite; }
 .hs-skel { background: linear-gradient(90deg, #eef2f7 0%, #f7f9fc 50%, #eef2f7 100%); background-size: 800px 100%; animation: hs-shimmer 1.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .hs-pulse, .hs-bar, .hs-skel, .hs-sheet, .hs-fade { animation: none; } }
+
+/* View-only login: links that open entry screens are hidden (the server refuses changes anyway). */
+[data-viewer] a[href$="/new"],
+[data-viewer] a[href*="/new?"],
+[data-viewer] a[href$="/edit"],
+[data-viewer] a[href*="/edit?"],
+[data-viewer] a[href^="/sales/day-end"],
+[data-viewer] a[href^="/sales/wholesale-day-end"],
+[data-viewer] a[href^="/stock/count"],
+[data-viewer] a[href^="/stock/import"],
+[data-viewer] a[href^="/stock/unassigned"],
+[data-viewer] a[href^="/parties/duplicates"],
+[data-viewer] .edit-only {
+  display: none !important;
+}

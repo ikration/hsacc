@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PageHead, Empty, LinkButton } from "@/components/ui";
 import { DayEndForm } from "@/components/day-end-form";
+import { ExportPdfButton } from "@/components/export-pdf-button";
 import { groupOpts } from "@/lib/options";
 import { db } from "@/lib/db";
 import { todayStr } from "@/lib/dates";
@@ -16,9 +17,9 @@ export default async function DayEnd() {
   return (
     <>
       <PageHead
-        title="Day-end retail total"
+        title="Retail day-end total"
         sub="The whole day's counter sales in one entry: amount and margin. Quantity is 1."
-        actions={<LinkButton href="/sales/new?type=retail">Split by group instead</LinkButton>}
+        actions={<><ExportPdfButton href={`/api/pdf?doc=dayend&channel=RETAIL&month=${todayStr().slice(0, 7)}`} label="This month PDF" /><LinkButton href="/sales/new?type=retail">Split by group instead</LinkButton></>}
       />
       <DayEndForm groups={groups} accounts={accounts} today={todayStr()} lastGroupId={last?.groupId ?? null} />
     </>

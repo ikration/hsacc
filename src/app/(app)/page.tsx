@@ -6,7 +6,9 @@ import { ensureStock } from "@/lib/stock";
 import { buckets, cashFlow, marginAnalytics, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
 import { Notice, Stat, Stats, btnGhost } from "@/components/ui";
 import { Icon, type IconName } from "@/components/icons";
-import { Bars, C, ChartCard, Columns, Donut, Figure, Legend, fmtShort } from "@/components/charts";
+import { Bars, C, ChartCard, Columns, Donut, Figure, Legend, PairColumns, fmtShort } from "@/components/charts";
+import { MonthPicker } from "@/components/month-picker";
+import { isMonthStr, monthLabel, monthOptions, monthShort, monthlySales, type ChannelMonth } from "@/lib/monthly-sales";
 import { DailyReportButton } from "@/components/daily-report-button";
 import { D, fmtMoney, fmtPct, sum, ZERO } from "@/lib/num";
 import { marginPct } from "@/lib/costing";
@@ -14,7 +16,8 @@ import { fmtDate, fmtDateLong, toDate, todayStr } from "@/lib/dates";
 
 const QUICK: { href: string; label: string; icon: IconName; c: string }[] = [
   { href: "/sales/new?type=retail", label: "Retail sale", icon: "sales", c: "text-sale bg-blue-50" },
-  { href: "/sales/day-end", label: "Day-end total", icon: "closing", c: "text-sale bg-blue-50" },
+  { href: "/sales/day-end", label: "Retail day-end", icon: "closing", c: "text-sale bg-blue-50" },
+  { href: "/sales/wholesale-day-end", label: "Wholesale day-end", icon: "closing", c: "text-sale bg-blue-50" },
   { href: "/sales/new?type=wholesale", label: "Wholesale", icon: "sales", c: "text-sale bg-blue-50" },
   { href: "/purchases/new", label: "Purchase", icon: "purchase", c: "text-purchase bg-violet-50" },
   { href: "/money/new?type=RECEIPT", label: "Receipt", icon: "arrowIn", c: "text-good bg-green-50" },
@@ -32,7 +35,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const bs = buckets(today, days);
   const from = bs[0].from;
   await ensureStock();
-  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent, margin] = await Promise.all([
+  const month = isMonthStr(sp.month) ? sp.month : today.slice(0, 7);
+  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent, margin, months, monthOpts] = await Promise.all([
     salesSummary(today, today),
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
@@ -45,7 +49,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     salesByGroup(from, today),
     db.voucher.findMany({ where: { partyId: { not: null }, type: { in: ["SALE", "PURCHASE", "RECEIPT", "PAYMENT"] } }, orderBy: [{ date: "desc" }, { id: "desc" }], take: 6, select: { id: true, number: true, type: true, date: true, amount: true, paidAmount: true, status: true, party: { select: { id: true, name: true } } } }),
     marginAnalytics(bs),
+    monthlySales(month, 12),
+    monthOptions(),
   ]);
+  const mSel = months[0];
+  const mMargin = (c: ChannelMonth) => (c.sales.isZero() ? "–" : c.costedSales.isZero() ? "Cost pending" : fmtMoney(c.margin));
   const sumOf = (t: string, k: "amount" | "paidAmount" = "amount") => D(money.find((m) => m.type === t)?._sum[k] ?? 0);
   const receipts = sumOf("RECEIPT");
   const supplierPaid = sumOf("PAYMENT").plus(sumOf("PURCHASE", "paidAmount"));
@@ -103,7 +111,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       )}
 
       {/* one-tap entries (phones use the New button at the top) */}
-      <div className="no-print mb-5 hidden grid-cols-7 gap-2 md:grid">
+      <div className="no-print mb-5 hidden grid-cols-4 gap-2 md:grid xl:grid-cols-8">
         {QUICK.map((q) => (
           <Link key={q.href} href={q.href} className="flex items-center gap-2.5 rounded-xl border border-line bg-white px-3 py-2.5 text-sm font-medium transition-colors hover:border-[#d0d5dd] hover:bg-bg">
             <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${q.c}`}><Icon name={q.icon} className="size-[18px]" /></span>
@@ -128,6 +136,63 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Stat bare label="To pay" value={fmtMoney(suppOut)} tone="bad" href="/parties?show=payable" />
         <Stat bare label="Stock value" value={fmtMoney(stockValue)} href="/stock" />
       </Stats>
+
+      <div className="mt-6 mb-3 flex flex-wrap items-end justify-between gap-2">
+        <h2 className="text-[13px] font-semibold text-mute">Retail &amp; wholesale · by month</h2>
+        <MonthPicker base={days === 30 ? "/" : `/?days=${days}`} month={month} options={(monthOpts.includes(month) ? monthOpts : [month, ...monthOpts]).map((m) => ({ value: m, label: monthLabel(m) }))} />
+      </div>
+      <ChartCard
+        title={`${monthLabel(month)} sales`}
+        sub="From the retail and wholesale day-end totals and invoices of the month"
+        right={<div className="flex flex-wrap items-center gap-3"><Legend items={[{ label: "Retail", color: C.retail }, { label: "Wholesale", color: C.wholesale }]} /><Link href={`/reports?tab=salesmonthly&month=${month}`} className="text-[12.5px] font-medium text-navy">Monthly report</Link></div>}
+      >
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+          <div>
+            <div className="flex items-center gap-4">
+              <Donut
+                size={116}
+                parts={[
+                  { name: "Retail", value: mSel.retail.sales, color: C.retail },
+                  { name: "Wholesale", value: mSel.wholesale.sales, color: C.wholesale },
+                ]}
+                center={<><span className="text-[11px] text-mute">Total</span><span className="num text-[15px] font-semibold">{fmtShort(mSel.total.sales)}</span></>}
+              />
+              <div className="grid min-w-0 flex-1 gap-2">
+                <Figure label="Retail sales" value={fmtMoney(mSel.retail.sales)} color={C.retail} />
+                <Figure label="Wholesale sales" value={fmtMoney(mSel.wholesale.sales)} color={C.wholesale} />
+                <Figure label="Total sales" value={fmtMoney(mSel.total.sales)} />
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3">
+              <Figure label="Retail margin" value={mMargin(mSel.retail)} />
+              <Figure label="Wholesale margin" value={mMargin(mSel.wholesale)} />
+              <Figure label={`Total margin${mSel.marginPct ? ` · ${mSel.marginPct.toFixed(1)}%` : ""}`} value={mMargin(mSel.total)} tone="good" />
+            </div>
+            {!mSel.total.complete && !mSel.total.sales.isZero() && (
+              <Link href={`/reports?tab=salesmonthly&month=${month}`} className="mt-3 block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800 hover:bg-amber-100">
+                Margin incomplete: {fmtMoney(mSel.total.pendingSales)} of {monthLabel(month)} sales have no cost entered, so the margin above is only for the rest.
+              </Link>
+            )}
+          </div>
+          <div>
+            <div className="mb-2 text-[12.5px] font-medium text-mute">Monthly sales trend · 12 months to {monthShort(month)}</div>
+            <PairColumns
+              height={170}
+              empty="No sales in these months yet"
+              cols={[...months].reverse().map((r) => ({
+                label: monthShort(r.month).slice(0, 3),
+                href: `/?${days === 30 ? "" : `days=${days}&`}month=${r.month}`,
+                active: r.month === month,
+                note: monthLabel(r.month),
+                bars: [
+                  { name: "Retail", value: r.retail.sales, color: C.retail },
+                  { name: "Wholesale", value: r.wholesale.sales, color: C.wholesale },
+                ],
+              }))}
+            />
+          </div>
+        </div>
+      </ChartCard>
 
       <div className="mt-6 mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[13px] font-semibold text-mute">Trends · {period}</h2>
