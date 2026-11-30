@@ -10,12 +10,13 @@ type Opt = { id: number; name: string };
 type T = "RECEIPT" | "PAYMENT" | "EXPENSE" | "TRANSFER";
 
 const fmt = (x: number) => "₹" + Math.abs(x).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** + they owe us, - we owe them */
-function describe(b: number, isSupplierSide: boolean) {
-  if (Math.abs(b) < 0.005) return "All clear";
-  if (b > 0) return (isSupplierSide ? "Advance given " : "They owe ") + fmt(b);
-  return "We owe " + fmt(b);
+/** Net balance in words: + they owe us, - we owe them */
+function describe(b: number) {
+  if (Math.abs(b) < 0.005) return "Settled";
+  if (b > 0) return "Net receivable " + fmt(b);
+  return "Net payable " + fmt(b);
 }
+export type PartyBal = { receive: number; pay: number; net: number };
 
 export type MoneyInitial = {
   id?: number;
@@ -43,7 +44,7 @@ export function MoneyForm({
   suppliers: Opt[];
   accounts: Opt[];
   categories: Opt[];
-  balances: Record<number, number>;
+  balances: Record<number, PartyBal>;
   allowTypeSwitch: boolean;
 }) {
   const [state, action, busy] = useActionState(saveMoney, undefined);
@@ -58,11 +59,14 @@ export function MoneyForm({
   const [amount, setAmount] = useState(initial.amount);
   const [note, setNote] = useState(initial.note);
 
+  // Every party can be chosen on a receipt or a payment; the usual ones for this type come first.
   const parties = type === "RECEIPT" ? customers : suppliers;
   const amt = Number(amount) || 0;
   // When editing, the stored balance already includes this entry; take it out to show the "before" figure.
-  const editAdj = initial.id && initial.partyId === partyId ? (initial.type === "RECEIPT" ? Number(initial.amount) : -Number(initial.amount)) : 0;
-  const before = partyId !== "" ? (balances[partyId] ?? 0) + editAdj : 0;
+  const editing = !!initial.id && initial.partyId === partyId;
+  const editAdj = editing ? (initial.type === "RECEIPT" ? Number(initial.amount) : -Number(initial.amount)) : 0;
+  const pb = partyId !== "" ? balances[partyId] : undefined;
+  const before = (pb?.net ?? 0) + editAdj;
   const after = type === "RECEIPT" ? before - amt : before + amt;
 
   const payload = JSON.stringify({
@@ -143,14 +147,22 @@ export function MoneyForm({
               value={partyId}
               onChange={setPartyId}
               required
-              placeholder={type === "RECEIPT" ? "Search customer…" : "Search supplier…"}
-              ariaLabel={type === "RECEIPT" ? "Customer" : "Supplier"}
-              add={type === "RECEIPT" ? { kind: "customer", label: "customer" } : { kind: "supplier", label: "supplier" }}
+              placeholder="Search party (name or mobile)…"
+              ariaLabel="Party"
+              add={type === "RECEIPT" ? { kind: "customer", label: "party" } : { kind: "supplier", label: "party" }}
             />
             {partyId !== "" && (
-              <span className="mt-1.5 flex justify-between text-[13px]">
-                <span className="text-mute">Balance now: {describe(before, type === "PAYMENT")}</span>
-                {amt > 0 && <span className={`font-medium ${Math.abs(after) < 0.005 ? "text-good" : "text-ink"}`}>After: {describe(after, type === "PAYMENT")}</span>}
+              <span className="mt-2 block rounded-[10px] bg-bg px-3 py-2 text-[13px]">
+                {pb && !editing && (
+                  <span className="flex flex-wrap justify-between gap-x-3">
+                    <span>To receive <b className="num text-good">{fmt(pb.receive)}</b></span>
+                    <span>To pay <b className="num text-bad">{fmt(pb.pay)}</b></span>
+                  </span>
+                )}
+                <span className="mt-0.5 flex flex-wrap justify-between gap-x-3">
+                  <span className="text-mute">{editing ? "Before this entry" : "Now"}: {describe(before)}</span>
+                  {amt > 0 && <span className={`font-medium ${Math.abs(after) < 0.005 ? "text-good" : "text-ink"}`}>After: {describe(after)}</span>}
+                </span>
               </span>
             )}
           </Field>

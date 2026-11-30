@@ -251,32 +251,115 @@ export async function accountBalances(upTo?: string, tx: Tx = db) {
   return accounts.map((a) => ({ account: a, balance: bal.get(a.id)! }));
 }
 
-/** + means the party owes us; - means we owe them. Totals come from the database, not every entry. */
-export async function partyBalances(tx: Tx = db) {
+// ---------- Parties ----------
+//
+// One party can be both a customer and a supplier. Two separate figures are kept for each party,
+// worked out from the entries (never stored):
+//   receivable side = opening (if they owed us) + sales on credit (incl. day-end credit) − receipts
+//   payable side    = opening (if we owed them) + purchases on credit − payments
+// Money received or paid with the sale/purchase itself is taken off that sale/purchase only.
+// If one side goes below zero it is an advance and moves to the other side (money they paid us in
+// advance is something we owe them, and the other way round). Two advances cancel each other.
+// To receive − To pay is always the same net balance as before (+ they owe us, − we owe them).
+
+export type PartyTotals = {
+  sales: Decimal; // every sale to them (value of goods), incl. day-end wholesale credit
+  purchases: Decimal; // every purchase from them
+  receipts: Decimal; // receipt entries from them
+  payments: Decimal; // payment entries to them
+  paidAtSale: Decimal; // money received with the sales themselves
+  paidAtPurchase: Decimal; // money paid with the purchases themselves
+};
+
+/** Splits a party's position into To receive and To pay (see the note above). */
+export function splitBalance(opening: Decimal, t: PartyTotals) {
+  const r = (opening.gt(0) ? opening : ZERO).plus(t.sales).minus(t.paidAtSale).minus(t.receipts);
+  const p = (opening.lt(0) ? opening.neg() : ZERO).plus(t.purchases).minus(t.paidAtPurchase).minus(t.payments);
+  const advRec = r.lt(0) ? r.neg() : ZERO; // they paid us more than they owed: we owe them
+  const advPay = p.lt(0) ? p.neg() : ZERO; // we paid them more than we owed: they owe us
+  const both = Decimal.min(advRec, advPay);
+  const receive = (r.gt(0) ? r : ZERO).plus(advPay).minus(both);
+  const pay = (p.gt(0) ? p : ZERO).plus(advRec).minus(both);
+  return { receive, pay, net: receive.minus(pay) };
+}
+
+const noTotals = (): PartyTotals => ({ sales: ZERO, purchases: ZERO, receipts: ZERO, payments: ZERO, paidAtSale: ZERO, paidAtPurchase: ZERO });
+
+export type PartyBalance = {
+  party: Prisma.PartyGetPayload<object>;
+  /** net: + they owe us, − we owe them */
+  balance: Decimal;
+  receive: Decimal;
+  pay: Decimal;
+  totals: PartyTotals;
+  lastActivity: string | null;
+};
+
+/**
+ * Every party (or only `ids`) with To receive, To pay, net balance and totals. Totals are added up
+ * by the database. Records merged into another party are left out unless `withMerged`.
+ */
+export async function partyBalances(tx: Tx = db, opts: { ids?: number[]; withMerged?: boolean; upTo?: string } = {}): Promise<PartyBalance[]> {
+  const ids = opts.ids;
+  if (ids && !ids.length) return [];
+  const cond = [Prisma.sql`TRUE`];
+  if (ids) cond.push(Prisma.sql`c."partyId" = ANY(${ids}::int[])`);
+  if (opts.upTo) cond.push(Prisma.sql`d."date" <= ${opts.upTo}::date`);
   const [parties, vouchers, credits] = await Promise.all([
-    tx.party.findMany({ orderBy: { name: "asc" } }),
+    tx.party.findMany({ where: { ...(ids ? { id: { in: ids } } : {}), ...(opts.withMerged || ids ? {} : { mergedIntoId: null }) }, orderBy: { name: "asc" } }),
     tx.voucher.groupBy({
       by: ["partyId", "type"],
-      where: { status: "ACTIVE", partyId: { not: null }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
+      where: { status: "ACTIVE", partyId: ids ? { in: ids } : { not: null }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] }, ...(opts.upTo ? { date: { lte: toDate(opts.upTo) } } : {}) },
       _sum: { amount: true, paidAmount: true },
       _max: { date: true },
     }),
     tx.$queryRaw<{ partyId: number; amount: Prisma.Decimal; last: Date }[]>`
-      SELECT c."partyId", SUM(c."amount") AS amount, MAX(d."date") AS last FROM "DayCredit" c JOIN "DayClosing" d ON d."id" = c."dayClosingId" GROUP BY c."partyId"`,
+      SELECT c."partyId", SUM(c."amount") AS amount, MAX(d."date") AS last FROM "DayCredit" c JOIN "DayClosing" d ON d."id" = c."dayClosingId"
+      WHERE ${Prisma.join(cond, " AND ")} GROUP BY c."partyId"`,
   ]);
-  const bal = new Map<number, Decimal>(parties.map((p) => [p.id, D(p.openingBalance)]));
+  const tot = new Map<number, PartyTotals>();
   const last = new Map<number, string>();
-  const add = (id: number, v: Decimal, d: Date | null) => {
-    bal.set(id, (bal.get(id) ?? ZERO).plus(v));
+  const get = (id: number) => {
+    let t = tot.get(id);
+    if (!t) tot.set(id, (t = noTotals()));
+    return t;
+  };
+  const seen = (id: number, d: Date | null) => {
     if (!d) return;
     const s = fromDate(d);
     if ((last.get(id) ?? "") < s) last.set(id, s);
   };
-  for (const v of vouchers) add(v.partyId!, partyEffect(v.type, D(v._sum.amount ?? 0), D(v._sum.paidAmount ?? 0)), v._max.date);
-  for (const c of credits) add(c.partyId, D(c.amount), c.last);
-  return parties.map((p) => ({ party: p, balance: bal.get(p.id)!, lastActivity: last.get(p.id) ?? null }));
+  for (const v of vouchers) {
+    const t = get(v.partyId!), amt = D(v._sum.amount ?? 0), paid = D(v._sum.paidAmount ?? 0);
+    if (v.type === "SALE") {
+      t.sales = t.sales.plus(amt);
+      t.paidAtSale = t.paidAtSale.plus(paid);
+    } else if (v.type === "PURCHASE") {
+      t.purchases = t.purchases.plus(amt);
+      t.paidAtPurchase = t.paidAtPurchase.plus(paid);
+    } else if (v.type === "RECEIPT") t.receipts = t.receipts.plus(amt);
+    else if (v.type === "PAYMENT") t.payments = t.payments.plus(amt);
+    seen(v.partyId!, v._max.date);
+  }
+  for (const c of credits) {
+    const t = get(c.partyId);
+    t.sales = t.sales.plus(D(c.amount));
+    seen(c.partyId, c.last);
+  }
+  return parties.map((p) => {
+    const totals = tot.get(p.id) ?? noTotals();
+    const s = splitBalance(D(p.openingBalance), totals);
+    return { party: p, balance: s.net, receive: s.receive, pay: s.pay, totals, lastActivity: last.get(p.id) ?? null };
+  });
 }
 
+/** Sum of To receive and To pay over parties. */
+export function partyTotalsOf(rows: { receive: Decimal; pay: Decimal }[]) {
+  const receive = sum(rows.map((r) => r.receive)), pay = sum(rows.map((r) => r.pay));
+  return { receive, pay, net: receive.minus(pay) };
+}
+
+/** Change in the net balance (+ they owe us more) from one entry. */
 export function partyEffect(type: VoucherType, amount: Decimal, paid: Decimal) {
   if (type === "SALE") return amount.minus(paid); // what the customer still owes for the sale
   if (type === "RECEIPT") return amount.neg();
@@ -285,7 +368,22 @@ export function partyEffect(type: VoucherType, amount: Decimal, paid: Decimal) {
   return ZERO;
 }
 
-export async function partyStatement(partyId: number, tx: Tx = db) {
+export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
+export const LEDGER_KINDS: Record<LedgerKind, string> = { SALE: "Sale", PURCHASE: "Purchase", RECEIPT: "Receipt", PAYMENT: "Payment" };
+export type StatementFilter = { from?: string; to?: string; kind?: LedgerKind | "" };
+
+/**
+ * One combined ledger for a party, from the shop's books:
+ *   Debit  = goods sold to them or money paid to them (they owe us more; "Out" from the shop)
+ *   Credit = money received from them or goods bought from them (they owe us less; "In" to the shop)
+ *   Balance = opening + debits − credits: + to receive (Dr), − to pay (Cr).
+ * A sale paid at the counter shows the sale as a debit and the money received with it as a credit on
+ * the same line, so it is listed and leaves the balance unchanged (same for a purchase paid with it).
+ *
+ * With a date range, the first row is the balance brought forward to the start date. With a type
+ * filter, only those rows are listed but each keeps its true running balance.
+ */
+export async function partyStatement(partyId: number, tx: Tx = db, f: StatementFilter = {}) {
   const [party, vouchers, credits] = await Promise.all([
     tx.party.findUniqueOrThrow({ where: { id: partyId } }),
     tx.voucher.findMany({
@@ -294,15 +392,10 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
     }),
     tx.dayCredit.findMany({ where: { partyId }, include: { dayClosing: true } }),
   ]);
-  // "out" and "in" are from the shop's side: goods sold or money paid went OUT; money received or goods bought came IN.
-  // Out raises what the party owes us; In lowers it.
-  type Row = { date: string; ref: string; href: string | null; text: string; out: Decimal; in: Decimal; cancelled: boolean };
+  type Row = { date: string; ref: string; href: string | null; kind: LedgerKind; text: string; out: Decimal; in: Decimal; cancelled: boolean; seq: number };
   const rows: Row[] = [];
   for (const v of vouchers) {
     const amount = D(v.amount), paid = D(v.paidAmount);
-    // A sale shows the goods that went out and the money received with it on the same line, so a
-    // sale paid in full at the counter is listed for reference and leaves the balance unchanged.
-    // A purchase likewise: goods came in, money paid with it went out.
     let out = ZERO, inn = ZERO, label: string;
     if (v.type === "SALE") {
       out = amount;
@@ -316,33 +409,66 @@ export async function partyStatement(partyId: number, tx: Tx = db) {
       const e = partyEffect(v.type, amount, paid);
       out = e.gt(0) ? e : ZERO;
       inn = e.lt(0) ? e.neg() : ZERO;
-      label = v.type === "RECEIPT" ? "Received" : "Paid";
+      label = v.type === "RECEIPT" ? "Money received" : "Money paid";
     }
     rows.push({
       date: fromDate(v.date),
       ref: v.number,
       href: `/${v.type === "SALE" ? "sales" : v.type === "PURCHASE" ? "purchases" : "money"}/${v.id}`,
+      kind: v.type as LedgerKind,
       text: label + (v.note ? ` · ${v.note}` : ""),
       out,
       in: inn,
       cancelled: v.status === "CANCELLED",
+      seq: v.id,
     });
   }
   for (const c of credits) {
     const d = fromDate(c.dayClosing.date);
-    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, text: "Wholesale on credit", out: D(c.amount), in: ZERO, cancelled: false });
+    rows.push({ date: d, ref: "Day " + d, href: `/closing/${d}`, kind: "SALE", text: "Wholesale on credit (day closing)", out: D(c.amount), in: ZERO, cancelled: false, seq: 0 });
   }
-  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  let run = D(party.openingBalance);
-  const withBal = rows.map((r) => {
+  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq));
+  const opening = D(party.openingBalance);
+  let run = opening;
+  const all = rows.map((r) => {
     if (!r.cancelled) run = run.plus(r.out).minus(r.in);
-    return { ...r, balance: run };
+    return { ...r, debit: r.out, credit: r.in, balance: run };
   });
-  return { party, opening: D(party.openingBalance), rows: withBal, closing: run };
+  const closing = run;
+  // balance brought forward to the start of the range
+  let broughtForward = opening;
+  for (const r of all) if (f.from && r.date < f.from) broughtForward = r.balance;
+  const inRange = all.filter((r) => (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to));
+  const shown = inRange.filter((r) => !f.kind || r.kind === f.kind);
+  const endBalance = inRange.length ? inRange[inRange.length - 1].balance : f.from ? broughtForward : opening;
+  const live = shown.filter((r) => !r.cancelled);
+  return {
+    party,
+    opening,
+    /** balance at the start of the range (= opening when there is no start date) */
+    broughtForward,
+    rows: shown,
+    totalDebit: sum(live.map((r) => r.debit)),
+    totalCredit: sum(live.map((r) => r.credit)),
+    /** balance at the end of the range */
+    endBalance,
+    /** balance now, after every entry */
+    closing,
+    filtered: !!(f.from || f.to || f.kind),
+  };
 }
+
 /** Balance in plain words from the shop's side: + they owe us (to receive), - we owe them (to pay). */
 export function balanceWords(b: Decimal, fmt: (d: Decimal) => string) {
   return b.isZero() ? "Settled" : b.gt(0) ? `${fmt(b)} to receive` : `${fmt(b.neg())} to pay`;
+}
+/** Running balance in ledger style: "₹500.00 Dr" (to receive) / "₹500.00 Cr" (to pay). */
+export function balanceDrCr(b: Decimal, fmt: (d: Decimal) => string) {
+  return b.isZero() ? "0.00" : b.gt(0) ? `${fmt(b)} Dr` : `${fmt(b.neg())} Cr`;
+}
+/** "Net receivable ₹3,000.00" / "Net payable ₹6,000.00" / "Settled". */
+export function netWords(b: Decimal, fmt: (d: Decimal) => string) {
+  return b.isZero() ? "Settled" : b.gt(0) ? `Net receivable ${fmt(b)}` : `Net payable ${fmt(b.neg())}`;
 }
 const fmtBill = (b: string | null) => (b ? `bill ${b} ` : "");
 

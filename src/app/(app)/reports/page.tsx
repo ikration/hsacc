@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { buildReport, REPORTS, type Col } from "@/lib/reports";
+import { buildReport, REPORTS, PARTY_REPORTS, type Col } from "@/lib/reports";
+import { LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
+import { partyOpts } from "@/lib/options";
 import { PageHead, LinkButton, Table, Empty } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { PrintButton } from "@/components/print-button";
@@ -33,21 +35,26 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const period: Period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const usesGroup = tab === "groups" || tab === "products" || tab === "stock" || tab === "register";
   const usesChannel = tab === "groups" || tab === "register";
-  const [groups, items] = await Promise.all([
+  const usesSearch = PARTY_REPORTS.includes(tab);
+  const q = usesSearch ? sp.q?.trim() || undefined : undefined;
+  const party = tab === "ledger" ? Number(sp.party) || undefined : undefined;
+  const kind = tab === "ledger" && sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined;
+  const [groups, items, parties] = await Promise.all([
     usesGroup ? db.productGroup.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
     // only the chosen group's items, never the full list
     tab === "groups" && group ? db.product.findMany({ where: { groupId: group }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
+    tab === "ledger" ? partyOpts("ANY", party) : [],
   ]);
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined });
+    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -95,6 +102,27 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 </select>
               </label>
             )}
+            {tab === "ledger" && (
+              <>
+                <label className="flex flex-col text-[13px] text-mute">Party
+                  <SearchSelectField name="party" defaultValue={party ?? null} options={parties} placeholder="Choose party" className="mt-1 w-56" ariaLabel="Party" />
+                </label>
+                <label className="flex flex-col text-[13px] text-mute">Type
+                  <select name="kind" defaultValue={kind ?? ""} className={`${inputCls} mt-1 w-40!`}>
+                    <option value="">All transactions</option>
+                    <option value="SALE">Sales</option>
+                    <option value="PURCHASE">Purchases</option>
+                    <option value="RECEIPT">Receipts</option>
+                    <option value="PAYMENT">Payments</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {usesSearch && (
+              <label className="flex flex-col text-[13px] text-mute">Search
+                <input name="q" defaultValue={q} placeholder="Party name or mobile" className={`${inputCls} mt-1 w-48!`} />
+              </label>
+            )}
             {tab === "groups" && (
               <label className="flex flex-col text-[13px] text-mute">Show
                 <select name="period" defaultValue={period} className={`${inputCls} mt-1 w-36!`}>
@@ -115,8 +143,10 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         </div>
       )}
       {error && <Empty>{error}</Empty>}
+      {tab === "ledger" && !party && <Empty>Choose a party above to see its combined ledger: sales, purchases, receipts and payments with a running balance.</Empty>}
+      {(tab === "outstanding" || tab === "receivable" || tab === "payable") && <p className="no-print mb-2 text-[13px] text-mute">Balances as at the &quot;To&quot; date. To receive and To pay are shown separately for each party.</p>}
       <h2 className="mb-2 font-semibold">{rep.title}</h2>
-      {error ? null : rep.rows.length === 0 ? <Empty>No records available for this period yet. Add sales or purchases and they will show here.</Empty> : (
+      {error || (tab === "ledger" && !party) ? null : rep.rows.length === 0 ? <Empty>No records available for this period yet. Add sales or purchases and they will show here.</Empty> : (
         <Table
           head={<tr>{rep.columns.map((c) => <th key={c.key} className={`px-3 py-2 font-medium ${right(c) ? "text-right" : ""}`}>{c.label}</th>)}</tr>}
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}

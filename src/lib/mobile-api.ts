@@ -7,8 +7,8 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { getUser, type CurrentUser } from "./auth";
 import { db } from "./db";
-import { D, ZERO, type Decimal } from "./num";
-import { partyEffect } from "./ledger";
+import { type Decimal } from "./num";
+import { partyBalances } from "./ledger";
 
 const LOCAL_ORIGIN = /^(https?|capacitor):\/\/localhost(:\d+)?$/;
 
@@ -67,25 +67,9 @@ export function payStatus(status: string, amount: Decimal, paid: Decimal) {
   return "Unpaid";
 }
 
-/** Current balance of a few parties (+ they owe us, - we owe them), same rules as the portal's partyBalances. */
+/** Current net balance of a few parties (+ they owe us, - we owe them), from the portal's partyBalances. */
 export async function balancesFor(ids: number[]) {
-  const out = new Map<number, Decimal>();
-  if (!ids.length) return out;
-  const [parties, vouchers, credits] = await Promise.all([
-    db.party.findMany({ where: { id: { in: ids } }, select: { id: true, openingBalance: true } }),
-    db.voucher.groupBy({
-      by: ["partyId", "type"],
-      where: { status: "ACTIVE", partyId: { in: ids }, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
-      _sum: { amount: true, paidAmount: true },
-    }),
-    db.$queryRaw<{ partyId: number; amount: Prisma.Decimal }[]>`
-      SELECT "partyId", SUM("amount") AS amount FROM "DayCredit" WHERE "partyId" = ANY(${ids}::int[]) GROUP BY "partyId"`,
-  ]);
-  for (const p of parties) out.set(p.id, D(p.openingBalance));
-  const add = (id: number, v: Decimal) => out.set(id, (out.get(id) ?? ZERO).plus(v));
-  for (const v of vouchers) add(v.partyId!, partyEffect(v.type, D(v._sum.amount ?? 0), D(v._sum.paidAmount ?? 0)));
-  for (const c of credits) add(c.partyId, D(c.amount));
-  return out;
+  return new Map((await partyBalances(db, { ids })).map((b) => [b.party.id, b.balance]));
 }
 
 /** Calls a portal server action with the JSON it expects; throws its error message if it refuses. */

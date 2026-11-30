@@ -128,7 +128,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
               <small>Whole day's sales in one entry</small>
             </button>
           )}
-          <input className="input search" type="search" placeholder={sale ? "Search invoice, customer" : "Search purchase, supplier, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+          <input className="input search" type="search" placeholder={sale ? "Search invoice, party" : "Search purchase, party, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
         </div>
         {err && (
           <div className="pad">
@@ -155,7 +155,7 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0 
                       Retail counter sales
                     </b>
                   ) : (
-                    <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+                    <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No party")}</b>
                   )}
                   <b className={sale ? "t-sale" : "t-purchase"}>{money(r.amount)}</b>
                 </div>
@@ -231,8 +231,8 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
           )}
           {!d.dayEnd && (
             <div className="kv">
-              <span>{sale ? "Customer" : "Supplier"}</span>
-              <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No supplier")}</b>
+              <span>Party</span>
+              <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No party")}</b>
             </div>
           )}
           {d.party?.phone && (

@@ -162,17 +162,17 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
         <Field label="Date">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
         </Field>
-        <Field label={wholesale ? "Customer (required)" : "Customer (only if some is on credit)"} className="sm:col-span-2">
+        <Field label={wholesale ? "Party (required)" : "Party (only if some is on credit)"} className="sm:col-span-2">
           <SearchSelect
             options={customers}
             value={partyId}
             onChange={setPartyId}
             emptyLabel={wholesale ? undefined : "Walk-in / counter"}
-            placeholder={wholesale ? "Search customer…" : "Walk-in / counter (type to search)"}
+            placeholder={wholesale ? "Search party (name or mobile)…" : "Walk-in / counter (type to search)"}
             required={wholesale}
             autoFocus={wholesale}
-            ariaLabel="Customer"
-            add={{ kind: "customer", label: "customer" }}
+            ariaLabel="Party"
+            add={{ kind: "customer", label: "party" }}
           />
         </Field>
       </div>
@@ -352,7 +352,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
               {diff !== 0
                 ? `₹${fmt(diff)} not yet split into cash / bank / credit`
                 : n(credit) > 0 && partyId === ""
-                  ? "Choose the customer for the credit"
+                  ? "Choose the party for the credit"
                   : total > 0 ? `Paid ₹${fmt(paid)}${n(credit) ? ` · credit ₹${fmt(n(credit))}` : ""}` : "Add a group sale to start"}
             </div>
           </>

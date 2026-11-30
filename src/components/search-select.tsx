@@ -255,8 +255,8 @@ export function SearchSelectField({ defaultValue, onChange, ...rest }: Omit<Para
 const TITLES: Record<QuickKind, string> = {
   item: "New inventory item",
   group: "New inventory group",
-  customer: "New customer",
-  supplier: "New supplier",
+  customer: "New party",
+  supplier: "New party",
   narration: "New narration",
   ledger: "New sales ledger",
   category: "New expense category",
@@ -367,7 +367,7 @@ export function QuickAddDialog({
     }
   };
   const party = kind === "customer" || kind === "supplier";
-  const nameLabel = kind === "item" ? "Item name" : kind === "narration" ? "Narration" : kind === "customer" ? "Customer name" : kind === "supplier" ? "Supplier name" : "Name";
+  const nameLabel = kind === "item" ? "Item name" : kind === "narration" ? "Narration" : kind === "customer" || kind === "supplier" ? "Party name" : "Name";
 
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -421,8 +421,8 @@ export function QuickAddDialog({
                 <label className="block">
                   <span className={labelCls}>Balance is</span>
                   <select value={f.openingSide} onChange={(e) => set("openingSide", e.target.value)} className={inputCls}>
-                    <option value="THEY_OWE">{kind === "customer" ? "They owe us" : "Advance we paid"}</option>
-                    <option value="WE_OWE">{kind === "customer" ? "Advance they paid" : "We owe them"}</option>
+                    <option value="THEY_OWE">Receivable (they owe us)</option>
+                    <option value="WE_OWE">Payable (we owe them)</option>
                   </select>
                 </label>
               </div>

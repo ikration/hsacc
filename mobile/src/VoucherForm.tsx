@@ -108,7 +108,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     else if (discount < 0 || discount > subtotal) problem = "Discount can't be more than the subtotal.";
     else if (paidN > total + 0.001) problem = `${sale ? "Amount received" : "Amount paid"} can't be more than the total.`;
     else if (paidN > 0 && !d.accountId) problem = "Choose the payment method.";
-    else if (outstanding > 0.001 && !d.party) problem = sale ? `${money(outstanding)} is unpaid. Choose the customer to put it on their account, or enter the full amount received.` : `${money(outstanding)} is unpaid. Choose the supplier, or enter the full amount paid.`;
+    else if (outstanding > 0.001 && !d.party) problem = sale ? `${money(outstanding)} is unpaid. Choose the party to put it on their account, or enter the full amount received.` : `${money(outstanding)} is unpaid. Choose the party, or enter the full amount paid.`;
     if (problem) {
       setError(problem);
       return;
@@ -168,13 +168,13 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
         </div>
 
         <div className="field">
-          <span>{sale ? "Customer" : "Supplier"}</span>
+          <span>Party</span>
           <PartyPicker
             kind={sale ? "CUSTOMER" : "SUPPLIER"}
-            label={sale ? "Customer" : "Supplier"}
+            label="Party"
             value={d.party}
             onChange={(p) => set({ party: p, mobile: p?.phone ?? (sale && !p ? d.mobile : "") })}
-            none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No supplier (cash purchase)", hint: "Must be paid in full." }}
+            none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No party (cash purchase)", hint: "Must be paid in full." }}
           />
         </div>
         </div>

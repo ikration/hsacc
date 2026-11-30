@@ -200,7 +200,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 </div>
               </>
             )}
-            <div className="foot-note">Customer and supplier statements are in More. Reports, inventory and edits are in More → Open portal.</div>
+            <div className="foot-note">Parties and their statements are in More. Reports, inventory and edits are in More → Open portal.</div>
           </>
         )}
       </PullScroll>

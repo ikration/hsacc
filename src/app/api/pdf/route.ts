@@ -3,7 +3,7 @@
 //   /api/pdf?doc=sales|purchases|money|expenses&from=&to=&…   lists with the screen's filters
 //   /api/pdf?doc=report&report=groups&from=&to=&… any Reports tab with its filters
 //   /api/pdf?doc=stock&date=&group=&…  /api/pdf?doc=product&id=   stock report, item stock movement
-//   /api/pdf?doc=parties&type=&due=   /api/pdf?doc=statement&party=   balances, ledgers
+//   /api/pdf?doc=parties&show=&q=   /api/pdf?doc=statement&party=&from=&to=&kind=   party balances, party statement
 //   /api/pdf?doc=accounts   /api/pdf?doc=book&account=&from=&to=       cash & bank
 import { getUser } from "@/lib/auth";
 import * as P from "@/lib/pdf/documents";
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
       case "stock": r = await P.stockPdf(sp); break;
       case "product": r = await P.productMovementPdf(id, sp); break;
       case "parties": r = await P.partiesPdf(sp); break;
-      case "statement": r = await P.statementPdf(Number(sp.party) || id); break;
+      case "statement": r = await P.statementPdf(Number(sp.party) || id, sp); break;
       case "accounts": r = await P.accountsPdf(); break;
       case "book": r = await P.accountBookPdf(Number(sp.account) || id, sp); break;
       case "report": r = await P.reportPdf(sp); break;

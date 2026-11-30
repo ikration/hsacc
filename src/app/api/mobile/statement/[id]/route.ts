@@ -1,27 +1,41 @@
-import { partyStatement } from "@/lib/ledger";
+import { partyBalances, partyStatement, LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
+import { isDateStr } from "@/lib/dates";
 import { ApiError, num, preflight, withUser } from "@/lib/mobile-api";
 
 export const OPTIONS = preflight;
 
 /**
- * A customer's or supplier's statement for the app, from the portal's own partyStatement.
- * "in" and "out" are from the shop's side: money received / goods bought came IN; goods sold /
- * money paid went OUT. Balance: + they owe us (to receive), - we owe them (to pay).
+ * A party's combined statement for the app, from the portal's own partyStatement.
+ * "out" = debit (goods sold / money paid went OUT of the shop), "in" = credit (money received /
+ * goods bought came IN). Balance: + they owe us (to receive), - we owe them (to pay).
+ * receive / pay are the party's To receive and To pay now, kept apart (a party can be both).
+ * Optional filters: ?kind=SALE|PURCHASE|RECEIPT|PAYMENT&from=YYYY-MM-DD&to=YYYY-MM-DD
  */
-export const GET = withUser(async (_req, _user, ctx: { params: Promise<{ id: string }> }) => {
+export const GET = withUser(async (req, _user, ctx: { params: Promise<{ id: string }> }) => {
   const id = parseInt((await ctx.params).id, 10) || 0;
-  const s = await partyStatement(id).catch(() => null);
-  if (!s) throw new ApiError(404, "That customer or supplier was not found.");
-  const live = s.rows.filter((r) => !r.cancelled);
+  const u = new URL(req.url).searchParams;
+  const kind = (u.get("kind") ?? "") in LEDGER_KINDS ? (u.get("kind") as LedgerKind) : "";
+  const from = isDateStr(u.get("from")) ? u.get("from")! : undefined;
+  const to = isDateStr(u.get("to")) ? u.get("to")! : undefined;
+  const [s, bal] = await Promise.all([partyStatement(id, undefined, { kind, from, to }).catch(() => null), partyBalances(undefined, { ids: [id] })]);
+  if (!s || !bal[0]) throw new ApiError(404, "That party was not found.");
+  const b = bal[0];
+  const p = s.party;
   return {
-    party: { id: s.party.id, name: s.party.name, type: s.party.type, phone: s.party.phone, town: s.party.town },
+    party: { id: p.id, name: p.name, type: p.type, phone: p.phone, whatsapp: p.whatsapp, town: p.town, contactPerson: p.contactPerson, address: p.address, mergedIntoId: p.mergedIntoId },
     opening: num(s.opening),
+    broughtForward: num(s.broughtForward),
     closing: num(s.closing),
-    totalIn: num(live.reduce((a, r) => a.plus(r.in), s.opening.mul(0))),
-    totalOut: num(live.reduce((a, r) => a.plus(r.out), s.opening.mul(0))),
+    endBalance: num(s.endBalance),
+    receive: num(b.receive),
+    pay: num(b.pay),
+    totals: { sales: num(b.totals.sales), purchases: num(b.totals.purchases), received: num(b.totals.receipts.plus(b.totals.paidAtSale)), paid: num(b.totals.payments.plus(b.totals.paidAtPurchase)) },
+    totalIn: num(s.totalCredit),
+    totalOut: num(s.totalDebit),
+    filtered: s.filtered,
     // newest first, the way a phone list reads
     rows: s.rows
-      .map((r) => ({ date: r.date, ref: r.ref, text: r.text, in: num(r.in), out: num(r.out), balance: num(r.balance), cancelled: r.cancelled }))
+      .map((r) => ({ date: r.date, ref: r.ref, kind: r.kind, text: r.text, in: num(r.in), out: num(r.out), balance: num(r.balance), cancelled: r.cancelled }))
       .reverse(),
   };
 });

@@ -90,7 +90,7 @@ describe("retail and wholesale sales", () => {
 
   it("credit needs a customer; wholesale needs a customer; money can't exceed the total", async () => {
     expect(await run(A.saveSale(undefined, fd({ channel: "RETAIL", date: D1, lines: [{ productId: bagA, qty: 1, amount: 150 }], payments: [] })))).toMatch(/credit/);
-    expect(await run(A.saveSale(undefined, fd({ channel: "WHOLESALE", date: D1, lines: [{ productId: bagA, qty: 1, amount: 150 }], payments: [{ accountId: cash, amount: 150 }] })))).toMatch(/customer/);
+    expect(await run(A.saveSale(undefined, fd({ channel: "WHOLESALE", date: D1, lines: [{ productId: bagA, qty: 1, amount: 150 }], payments: [{ accountId: cash, amount: 150 }] })))).toMatch(/party/);
     expect(await run(A.saveSale(undefined, fd({ channel: "RETAIL", date: D1, lines: [{ productId: bagA, qty: 1, amount: 150 }], payments: [{ accountId: cash, amount: 200 }] })))).toMatch(/more than/);
     expect(await db.voucher.count({ where: { type: "SALE" } })).toBe(1);
   });

@@ -77,7 +77,7 @@ describe("value-based retail day entry", () => {
     const base = { channel: "RETAIL", date: D1, lines: [{ groupId: bags, narration: "Daily counter sales", sales: 500, cost: 400 }] };
     expect(await run(A.saveValueSale(undefined, fd({ ...base, lines: [{ narration: "x", sales: 500, cost: 400 }], payments: [{ accountId: cash, amount: 500 }] })))).toMatch(/group/);
     expect(await run(A.saveValueSale(undefined, fd({ ...base, payments: [{ accountId: cash, amount: 400 }] })))).toMatch(/must equal.*Difference 100/);
-    expect(await run(A.saveValueSale(undefined, fd({ ...base, payments: [{ accountId: cash, amount: 400 }], credit: 100 })))).toMatch(/customer/);
+    expect(await run(A.saveValueSale(undefined, fd({ ...base, payments: [{ accountId: cash, amount: 400 }], credit: 100 })))).toMatch(/party/);
     expect(await run(A.saveValueSale(undefined, fd({ ...base, lines: [{ groupId: bags, sales: 500, cost: 600 }], payments: [{ accountId: cash, amount: 500 }] })))).toMatch(/more than the sales value/);
     expect(await run(A.saveValueSale(undefined, fd({ ...base, lines: [{ groupId: bags, item: "School Bag", qty: 10, rate: 40, sales: 500, cost: 400 }], payments: [{ accountId: cash, amount: 500 }] })))).toMatch(/quantity × price/);
     expect(await db.voucher.count({ where: { type: "SALE" } })).toBe(0);
@@ -152,7 +152,7 @@ describe("value-based retail day entry", () => {
 
 describe("value-based wholesale", () => {
   it("one customer, several narration lines, part paid; outstanding goes on the customer", async () => {
-    expect(await run(A.saveValueSale(undefined, fd({ channel: "WHOLESALE", date: D1, lines: [{ groupId: bags, sales: 100, cost: 85 }], payments: [{ accountId: cash, amount: 100 }] })))).toMatch(/customer/);
+    expect(await run(A.saveValueSale(undefined, fd({ channel: "WHOLESALE", date: D1, lines: [{ groupId: bags, sales: 100, cost: 85 }], payments: [{ accountId: cash, amount: 100 }] })))).toMatch(/party/);
     expect(
       await run(
         A.saveValueSale(

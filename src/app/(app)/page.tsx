@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, salesSummary } from "@/lib/ledger";
+import { accountBalances, partyBalances, partyTotalsOf, salesSummary } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
 import { buckets, cashFlow, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
@@ -32,7 +32,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const bs = buckets(today, days);
   const from = bs[0].from;
   await ensureStock();
-  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups] = await Promise.all([
+  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent] = await Promise.all([
     salesSummary(today, today),
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
@@ -43,6 +43,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     salesTrend(bs),
     cashFlow(bs),
     salesByGroup(from, today),
+    db.voucher.findMany({ where: { partyId: { not: null }, type: { in: ["SALE", "PURCHASE", "RECEIPT", "PAYMENT"] } }, orderBy: [{ date: "desc" }, { id: "desc" }], take: 6, select: { id: true, number: true, type: true, date: true, amount: true, paidAmount: true, status: true, party: { select: { id: true, name: true } } } }),
   ]);
   const sumOf = (t: string, k: "amount" | "paidAmount" = "amount") => D(money.find((m) => m.type === t)?._sum[k] ?? 0);
   const receipts = sumOf("RECEIPT");
@@ -50,10 +51,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const expenses = sumOf("EXPENSE");
   const cash = accts.filter((a) => a.account.type === "CASH").reduce((x, a) => x.plus(a.balance), ZERO);
   const bank = accts.filter((a) => a.account.type !== "CASH").reduce((x, a) => x.plus(a.balance), ZERO);
-  const owing = parties.filter((p) => p.balance.gt(0) && p.party.type !== "SUPPLIER").sort((a, b) => b.balance.comparedTo(a.balance));
-  const owed = parties.filter((p) => p.balance.lt(0)).sort((a, b) => a.balance.comparedTo(b.balance));
-  const custOut = sum(owing.map((p) => p.balance));
-  const suppOut = sum(owed.map((p) => p.balance.abs()));
+  // To receive and To pay are kept apart per party (a party can be both); the net is shown separately.
+  const owing = parties.filter((p) => p.receive.gt(0)).sort((a, b) => b.receive.comparedTo(a.receive));
+  const owed = parties.filter((p) => p.pay.gt(0)).sort((a, b) => b.pay.comparedTo(a.pay));
+  const pt = partyTotalsOf(parties);
+  const custOut = pt.receive;
+  const suppOut = pt.pay;
   const stockValue = totalStockValue(stock);
 
   const retailP = sum(trend.map((t) => t.retail));
@@ -118,8 +121,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <Stats cols={5}>
         <Stat bare label="Cash in hand" value={fmtMoney(cash)} href="/accounts" />
         <Stat bare label="In bank / UPI" value={fmtMoney(bank)} href="/accounts" />
-        <Stat bare label="To receive" value={fmtMoney(custOut)} tone="good" href="/customers?due=1" />
-        <Stat bare label="To pay" value={fmtMoney(suppOut)} tone="bad" href="/suppliers?due=1" />
+        <Stat bare label="To receive" value={fmtMoney(custOut)} tone="good" href="/parties?show=receivable" />
+        <Stat bare label="To pay" value={fmtMoney(suppOut)} tone="bad" href="/parties?show=payable" />
         <Stat bare label="Stock value" value={fmtMoney(stockValue)} href="/stock" />
       </Stats>
 
@@ -206,11 +209,16 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <p className="mt-2 text-[12px] text-mute">Darker: cash · lighter: bank / UPI</p>
         </ChartCard>
 
-        <ChartCard title="Outstanding">
-          <h3 className="mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>To receive</span><span className="num text-good">{fmtMoney(custOut)}</span></h3>
-          <Bars empty="Nothing to receive" rows={owing.slice(0, 4).map((p) => ({ label: p.party.name, value: p.balance, color: C.inCash, href: `/parties/${p.party.id}` }))} />
-          <h3 className="mt-5 mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>To pay</span><span className="num text-bad">{fmtMoney(suppOut)}</span></h3>
-          <Bars empty="Nothing to pay" rows={owed.slice(0, 4).map((p) => ({ label: p.party.name, value: p.balance.abs(), color: C.outCash, href: `/parties/${p.party.id}` }))} />
+        <ChartCard title="Parties" right={<Link href="/parties" className="text-[12.5px] font-medium text-navy">All parties</Link>}>
+          <div className="mb-4 grid grid-cols-3 gap-2">
+            <Figure label="Receivables" value={fmtShort(custOut)} tone="good" />
+            <Figure label="Payables" value={fmtShort(suppOut)} tone="bad" />
+            <Figure label={pt.net.gte(0) ? "Net receivable" : "Net payable"} value={fmtShort(pt.net.abs())} />
+          </div>
+          <h3 className="mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top to receive</span><span className="num text-good">{fmtMoney(custOut)}</span></h3>
+          <Bars empty="Nothing to receive" rows={owing.slice(0, 4).map((p) => ({ label: p.party.name, value: p.receive, color: C.inCash, href: `/parties/${p.party.id}` }))} />
+          <h3 className="mt-5 mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top to pay</span><span className="num text-bad">{fmtMoney(suppOut)}</span></h3>
+          <Bars empty="Nothing to pay" rows={owed.slice(0, 4).map((p) => ({ label: p.party.name, value: p.pay, color: C.outCash, href: `/parties/${p.party.id}` }))} />
         </ChartCard>
 
         <ChartCard className="lg:col-span-2" title="Sales by group" right={topGroups.length > 0 && <Legend items={[{ label: "Sales", color: "#c7d7f5" }, { label: "Profit", color: C.wholesale }]} />}>
@@ -242,6 +250,31 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                         <span className="block text-[12px] text-mute">{label} · {v.number} · {fmtDate(v.date)}</span>
                       </span>
                       <span className="num font-semibold">{fmtMoney(v.amount)}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </ChartCard>
+
+        <ChartCard className="lg:col-span-3" title="Recent party transactions" right={<Link href="/parties" className="text-[12.5px] font-medium text-navy">Parties</Link>}>
+          {partyRecent.length === 0 ? (
+            <p className="text-sm text-mute">No party transactions yet.</p>
+          ) : (
+            <ul className="-my-2 grid divide-y divide-line text-sm md:grid-cols-2 md:gap-x-6 md:divide-y-0 [&>li]:md:border-b [&>li]:md:border-line">
+              {partyRecent.map((v) => {
+                const [label] = TYPE[v.type];
+                const unpaid = v.type === "SALE" || v.type === "PURCHASE" ? D(v.amount).minus(D(v.paidAmount)) : ZERO;
+                return (
+                  <li key={v.id}>
+                    <Link href={`/parties/${v.party!.id}`} className={`flex items-center gap-3 py-2.5 ${v.status === "CANCELLED" ? "text-mute line-through" : ""}`}>
+                      <span className={`size-2 shrink-0 rounded-full ${DOT[v.type]}`} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{v.party!.name}</span>
+                        <span className="block text-[12px] text-mute">{label} · {v.number} · {fmtDate(v.date)}{unpaid.gt(0) ? ` · ${fmtMoney(unpaid)} on credit` : ""}</span>
+                      </span>
+                      <span className={`num font-semibold ${v.type === "RECEIPT" ? "text-good" : v.type === "PAYMENT" ? "text-bad" : ""}`}>{fmtMoney(v.amount)}</span>
                     </Link>
                   </li>
                 );

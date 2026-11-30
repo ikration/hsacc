@@ -25,8 +25,7 @@ const MENU: { title?: string; items: NavItem[] }[] = [
   {
     title: "Accounts",
     items: [
-      { href: "/customers", label: "Customers", icon: "customers", match: ["/customers"] },
-      { href: "/suppliers", label: "Suppliers", icon: "suppliers", match: ["/suppliers"] },
+      { href: "/parties", label: "Parties", icon: "customers", match: ["/parties", "/customers", "/suppliers"] },
       { href: "/accounts", label: "Cash & Bank", icon: "bank", match: ["/accounts"] },
     ],
   },
@@ -69,8 +68,7 @@ const MORE_LINKS: NavItem[] = [
   { href: "/expenses", label: "Expenses", icon: "expense", match: ["/expenses"] },
   { href: "/stock", label: "Inventory", icon: "stock", match: ["/stock"] },
   { href: "/reports", label: "Reports", icon: "reports", match: ["/reports"] },
-  { href: "/customers", label: "Customers", icon: "customers", match: ["/customers"] },
-  { href: "/suppliers", label: "Suppliers", icon: "suppliers", match: ["/suppliers"] },
+  { href: "/parties", label: "Parties", icon: "customers", match: ["/parties", "/customers", "/suppliers"] },
   { href: "/accounts", label: "Cash & Bank", icon: "bank", match: ["/accounts"] },
 ];
 

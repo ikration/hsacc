@@ -37,13 +37,28 @@ export async function groupOpts() {
   return db.productGroup.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 }
 
-export async function partyOpts(kind: "CUSTOMER" | "SUPPLIER" | "ANY", includeId?: number | null) {
-  const types = kind === "ANY" ? ["CUSTOMER", "SUPPLIER", "BOTH"] : [kind, "BOTH"];
-  return db.party.findMany({
-    where: { OR: [{ active: true, type: { in: types as never } }, ...(includeId ? [{ id: includeId }] : [])] },
-    select: { id: true, name: true },
+/**
+ * Parties for a picker. Roles never restrict entry: every active party is offered on sales,
+ * purchases, receipts and payments. The hint (mobile number, town) lets you search by phone too.
+ * `kind` only puts the usual parties for that screen first.
+ */
+export async function partyOpts(kind: "CUSTOMER" | "SUPPLIER" | "ANY" = "ANY", includeId?: number | null) {
+  const rows = await db.party.findMany({
+    where: { OR: [{ active: true, mergedIntoId: null }, ...(includeId ? [{ id: includeId }] : [])] },
+    select: { id: true, name: true, phone: true, town: true, type: true },
     orderBy: { name: "asc" },
   });
+  const usual = (t: string) => kind === "ANY" || t === kind || t === "BOTH";
+  return rows
+    .map((p) => ({ id: p.id, name: p.name, hint: [p.phone, p.town].filter(Boolean).join(" · ") || undefined, usual: usual(p.type) }))
+    .sort((a, b) => Number(b.usual) - Number(a.usual) || a.name.localeCompare(b.name))
+    .map((o) => ({ id: o.id, name: o.name, hint: o.hint }));
+}
+
+/** Party categories already typed, for the suggestions on the party form. */
+export async function partyCategories() {
+  const rows = await db.party.findMany({ where: { category: { not: null } }, distinct: ["category"], select: { category: true }, orderBy: { category: "asc" } });
+  return rows.map((r) => r.category!).filter(Boolean);
 }
 
 export async function accountOpts() {

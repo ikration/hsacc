@@ -104,8 +104,8 @@ export function PurchaseForm({
           <Field label="Date">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
           </Field>
-          <Field label="Supplier">
-            <SearchSelect options={suppliers} value={partyId} onChange={setPartyId} emptyLabel="No supplier / several" placeholder="Search supplier…" ariaLabel="Supplier" add={{ kind: "supplier", label: "supplier" }} />
+          <Field label="Party">
+            <SearchSelect options={suppliers} value={partyId} onChange={setPartyId} emptyLabel="No party / several" placeholder="Search party (name or mobile)…" ariaLabel="Party" add={{ kind: "supplier", label: "party" }} />
           </Field>
           <Field label="Bill no. (optional)">
             <input value={billNo} onChange={(e) => setBillNo(e.target.value)} className={inputCls} />

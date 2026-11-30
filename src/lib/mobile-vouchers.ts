@@ -265,7 +265,7 @@ const moneyS = z.object({
   clientKey: clientKeyS,
   type: z.enum(["RECEIPT", "PAYMENT"]),
   date: dateS,
-  partyId: z.number({ message: "Choose the customer or supplier." }).int().positive(),
+  partyId: z.number({ message: "Choose the party." }).int().positive(),
   amount: z.number().finite().positive("Amount must be more than zero").max(1e11),
   accountId: z.number({ message: "Choose cash or bank." }).int().positive(),
   reference: optText(60),

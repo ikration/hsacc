@@ -1,25 +1,43 @@
 import { db } from "@/lib/db";
-import { balancesFor, num, preflight, withUser } from "@/lib/mobile-api";
+import { partyBalances } from "@/lib/ledger";
+import { num, preflight, withUser } from "@/lib/mobile-api";
 
 export const OPTIONS = preflight;
 
-/** Customer or supplier list / search (name, phone or town), with each one's current balance. */
+/**
+ * Parties list / search (name, mobile, WhatsApp or town) with each one's To receive, To pay and net
+ * balance. Roles never restrict entry, so every active party is returned for sales, purchases,
+ * receipts and payments alike (the old `kind` parameter is accepted and ignored).
+ * ?show=CUSTOMER|SUPPLIER|BOTH|receivable|payable filters the Parties screen.
+ */
 export const GET = withUser(async (req) => {
   const u = new URL(req.url);
-  const kind = u.searchParams.get("kind") === "SUPPLIER" ? "SUPPLIER" : "CUSTOMER";
   const q = (u.searchParams.get("q") ?? "").trim().slice(0, 60);
-  // the pickers ask for 40; the app's Customers / Suppliers list asks for more
+  const show = u.searchParams.get("show") ?? "";
+  // the pickers ask for 40; the app's Parties list asks for more
   const take = Math.min(500, Math.max(1, parseInt(u.searchParams.get("limit") ?? "", 10) || 40));
+  const role = show === "CUSTOMER" ? { type: { in: ["CUSTOMER", "BOTH"] as ("CUSTOMER" | "BOTH")[] } } : show === "SUPPLIER" ? { type: { in: ["SUPPLIER", "BOTH"] as ("SUPPLIER" | "BOTH")[] } } : show === "BOTH" ? { type: "BOTH" as const } : {};
+  const balanceFilter = show === "receivable" || show === "payable";
   const parties = await db.party.findMany({
     where: {
       active: true,
-      type: { in: [kind, "BOTH"] },
-      ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" as const } }, { phone: { contains: q } }, { town: { contains: q, mode: "insensitive" as const } }] } : {}),
+      mergedIntoId: null,
+      ...role,
+      ...(q
+        ? { OR: [{ name: { contains: q, mode: "insensitive" as const } }, { phone: { contains: q } }, { whatsapp: { contains: q } }, { town: { contains: q, mode: "insensitive" as const } }] }
+        : {}),
     },
-    select: { id: true, name: true, phone: true, town: true },
+    select: { id: true, name: true, phone: true, town: true, type: true },
     orderBy: { name: "asc" },
-    take,
+    // balance filters need every party's balance; the list stays small for a shop
+    ...(balanceFilter ? {} : { take }),
   });
-  const bal = await balancesFor(parties.map((p) => p.id));
-  return { parties: parties.map((p) => ({ ...p, balance: num(bal.get(p.id)) })) };
+  const bal = new Map((await partyBalances(db, { ids: parties.map((p) => p.id) })).map((b) => [b.party.id, b]));
+  let out = parties.map((p) => {
+    const b = bal.get(p.id);
+    return { ...p, balance: num(b?.balance), receive: num(b?.receive), pay: num(b?.pay) };
+  });
+  if (show === "receivable") out = out.filter((p) => p.receive > 0).sort((a, b) => b.receive - a.receive);
+  if (show === "payable") out = out.filter((p) => p.pay > 0).sort((a, b) => b.pay - a.pay);
+  return { parties: out.slice(0, take) };
 });

@@ -1,28 +1,97 @@
 "use client";
-import { ActionForm, Submit } from "./forms";
-import { saveParty } from "@/lib/actions";
-import { Field, inputCls } from "./ui";
+import { useActionState } from "react";
+import { FormMessage, Submit, useKeepForm } from "./forms";
+import { saveParty } from "@/lib/party-actions";
+import { Field, Section, SaveBar, btnBig, inputCls } from "./ui";
 
-export function PartyForm({ p, defaultType }: { p?: { id: number; name: string; type: string; phone: string; town: string; opening: number; active: boolean }; defaultType?: string }) {
+export type PartyFormValues = {
+  id: number;
+  name: string;
+  type: string;
+  contactPerson: string;
+  phone: string;
+  whatsapp: string;
+  email: string;
+  address: string;
+  town: string;
+  category: string;
+  notes: string;
+  opening: number;
+  active: boolean;
+};
+
+/** Add or edit a party. Roles are only labels: any party can be used on sales and purchases. */
+export function PartyForm({ p, defaultType, categories = [], isOwner = true }: { p?: PartyFormValues; defaultType?: string; categories?: string[]; isOwner?: boolean }) {
+  const [state, action] = useActionState(saveParty, undefined);
+  const onSubmit = useKeepForm(action);
+  const askDuplicate = !!state?.error && /different party/.test(state.error);
   return (
-    <ActionForm action={saveParty} className="grid max-w-2xl gap-3 sm:grid-cols-2">
+    <form onSubmit={onSubmit} className="max-w-3xl space-y-4">
       {p && <input type="hidden" name="id" value={p.id} />}
-      <Field label="Name"><input name="name" defaultValue={p?.name} required className={inputCls} placeholder="e.g. Khozema Kirana Dewas" /></Field>
-      <Field label="Type">
-        <select name="type" defaultValue={p?.type ?? defaultType ?? "CUSTOMER"} className={inputCls}>
-          <option value="CUSTOMER">Customer</option><option value="SUPPLIER">Supplier</option><option value="BOTH">Both</option>
-        </select>
-      </Field>
-      <Field label="Phone"><input name="phone" defaultValue={p?.phone} inputMode="tel" className={inputCls} /></Field>
-      <Field label="Town"><input name="town" defaultValue={p?.town} className={inputCls} /></Field>
-      <Field label="Opening balance (₹)"><input name="openingBalance" inputMode="decimal" defaultValue={p ? Math.abs(p.opening) : 0} className={inputCls} /></Field>
-      <Field label="Opening balance is">
-        <select name="openingSide" defaultValue={p && p.opening < 0 ? "WE_OWE" : "THEY_OWE"} className={inputCls}>
-          <option value="THEY_OWE">They owe us (or advance we gave)</option><option value="WE_OWE">We owe them</option>
-        </select>
-      </Field>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={p?.active ?? true} className="h-5 w-5" /> Active</label>
-      <div className="sm:col-span-2"><Submit>{p ? "Save" : "Add party"}</Submit></div>
-    </ActionForm>
+      <FormMessage state={state} />
+      {askDuplicate && (
+        <label className="flex items-center gap-2 rounded-[10px] border border-line bg-white px-3.5 py-2.5 text-sm">
+          <input type="checkbox" name="confirmDuplicate" className="h-5 w-5" /> It&apos;s a different party, save it anyway
+        </label>
+      )}
+      <Section title="Party">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Party name" className="sm:col-span-2">
+            <input name="name" defaultValue={p?.name} required maxLength={120} className={inputCls} placeholder="e.g. Khozema Kirana Dewas" />
+          </Field>
+          <Field label="Role">
+            <select name="type" defaultValue={p?.type ?? defaultType ?? "CUSTOMER"} className={inputCls}>
+              <option value="CUSTOMER">Customer</option>
+              <option value="SUPPLIER">Supplier</option>
+              <option value="BOTH">Both (customer &amp; supplier)</option>
+            </select>
+          </Field>
+          <Field label="Category (optional)">
+            <input name="category" defaultValue={p?.category} list="party-categories" maxLength={60} className={inputCls} placeholder="e.g. Kirana, Wholesaler" />
+            <datalist id="party-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+          </Field>
+          <p className="text-[12.5px] text-mute sm:col-span-2">The role is only a label. Any party can be chosen on a sale or a purchase.</p>
+        </div>
+      </Section>
+      <Section title="Contact">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Mobile number"><input name="phone" defaultValue={p?.phone} inputMode="tel" maxLength={20} className={inputCls} /></Field>
+          <Field label="WhatsApp number (optional)"><input name="whatsapp" defaultValue={p?.whatsapp} inputMode="tel" maxLength={20} className={inputCls} placeholder="If different from mobile" /></Field>
+          <Field label="Contact person (optional)"><input name="contactPerson" defaultValue={p?.contactPerson} maxLength={120} className={inputCls} /></Field>
+          <Field label="Email (optional)"><input name="email" type="email" defaultValue={p?.email} maxLength={120} className={inputCls} /></Field>
+          <Field label="Address (optional)" className="sm:col-span-2"><input name="address" defaultValue={p?.address} maxLength={300} className={inputCls} /></Field>
+          <Field label="Town (optional)"><input name="town" defaultValue={p?.town} maxLength={60} className={inputCls} /></Field>
+        </div>
+      </Section>
+      <Section title="Opening balance">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Amount (₹)">
+            <input name="openingBalance" inputMode="decimal" defaultValue={p ? Math.abs(p.opening) : 0} disabled={!!p && !isOwner} className={inputCls} />
+          </Field>
+          <Field label="Type">
+            <select name="openingSide" defaultValue={p && p.opening < 0 ? "WE_OWE" : "THEY_OWE"} disabled={!!p && !isOwner} className={inputCls}>
+              <option value="THEY_OWE">Receivable (they owe us)</option>
+              <option value="WE_OWE">Payable (we owe them)</option>
+            </select>
+          </Field>
+          {p && !isOwner && (
+            <>
+              <input type="hidden" name="openingBalance" value={Math.abs(p.opening)} />
+              <input type="hidden" name="openingSide" value={p.opening < 0 ? "WE_OWE" : "THEY_OWE"} />
+              <p className="text-[12.5px] text-mute sm:col-span-2">Only the owner can change an opening balance.</p>
+            </>
+          )}
+        </div>
+      </Section>
+      <Section title="More">
+        <div className="grid gap-3">
+          <Field label="Notes (optional)"><textarea name="notes" defaultValue={p?.notes} maxLength={1000} rows={2} className={inputCls} /></Field>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={p?.active ?? true} className="h-5 w-5" /> Active (inactive parties are hidden from the pickers)</label>
+        </div>
+      </Section>
+      <SaveBar>
+        <Submit className={btnBig}>{p ? "Save party" : "Add party"}</Submit>
+      </SaveBar>
+    </form>
   );
 }

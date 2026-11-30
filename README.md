@@ -54,19 +54,27 @@ Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pa
 Every PDF comes from one shared template (`src/lib/pdf/template.ts`): the shop header (logo, name, address, phone, WhatsApp, email, website, GSTIN) on every page, the document title, number and date, tables that continue over pages with their column headings repeated, totals, the footer note / terms, and "Page x of y".
 
 - **Settings → Shop Profile / Business Details** (owner): shop name, address, phone, WhatsApp, email, website, GST number, other details and footer note, plus upload / replace / remove the logo (PNG or JPG, up to 1 MB, kept in the database). Without an uploaded logo the default `public/logo.png` is used. Changes apply to every PDF made afterwards.
-- **Export PDF** buttons: sales, purchases, payments & receipts, expenses (lists with the screen's filters, plus a PDF link on every row), each sale/purchase invoice and receipt/payment/expense/transfer voucher, stock (with group summary), item stock movement, stock adjustments, customer/supplier balances (receivables, payables), customer/supplier statements, cash & bank summary, cash/bank books, and every Reports tab with its dates and filters. The daily report uses the same header and footer.
+- **Export PDF** buttons: sales, purchases, payments & receipts, expenses (lists with the screen's filters, plus a PDF link on every row), each sale/purchase invoice and receipt/payment/expense/transfer voucher, stock (with group summary), item stock movement, stock adjustments, party balances (receivables, payables), party statements, cash & bank summary, cash/bank books, and every Reports tab with its dates and filters. The daily report uses the same header and footer.
 - File names: `HusainiShop_SalesInvoice_S-0001.pdf`, `HusainiShop_Sales_2026-11.pdf`, `HusainiShop_StockReport_2026-11-29.pdf` (from the shop name in Settings).
 - All of them are served by `/api/pdf?doc=…` and need a logged-in user.
 
-## Statements: In and Out
+## Parties (customers and suppliers in one list)
 
-Customer and supplier statements (portal page, PDF, Excel and the app) use plain **In** and **Out** instead of debit and credit, always from the shop's side:
+Every customer, supplier, shop or business is one record in **Parties** (side menu → Accounts → Parties; More → Parties in the app). A party's role (Customer, Supplier or Both) is only a label: any party can be chosen on a sale, purchase, receipt or payment. Old `/customers` and `/suppliers` links open Parties with the matching filter.
 
-- **In**: money or goods that came in to the shop (money received from a customer, goods bought from a supplier).
-- **Out**: money or goods that went out from the shop (goods sold to a customer, money paid to a supplier).
-- **Balance**: "₹X to receive" (they owe the shop) or "₹X to pay" (the shop owes them), or "Settled".
-
-In the app, More → Customers / Suppliers lists everyone with their balance (search, "With balance" filter); tap one for the statement (`/api/mobile/statement/:id`) and **Share statement PDF** to send the same branded PDF as the portal on WhatsApp or anywhere (`/api/mobile/statement/:id/pdf`).
+- **Party details**: name, role, contact person, mobile, WhatsApp, email, address, town, category, notes, opening balance (Receivable: they owe us / Payable: we owe them) and Active / Inactive. Saving refuses a second party with the same name (ignoring case, spaces and punctuation) and asks before saving one with the same mobile number or a very similar name.
+- **To receive and To pay are kept apart** for each party, never just a net figure:
+  - To receive = opening (if they owed us) + sales on credit (incl. day-end wholesale credit) − receipts
+  - To pay = opening (if we owed them) + purchases on credit − payments
+  - money received or paid with the sale / purchase itself is taken off that sale / purchase only; an advance (one side below zero) moves to the other side, and two advances cancel. Net = To receive − To pay, the same figure as the old single balance.
+  - Example: sell 10,000, buy 7,000, they pay 2,000, we pay 1,000 → To receive 8,000, To pay 6,000, Net receivable 2,000.
+- **Party profile** (`/parties/:id`): To receive / To pay, total sales, purchases, received, paid, contact and opening balance, and one combined **statement** with Date, Transaction no., Type, Description, Debit, Credit and Running balance (Dr = to receive, Cr = to pay). Filters: all / sales / purchases / receipts / payments and a date range (with the balance brought forward). Statement PDF and Excel use the same filters.
+  - Debit (Out): goods sold to them or money paid to them. Credit (In): money received from them or goods bought from them. A sale paid at the counter shows both on one line and leaves the balance unchanged.
+- **Receipt / payment** screens show the party's To receive and To pay before the amount is typed.
+- **Possible duplicates** (owner, Parties → Possible duplicates): pairs with the same mobile number or a similar name. Nothing is merged automatically: the owner picks which name to keep and ticks a confirmation. A merge points the other record's entries to the kept party (entry IDs, numbers, amounts and dates unchanged), adds the opening balances together, and keeps the other record (inactive, marked as merged, never deleted). Every merge is logged entry by entry and can be undone from the party's page.
+- **Check figures** (owner, Parties → Check figures): read-only reconciliation (counts and totals of sales, purchases, receipts, payments, cash, bank, stock, party balances) plus checks that every credit sale, receipt and payment is linked to a party and that To receive − To pay equals the net for every party. The same query is in `scripts/reconcile-parties.sql` for the Neon SQL editor. See `docs/parties-migration.md`.
+- **Reports**: Party ledger, Party outstanding, Receivables, Payables (as at the To date), Party-wise sales, Party-wise purchases, Receipts by party, Payments by party and Party-wise wholesale profit, each with dates, search and PDF / Excel.
+- **Dashboard**: Receivables, Payables, Net position, top parties to receive from and to pay, and recent party transactions.
 
 ## WhatsApp import
 
@@ -85,7 +93,7 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 
 ## Android app
 
-`mobile/` is the Husaini Shop Android app (React + Capacitor). Its bottom bar has Home (today's sales, money in and out, cash and bank, what is outstanding, stock value, the last 7 days of sales as one bar per day split into retail and wholesale, and the latest entries, from `/api/mobile/summary`), Sales, Purchase, Payments (payments and receipts) and More (receipts, Customers and Suppliers with each one's statement, links to the portal's inventory, reports and accounts, the signed-in user and log out). Pull down on Home, Sales, Purchase, Payments, Customers, Suppliers or a statement to refresh it. It works on the same database as the portal through `/api/mobile/*`:
+`mobile/` is the Husaini Shop Android app (React + Capacitor). Its bottom bar has Home (today's sales, money in and out, cash and bank, what is outstanding, stock value, the last 7 days of sales as one bar per day split into retail and wholesale, and the latest entries, from `/api/mobile/summary`), Sales, Purchase, Payments (payments and receipts) and More (receipts, Parties with each one's To receive, To pay and statement, links to the portal's inventory, reports and accounts, the signed-in user and log out). Pull down on Home, Sales, Purchase, Payments, Parties or a statement to refresh it. It works on the same database as the portal through `/api/mobile/*`:
 
 - Login uses the portal's users and passwords. The app gets a session token (same `Session` table, 30 days, removed on logout) and sends it as `Authorization: Bearer …`. Only the app's own origin is allowed by CORS.
 - Saving calls the portal's own `saveSale` (item-wise, so item stock goes down), `savePurchase` and `saveMoney`, so stock, customer/supplier accounts, cash & bank, closing locks, staff limits, history and reports work exactly as in the portal. Each entry carries a key, so a double tap or a retry never saves twice.
