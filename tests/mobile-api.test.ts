@@ -180,7 +180,7 @@ describe("mobile API", () => {
   it("walk-in sale must be fully paid, and keeps the typed mobile number in remarks", async () => {
     const credit = await call(Sales.POST, post("/sales", { clientKey: key("s2"), date: today, received: 100, accountId: cash, lines: [{ productId: pitto, qty: 1, rate: 150 }] }));
     expect(credit.status).toBe(400);
-    expect(credit.body.error).toMatch(/choose the customer/);
+    expect(credit.body.error).toMatch(/choose the party/);
     const ok = await call(Sales.POST, post("/sales", { clientKey: key("s3"), date: today, mobile: "9999911111", received: 150, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 150 }] }));
     expect(ok.status).toBe(200);
     const v = await db.voucher.findUnique({ where: { id: ok.body.id } });
@@ -212,7 +212,7 @@ describe("mobile API", () => {
     const list = await call(Money.GET, get("/money?type=RECEIPT"));
     expect(list.body.rows[0].note).toBe("Ref: UPI 123 · part");
     const parties = await call(Parties.GET, get("/parties?kind=CUSTOMER&q=roy"));
-    expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "98260 12345", town: null, balance: 1000 }]);
+    expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "98260 12345", town: null, type: "CUSTOMER", balance: 1000, receive: 1000, pay: 0 }]);
   });
 
   it("customer and supplier statements show In and Out from the shop's side", async () => {
@@ -237,7 +237,7 @@ describe("mobile API", () => {
     expect(JSON.stringify(c.body)).not.toMatch(/debit|credit"/i);
     const s = await call(Statement.GET, get(`/statement/${sup}`), p(sup));
     expect(s.body.closing).toBe(-2000); // - : we have to pay the supplier
-    expect(s.body.rows.find((r: { text: string }) => r.text === "Paid")).toMatchObject({ out: 500, in: 0 });
+    expect(s.body.rows.find((r: { text: string }) => r.text === "Money paid")).toMatchObject({ out: 500, in: 0 });
     // a sale paid hand to hand is listed (goods out, cash in) but leaves the balance as it was
     const paidSale = await call(Sales.POST, post("/sales", { clientKey: key("stmt1"), date: today, partyId: cust, received: 150, accountId: cash, lines: [{ productId: bags, qty: 1, rate: 150 }] }));
     expect(paidSale.status).toBe(200);
@@ -249,7 +249,7 @@ describe("mobile API", () => {
     expect(missing.status).toBe(404);
     const pdf = await call(StatementPdf.GET, get(`/statement/${cust}/pdf`), p(cust));
     expect(pdf.status).toBe(200);
-    expect(pdf.body.filename).toMatch(/CustomerStatement_Royal-Traders\.pdf$/);
+    expect(pdf.body.filename).toMatch(/PartyStatement_Royal-Traders\.pdf$/);
     expect(Buffer.from(pdf.body.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
     const list = await call(Parties.GET, get("/parties?kind=SUPPLIER&limit=200"));
     expect(list.body.parties.map((x: { id: number }) => x.id)).toContain(sup);

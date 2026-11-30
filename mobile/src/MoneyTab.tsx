@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type Party, type Row, type Saved } from "./api";
-import { cleanNum, dateText, money, newKey, parseNum, todayLocal } from "./format";
+import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal } from "./format";
 import { AccountChips } from "./AccountChips";
-import { balanceText, PartyPicker } from "./PartyPicker";
+import { PartyPicker } from "./PartyPicker";
 import { Empty, PullScroll, Spinner, StatusChip, useUi } from "./ui";
 import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
 
-/** Payment / Receipt tab: receive money from a customer or pay a supplier. */
+/** Payment / Receipt tab: receive money from a party or pay a party. */
 export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?: { kind: Kind; n: number } }) {
   const [kind, setKind] = useState<Kind>(want?.kind ?? "PAYMENT");
   // "Receive" / "Pay" on Home, or Receipts in More, pick the side
@@ -87,7 +87,7 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
   const save = async () => {
     if (busy.current) return;
     const amt = parseNum(amount);
-    const problem = !party ? `Choose the ${rec ? "customer" : "supplier"}.` : !(amt > 0) ? "Enter the amount." : !accountId ? "Choose cash or bank." : !date ? "Choose the date." : "";
+    const problem = !party ? "Choose the party." : !(amt > 0) ? "Enter the amount." : !accountId ? "Choose cash or bank." : !date ? "Choose the date." : "";
     if (problem) {
       setError(problem);
       return;
@@ -126,11 +126,11 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
         <div className="form-card">
           <div className="field">
             <span>{rec ? "Received from" : "Paid to"}</span>
-            <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label={rec ? "Customer" : "Supplier"} value={party} onChange={setParty} />
+            <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label="Party" value={party} onChange={setParty} />
           </div>
           {party && parseNum(amount) > 0 && (
             <div className="hint">
-              Balance after this: {balanceText(rec ? "CUSTOMER" : "SUPPLIER", rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
+              After this: {netWords(rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
             </div>
           )}
           <div className="field">

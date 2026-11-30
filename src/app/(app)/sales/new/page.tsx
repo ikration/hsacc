@@ -11,9 +11,11 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
   const wholesale = sp.type === "wholesale";
   const items = sp.mode === "items";
   const type = wholesale ? "wholesale" : "retail";
+  const partyId = Number(sp.party) || null;
+  const keepParty = partyId ? `&party=${partyId}` : "";
   const [groups, customers, accounts] = await Promise.all([
     groupOpts(),
-    partyOpts("CUSTOMER"),
+    partyOpts("CUSTOMER", partyId),
     db.account.findMany({ where: { active: true }, select: { id: true, name: true, type: true }, orderBy: { id: "asc" } }),
   ]);
   if (!groups.length) return <Empty>No inventory groups yet. <Link className="text-navy underline" href="/stock/groups">Add your groups</Link> (Bags, Khaad, Net…) before recording sales.</Empty>;
@@ -21,11 +23,11 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     <div className="flex flex-col items-start gap-2 sm:items-end">
       <nav className={segWrap} aria-label="Sale type">
         {(["retail", "wholesale"] as const).map((t) => (
-          <Link key={t} href={`/sales/new?type=${t}${items ? "&mode=items" : ""}`} className={`${segBtn(type === t)} inline-flex items-center`}>{t === "retail" ? "Retail" : "Wholesale"}</Link>
+          <Link key={t} href={`/sales/new?type=${t}${items ? "&mode=items" : ""}${keepParty}`} className={`${segBtn(type === t)} inline-flex items-center`}>{t === "retail" ? "Retail" : "Wholesale"}</Link>
         ))}
       </nav>
       <Link
-        href={`/sales/new?type=${type}${items ? "" : "&mode=items"}`}
+        href={`/sales/new?type=${type}${items ? "" : "&mode=items"}${keepParty}`}
         role="switch"
         aria-checked={items}
         aria-label="Enter item-wise"
@@ -45,7 +47,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     return (
       <>
         <PageHead title={wholesale ? "Wholesale sale" : "Retail sale"} sub="Exact items and quantities; stock goes down exactly." actions={switcher} />
-        <SaleForm key={type} products={products} groups={groups} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", discount: "", lines: [], payments: [] }} />
+        <SaleForm key={type} products={products} groups={groups} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", discount: "", lines: [], payments: [] }} />
       </>
     );
   }
@@ -54,10 +56,10 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     <>
       <PageHead
         title={wholesale ? "Wholesale sale" : "Retail sales"}
-        sub={wholesale ? "One customer's goods, by group" : <>The day&apos;s counter sales, by group. One total for the whole day? Use <Link className="text-navy underline" href="/sales/day-end">Day-end retail total</Link>.</>}
+        sub={wholesale ? "One party's goods, by group" : <>The day&apos;s counter sales, by group. One total for the whole day? Use <Link className="text-navy underline" href="/sales/day-end">Day-end retail total</Link>.</>}
         actions={switcher}
       />
-      <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId: null, note: "", lines: [], payments: [], credit: "" }} />
+      <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", lines: [], payments: [], credit: "" }} />
     </>
   );
 }

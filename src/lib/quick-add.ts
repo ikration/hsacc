@@ -113,7 +113,7 @@ const inputS = z.object({
 export type QuickInput = z.input<typeof inputS>;
 
 const maxLen: Record<QuickKind, number> = { item: 100, group: 60, customer: 120, supplier: 120, narration: 200, ledger: 80, category: 60, account: 60 };
-const label: Record<QuickKind, string> = { item: "item", group: "group", customer: "customer", supplier: "supplier", narration: "narration", ledger: "sales ledger", category: "expense category", account: "cash/bank account" };
+const label: Record<QuickKind, string> = { item: "item", group: "group", customer: "party", supplier: "party", narration: "narration", ledger: "sales ledger", category: "expense category", account: "cash/bank account" };
 
 const dec = (v: Prisma.Decimal | null | undefined) => (v == null ? null : Number(v.toString()));
 
@@ -213,7 +213,13 @@ async function addParty(user: CurrentUser, kind: "customer" | "supplier", name: 
   const ob = money(D(d.openingBalance ?? 0).times(side === "WE_OWE" ? -1 : 1));
   if (d.phone && !/^[0-9+\-\s()]{5,20}$/.test(d.phone)) return { ok: false, error: "Enter a valid mobile number (digits only)." };
   return db.$transaction(async (tx) => {
-    const rows = await tx.party.findMany({ select: { id: true, name: true, type: true, active: true, phone: true, openingBalance: true } });
+    const all = await tx.party.findMany({ select: { id: true, name: true, type: true, active: true, phone: true, openingBalance: true, mergedIntoId: true } });
+    const merged = all.find((r) => r.mergedIntoId && nameKey(r.name) === nameKey(name));
+    if (merged) {
+      const target = await tx.party.findUniqueOrThrow({ where: { id: merged.mergedIntoId! }, select: { id: true, name: true, phone: true } });
+      return { ok: true, record: target, existed: `"${merged.name}" was merged into "${target.name}", so that party was selected.` };
+    }
+    const rows = all.filter((r) => !r.mergedIntoId);
     const { exact, similar } = matchNames(name, rows);
     if (exact) {
       const fits = exact.type === type || exact.type === "BOTH";
@@ -221,7 +227,7 @@ async function addParty(user: CurrentUser, kind: "customer" | "supplier", name: 
         await tx.party.update({ where: { id: exact.id }, data: { active: true, ...(fits ? {} : { type: "BOTH" as const }) } });
         await audit(tx, user, "party", exact.id, "edit", `Party ${exact.name}${fits ? " made active again" : ` is now a customer and supplier`} (added from a dropdown)`);
       }
-      const note = fits ? "already exists, so they were selected" : `was a ${exact.type === "CUSTOMER" ? "customer" : "supplier"}; now also a ${kind}, and selected`;
+      const note = fits ? "is already in Parties, so it was selected" : `is already in Parties (was a ${exact.type === "CUSTOMER" ? "customer" : "supplier"}; now marked as both), so it was selected`;
       return { ok: true, record: { id: exact.id, name: exact.name, phone: exact.phone }, existed: `"${exact.name}" ${note}.` };
     }
     if (d.phone) {
@@ -232,7 +238,7 @@ async function addParty(user: CurrentUser, kind: "customer" | "supplier", name: 
     if (similar.length && !force) return { ok: false, similar: similar.map(({ id, name }) => ({ id, name })) };
     const data = { name, type: type as "CUSTOMER" | "SUPPLIER", phone: d.phone ?? null, town: d.town ?? null, openingBalance: ob.toString() };
     const p = await tx.party.create({ data });
-    await audit(tx, user, "party", p.id, "create", `${kind === "customer" ? "Customer" : "Supplier"} ${name} added`, undefined, data);
+    await audit(tx, user, "party", p.id, "create", `Party ${name} added (${kind === "customer" ? "customer" : "supplier"})`, undefined, data);
     return { ok: true, record: { id: p.id, name, phone: data.phone, balance: ob.toNumber() } };
   });
 }

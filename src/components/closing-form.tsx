@@ -358,7 +358,7 @@ export function ClosingForm({
           )}
         </div>
         <div className="rounded-xl border border-line bg-white p-3">
-          <div className="mb-2 font-semibold">Wholesale on credit (goes on the customer&apos;s account)</div>
+          <div className="mb-2 font-semibold">Wholesale on credit (goes on the party&apos;s account)</div>
           {credits.map((c) => (
             <div key={c.key} className="mb-2 flex gap-2">
               <SearchSelect
@@ -366,9 +366,9 @@ export function ClosingForm({
                 options={customers}
                 value={c.partyId}
                 onChange={(id) => setCredits((cs) => cs.map((x) => (x.key === c.key ? { ...x, partyId: id } : x)))}
-                placeholder="Customer…"
-                ariaLabel="Customer"
-                add={{ kind: "customer", label: "customer" }}
+                placeholder="Party…"
+                ariaLabel="Party"
+                add={{ kind: "customer", label: "party" }}
               />
               <input inputMode="decimal" value={c.amount} placeholder="Amount" onChange={(e) => setCredits((cs) => cs.map((x) => (x.key === c.key ? { ...x, amount: e.target.value } : x)))} className={`${inputCls} w-32! text-right`} />
               <button type="button" aria-label="Remove" onClick={() => setCredits((cs) => cs.filter((x) => x.key !== c.key))} className="px-2 text-mute">

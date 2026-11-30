@@ -1,6 +1,6 @@
 // Report tables shared by the Reports screen and the Excel export, so both always agree.
 import { db } from "./db";
-import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook } from "./ledger";
+import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook, LEDGER_KINDS, type LedgerKind, type PartyBalance } from "./ledger";
 import { groupReport, type Period } from "./group-reports";
 import { salesRegister } from "./register";
 import { ensureStock } from "./stock";
@@ -17,17 +17,39 @@ const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 export const REPORTS = {
   groups: "Group-wise",
   register: "Sales register",
-  customers: "Customer-wise wholesale",
   daily: "Daily sales & profit",
   monthly: "Monthly summary",
   products: "Profit by item",
   stock: "Stock & valuation",
-  outstanding: "Outstanding balances",
   expenses: "Expenses by category",
+  ledger: "Party ledger",
+  outstanding: "Party outstanding",
+  receivable: "Receivables",
+  payable: "Payables",
+  partysales: "Party-wise sales",
+  partypurchases: "Party-wise purchases",
+  partyreceipts: "Receipts by party",
+  partypayments: "Payments by party",
+  customers: "Party-wise wholesale profit",
 } as const;
+/** Reports about parties: they take a search box (name or mobile). */
+export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "customers"];
 export type ReportKey = keyof typeof REPORTS;
 
-export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE" };
+export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE"; q?: string; kind?: LedgerKind | "";
+  /** party statement only: the dates actually chosen (none = the whole history) */
+  stFrom?: string; stTo?: string };
+
+/** Name or mobile search used by the party reports. */
+function partyMatch(q: string | undefined) {
+  const t = q?.toLowerCase().trim();
+  if (!t) return () => true;
+  const digits = t.replace(/\D/g, "");
+  return (name: string | null, phone?: string | null) => (name ?? "").toLowerCase().includes(t) || (digits.length >= 3 && (phone ?? "").replace(/\D/g, "").includes(digits));
+}
+const balanceRows = (rows: PartyBalance[]) => rows.map((r) => ({ name: r.party.name, phone: r.party.phone ?? "", receive: r.receive.gt(0) ? r.receive : null, pay: r.pay.gt(0) ? r.pay : null, net: r.balance.isZero() ? null : r.balance, last: r.lastActivity }));
+const sumOf = <T,>(rows: T[], f: (r: T) => Decimal | null) => rows.reduce((a, r) => a.plus(f(r) ?? ZERO), ZERO);
+type MoneyByParty = { pid: number | null; name: string | null; phone: string | null; n: bigint; amount: Prisma.Decimal; cash: Prisma.Decimal | null; bank: Prisma.Decimal | null };
 
 export async function buildReport(key: string, p: ReportParams): Promise<Report> {
   switch (key) {
@@ -147,13 +169,95 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         total: { product: "Total", value: rows.reduce((a, r) => a.plus(r.value), ZERO) },
       };
     }
-    case "outstanding": {
-      const rows = (await partyBalances()).filter((r) => !r.balance.isZero()).sort((a, b) => b.balance.cmp(a.balance));
+    case "outstanding":
+    case "receivable":
+    case "payable": {
+      // As at the "To" date. To receive and To pay are kept apart per party (see ledger.ts).
+      const match = partyMatch(p.q);
+      const all = (await partyBalances(undefined, { upTo: p.to })).filter((r) => match(r.party.name, r.party.phone));
+      const rows = key === "receivable" ? all.filter((r) => r.receive.gt(0)).sort((x, y) => y.receive.cmp(x.receive)) : key === "payable" ? all.filter((r) => r.pay.gt(0)).sort((x, y) => y.pay.cmp(x.pay)) : all.filter((r) => r.receive.gt(0) || r.pay.gt(0)).sort((x, y) => y.receive.plus(y.pay).cmp(x.receive.plus(x.pay)));
+      const data = balanceRows(rows);
+      const columns: Col[] = [
+        { key: "name", label: "Party" },
+        { key: "phone", label: "Phone" },
+        ...(key !== "payable" ? [{ key: "receive", label: "To receive", kind: "money" as const }] : []),
+        ...(key !== "receivable" ? [{ key: "pay", label: "To pay", kind: "money" as const }] : []),
+        ...(key === "outstanding" ? [{ key: "net", label: "Net (+ receivable, − payable)", kind: "money" as const }] : []),
+        { key: "last", label: "Last activity", kind: "date" },
+      ];
+      const receive = sumOf(data, (r) => r.receive), pay = sumOf(data, (r) => r.pay);
       return {
-        title: "Outstanding balances",
-        columns: [{ key: "name", label: "Party" }, { key: "type", label: "Type" }, { key: "town", label: "Town" }, { key: "receive", label: "To receive / advance", kind: "money" }, { key: "pay", label: "To pay", kind: "money" }, { key: "last", label: "Last activity", kind: "date" }],
-        rows: rows.map((r) => ({ name: r.party.name, type: r.party.type, town: r.party.town ?? "", receive: r.balance.gt(0) ? r.balance : null, pay: r.balance.lt(0) ? r.balance.neg() : null, last: r.lastActivity })),
-        total: { name: "Total", receive: rows.filter((r) => r.balance.gt(0)).reduce((a, r) => a.plus(r.balance), ZERO), pay: rows.filter((r) => r.balance.lt(0)).reduce((a, r) => a.plus(r.balance.neg()), ZERO) },
+        title: `${key === "receivable" ? "Receivables" : key === "payable" ? "Payables" : "Party outstanding"} as at ${fmtDate(p.to)}`,
+        columns,
+        rows: data,
+        total: { name: `Total (${data.length})`, receive, pay, net: receive.minus(pay) },
+      };
+    }
+    case "partysales":
+    case "partypurchases": {
+      const type = key === "partysales" ? "SALE" : "PURCHASE";
+      type R = { pid: number | null; name: string | null; phone: string | null; n: bigint; amount: Prisma.Decimal; paid: Prisma.Decimal };
+      const [raw, credits] = await Promise.all([
+        db.$queryRaw<R[]>`
+          SELECT v."partyId" AS pid, pa."name", pa."phone", COUNT(*) AS n, SUM(v."amount") AS amount, SUM(v."paidAmount") AS paid
+          FROM "Voucher" v LEFT JOIN "Party" pa ON pa."id" = v."partyId"
+          WHERE v."type" = ${type}::"VoucherType" AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${p.from}::date AND ${p.to}::date
+          GROUP BY v."partyId", pa."name", pa."phone"`,
+        type === "SALE"
+          ? db.$queryRaw<R[]>`
+          SELECT c."partyId" AS pid, pa."name", pa."phone", COUNT(*) AS n, SUM(c."amount") AS amount, 0::numeric AS paid
+          FROM "DayCredit" c JOIN "DayClosing" d ON d."id" = c."dayClosingId" JOIN "Party" pa ON pa."id" = c."partyId"
+          WHERE d."date" BETWEEN ${p.from}::date AND ${p.to}::date GROUP BY c."partyId", pa."name", pa."phone"`
+          : Promise.resolve([] as R[]),
+      ]);
+      const by = new Map<string, { name: string; phone: string; n: number; amount: Decimal; paid: Decimal }>();
+      for (const r of [...raw, ...credits]) {
+        const k = String(r.pid ?? "none");
+        const x = by.get(k) ?? { name: r.pid ? r.name ?? "-" : type === "SALE" ? "Walk-in (no party)" : "No party", phone: r.phone ?? "", n: 0, amount: ZERO, paid: ZERO };
+        x.n += Number(r.n);
+        x.amount = x.amount.plus(D(r.amount));
+        x.paid = x.paid.plus(D(r.paid));
+        by.set(k, x);
+      }
+      const match = partyMatch(p.q);
+      const rows = [...by.values()].filter((r) => match(r.name, r.phone)).sort((x, y) => y.amount.cmp(x.amount)).map((r) => ({ ...r, credit: r.amount.minus(r.paid) }));
+      return {
+        title: `Party-wise ${type === "SALE" ? "sales" : "purchases"} ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        columns: [
+          { key: "name", label: "Party" },
+          { key: "phone", label: "Phone" },
+          { key: "n", label: "Entries", kind: "qty" },
+          { key: "amount", label: type === "SALE" ? "Sales value" : "Purchase value", kind: "money" },
+          { key: "paid", label: type === "SALE" ? "Received at sale" : "Paid with purchase", kind: "money" },
+          { key: "credit", label: "On credit", kind: "money" },
+        ],
+        rows,
+        total: { name: "Total", amount: sumOf(rows, (r) => r.amount), paid: sumOf(rows, (r) => r.paid), credit: sumOf(rows, (r) => r.credit) },
+      };
+    }
+    case "partyreceipts":
+    case "partypayments": {
+      const type = key === "partyreceipts" ? "RECEIPT" : "PAYMENT";
+      const raw = await db.$queryRaw<MoneyByParty[]>`
+        SELECT v."partyId" AS pid, pa."name", pa."phone", COUNT(*) AS n, SUM(v."amount") AS amount,
+          SUM(CASE WHEN a."type" = 'CASH' THEN v."amount" ELSE 0 END) AS cash, SUM(CASE WHEN a."type" <> 'CASH' THEN v."amount" ELSE 0 END) AS bank
+        FROM "Voucher" v LEFT JOIN "Party" pa ON pa."id" = v."partyId" LEFT JOIN "Account" a ON a."id" = v."accountId"
+        WHERE v."type" = ${type}::"VoucherType" AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${p.from}::date AND ${p.to}::date
+        GROUP BY v."partyId", pa."name", pa."phone" ORDER BY SUM(v."amount") DESC`;
+      const match = partyMatch(p.q);
+      const rows = raw.filter((r) => match(r.name, r.phone)).map((r) => ({ name: r.name ?? "-", phone: r.phone ?? "", n: Number(r.n), cash: D(r.cash), bank: D(r.bank), amount: D(r.amount) }));
+      return {
+        title: `${type === "RECEIPT" ? "Receipts" : "Payments"} by party ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        columns: [
+          { key: "name", label: "Party" },
+          { key: "phone", label: "Phone" },
+          { key: "n", label: "Entries", kind: "qty" },
+          { key: "cash", label: "Cash", kind: "money" },
+          { key: "bank", label: "Bank / UPI", kind: "money" },
+          { key: "amount", label: type === "RECEIPT" ? "Total received" : "Total paid", kind: "money" },
+        ],
+        rows,
+        total: { name: "Total", cash: sumOf(rows, (r) => r.cash), bank: sumOf(rows, (r) => r.bank), amount: sumOf(rows, (r) => r.amount) },
       };
     }
     case "register": {
@@ -194,15 +298,16 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."channel" = 'WHOLESALE' AND v."date" BETWEEN ${p.from}::date AND ${p.to}::date
         GROUP BY v."partyId", pa."name" ORDER BY SUM(v."amount") DESC`;
       const bal = new Map((await partyBalances()).map((b) => [b.party.id, b.balance]));
-      const rows = raw.map((r) => {
+      const match = partyMatch(p.q);
+      const rows = raw.filter((r) => match(r.name)).map((r) => {
         const sales = D(r.sales), cost = D(r.cost ?? 0), profit = sales.minus(cost), received = D(r.received);
         return { customer: r.name ?? "-", invoices: Number(r.n), sales, cost, profit, margin: pct(marginPct(profit, sales)), received, outstanding: sales.minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
       });
       const t = (k: "sales" | "cost" | "profit" | "received" | "outstanding") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
       return {
-        title: `Customer-wise wholesale ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        title: `Party-wise wholesale profit ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
-          { key: "customer", label: "Customer" },
+          { key: "customer", label: "Party" },
           { key: "invoices", label: "Sales", kind: "qty" },
           { key: "sales", label: "Sales value", kind: "money" },
           { key: "cost", label: "Cost", kind: "money" },
@@ -210,7 +315,7 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "margin", label: "Margin %", kind: "pct" },
           { key: "received", label: "Received at sale", kind: "money" },
           { key: "outstanding", label: "Credit from these sales", kind: "money" },
-          { key: "balance", label: "Balance now (all)", kind: "money" },
+          { key: "balance", label: "Net balance now (+ receivable)", kind: "money" },
         ],
         rows,
         total: { customer: "Total", sales: t("sales"), cost: t("cost"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("sales"))), received: t("received"), outstanding: t("outstanding") },
@@ -227,12 +332,19 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         total: { category: "Total", amount: rows.reduce((a, r) => a.plus(r.amount), ZERO) },
       };
     }
-    case "statement": {
-      const s = await partyStatement(p.party!);
+    case "statement":
+    case "ledger": {
+      if (!p.party) throw new Error("Choose a party to see its ledger.");
+      const range = key === "ledger" ? { from: p.from, to: p.to } : { from: p.stFrom, to: p.stTo };
+      const s = await partyStatement(p.party, undefined, { ...range, kind: p.kind });
       return {
-        title: `Statement: ${s.party.name}`,
-        columns: [{ key: "date", label: "Date", kind: "date" }, { key: "ref", label: "Ref" }, { key: "text", label: "Details" }, { key: "in", label: "In (came in to shop)", kind: "money" }, { key: "out", label: "Out (went out from shop)", kind: "money" }, { key: "balance", label: "Balance (+ to receive, − to pay)", kind: "money" }],
-        rows: [{ date: null, ref: "", text: "Opening balance", in: null, out: null, balance: s.opening }, ...s.rows.filter((r) => !r.cancelled).map((r) => ({ date: r.date, ref: r.ref, text: r.text, in: r.in.isZero() ? null : r.in, out: r.out.isZero() ? null : r.out, balance: r.balance }))],
+        title: `Ledger: ${s.party.name}${range.from || range.to ? ` ${range.from ? fmtDate(range.from) : "start"} to ${range.to ? fmtDate(range.to) : "today"}` : ""}${p.kind ? ` (${LEDGER_KINDS[p.kind]}s only)` : ""}`,
+        columns: [{ key: "date", label: "Date", kind: "date" }, { key: "ref", label: "Transaction no." }, { key: "type", label: "Type" }, { key: "text", label: "Description" }, { key: "debit", label: "Debit (Out)", kind: "money" }, { key: "credit", label: "Credit (In)", kind: "money" }, { key: "balance", label: "Running balance (+ Dr / − Cr)", kind: "money" }],
+        rows: [
+          { date: null, ref: "", type: "", text: range.from ? "Balance brought forward" : "Opening balance", debit: null, credit: null, balance: s.broughtForward },
+          ...s.rows.filter((r) => !r.cancelled).map((r) => ({ date: r.date, ref: r.ref, type: LEDGER_KINDS[r.kind], text: r.text, debit: r.debit.isZero() ? null : r.debit, credit: r.credit.isZero() ? null : r.credit, balance: r.balance })),
+        ],
+        total: { date: null, text: "Total", debit: s.totalDebit, credit: s.totalCredit, balance: s.endBalance },
       };
     }
     case "account": {

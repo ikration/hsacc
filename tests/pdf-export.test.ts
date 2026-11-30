@@ -90,7 +90,7 @@ describe("PDF exports", () => {
     const s = await P.salesListPdf({ from: "2026-11-01", to: "2026-11-30", channel: "WHOLESALE" });
     expect(s.filename).toBe("HusainiShop_Sales_2026-11.pdf");
     expect((await P.moneyListPdf({ from: "2026-11-29", to: "2026-11-29", dir: "in" })).filename).toBe("HusainiShop_Receipts_2026-11-29.pdf");
-    expect((await P.statementPdf(partyId)).filename).toBe("HusainiShop_CustomerStatement_Khozema-Kirana.pdf");
+    expect((await P.statementPdf(partyId)).filename).toBe("HusainiShop_PartyStatement_Khozema-Kirana.pdf");
     expect((await P.partiesPdf({ type: "CUSTOMER", due: "1" })).filename).toMatch(/^HusainiShop_Receivables_/);
     for (const report of ["groups", "register", "customers", "daily", "monthly", "products", "stock", "outstanding", "expenses"]) {
       const r = await P.reportPdf({ report, from: "2026-11-01", to: "2026-11-29" });

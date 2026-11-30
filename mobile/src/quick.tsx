@@ -1,4 +1,4 @@
-// "+ Add" from the app's pickers: a small sheet that adds a new item, group, customer or supplier
+// "+ Add" from the app's pickers: a small sheet that adds a new item, group or party
 // on the server, then hands it back so the picker selects it. The invoice underneath is untouched.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api, type Group, type Item, type Party } from "./api";
@@ -43,7 +43,7 @@ export function AddRow({ text, what, onClick }: { text: string; what: string; on
   );
 }
 
-const TITLE: Record<QuickKind, string> = { item: "New item", group: "New group", customer: "New customer", supplier: "New supplier" };
+const TITLE: Record<QuickKind, string> = { item: "New item", group: "New group", customer: "New party", supplier: "New party" };
 const UNITS = ["pcs", "kg", "bag", "box", "pkt", "dozen", "ltr", "mtr", "set"];
 
 /**
@@ -122,7 +122,7 @@ export function QuickAddSheet({ kind, open, name, groupId: startGroup, onClose, 
         }
       >
         <label className="field">
-          <span>{kind === "item" ? "Item name" : kind === "group" ? "Group name" : kind === "customer" ? "Customer name" : "Supplier name"} *</span>
+          <span>{kind === "item" ? "Item name" : kind === "group" ? "Group name" : "Party name"} *</span>
           <input className="input" value={f.name} maxLength={120} autoFocus onChange={(e) => set("name", e.target.value)} enterKeyHint="done" />
         </label>
         {kind === "item" && (
@@ -171,7 +171,7 @@ export function QuickAddSheet({ kind, open, name, groupId: startGroup, onClose, 
               <div className="seg" role="tablist">
                 {(["THEY_OWE", "WE_OWE"] as const).map((s) => (
                   <button type="button" key={s} className={f.side === s ? "on" : ""} onClick={() => set("side", s)}>
-                    {kind === "customer" ? (s === "THEY_OWE" ? "They owe us" : "Advance from them") : s === "WE_OWE" ? "We owe them" : "Advance we paid"}
+                    {s === "THEY_OWE" ? "Receivable (they owe us)" : "Payable (we owe them)"}
                   </button>
                 ))}
               </div>

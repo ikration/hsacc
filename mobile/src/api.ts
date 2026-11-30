@@ -72,7 +72,8 @@ export type Account = { id: number; name: string; type: "CASH" | "BANK" | "UPI" 
 export type Group = { id: number; name: string };
 export type Me = { user: User; shopName: string; currency: string; today: string; groups: Group[]; accounts: Account[] };
 export type Item = { id: number; name: string; code: string | null; unit: string; groupId: number; group: string; stock: number; lastRate: number };
-export type Party = { id: number; name: string; phone: string | null; town: string | null; balance: number };
+/** balance: net (+ they owe us, - we owe them). receive / pay: To receive and To pay, kept apart (a party can be both). */
+export type Party = { id: number; name: string; phone: string | null; town: string | null; balance: number; receive?: number; pay?: number; type?: "CUSTOMER" | "SUPPLIER" | "BOTH" };
 export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null };
 export type Detail = {
   id: number;
@@ -93,11 +94,19 @@ export type Detail = {
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };
 export type PartyKind = "CUSTOMER" | "SUPPLIER";
-export type StatementRow = { date: string; ref: string; text: string; in: number; out: number; balance: number; cancelled: boolean };
+export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
+/** out = debit (goods sold / money paid), in = credit (money received / goods bought) */
+export type StatementRow = { date: string; ref: string; kind?: LedgerKind; text: string; in: number; out: number; balance: number; cancelled: boolean };
 export type Statement = {
-  party: { id: number; name: string; type: "CUSTOMER" | "SUPPLIER" | "BOTH"; phone: string | null; town: string | null };
+  party: { id: number; name: string; type: "CUSTOMER" | "SUPPLIER" | "BOTH"; phone: string | null; town: string | null; contactPerson?: string | null };
   opening: number;
+  broughtForward?: number;
   closing: number;
+  endBalance?: number;
+  receive?: number;
+  pay?: number;
+  totals?: { sales: number; purchases: number; received: number; paid: number };
+  filtered?: boolean;
   totalIn: number;
   totalOut: number;
   rows: StatementRow[]; // newest first

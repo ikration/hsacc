@@ -1,9 +1,9 @@
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, salesSummary } from "@/lib/ledger";
+import { accountBalances, partyBalances, partyTotalsOf, salesSummary } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
 import { buckets, salesTrend } from "@/lib/dashboard";
-import { D, sum, ZERO } from "@/lib/num";
+import { D, ZERO } from "@/lib/num";
 import { fromDate, toDate, todayStr } from "@/lib/dates";
 import { num, preflight, withUser } from "@/lib/mobile-api";
 
@@ -35,8 +35,8 @@ export const GET = withUser(async () => {
   const supplierPaid = sumOf("PAYMENT").plus(sumOf("PURCHASE", "paidAmount"));
   const cash = accts.filter((a) => a.account.type === "CASH").reduce((x, a) => x.plus(a.balance), ZERO);
   const bank = accts.filter((a) => a.account.type !== "CASH").reduce((x, a) => x.plus(a.balance), ZERO);
-  const toReceive = sum(parties.filter((p) => p.balance.gt(0) && p.party.type !== "SUPPLIER").map((p) => p.balance));
-  const toPay = sum(parties.filter((p) => p.balance.lt(0)).map((p) => p.balance.abs()));
+  // To receive and To pay are kept apart per party (a party can be both)
+  const { receive: toReceive, pay: toPay } = partyTotalsOf(parties);
   return {
     today,
     sales: { total: num(sales.total), retail: num(sales.retail), wholesale: num(sales.wholesale), profit: num(sales.profit), cash: num(sales.cash), bank: num(sales.bank), credit: num(sales.credit.plus(sales.unlinked)) },

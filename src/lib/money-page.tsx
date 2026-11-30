@@ -17,13 +17,14 @@ const BASE = { RECEIPT: "/money", PAYMENT: "/money", EXPENSE: "/expenses", TRANS
 
 export async function MoneyFormPage({ initial, title, allowTypeSwitch }: { initial: MoneyInitial; title: string; allowTypeSwitch: boolean }) {
   const [customers, suppliers, accounts, categories, bals] = await Promise.all([
-    partyOpts("CUSTOMER", initial.partyId),
-    partyOpts("SUPPLIER", initial.partyId),
+    partyOpts(initial.type === "PAYMENT" ? "SUPPLIER" : "CUSTOMER", initial.partyId),
+    partyOpts(initial.type === "RECEIPT" ? "CUSTOMER" : "SUPPLIER", initial.partyId),
     accountOpts(),
     db.expenseCategory.findMany({ orderBy: { name: "asc" } }),
     partyBalances(),
   ]);
-  const balances = Object.fromEntries(bals.map((b) => [b.party.id, b.balance.toNumber()]));
+  // To receive, to pay and net for every party, shown before the amount is typed
+  const balances = Object.fromEntries(bals.map((b) => [b.party.id, { receive: b.receive.toNumber(), pay: b.pay.toNumber(), net: b.balance.toNumber() }]));
   return (
     <>
       <PageHead title={title} />

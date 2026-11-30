@@ -168,8 +168,40 @@ model Party {
   openingBalance Decimal     @default(0) @db.Decimal(14, 2)
   active         Boolean     @default(true)
   createdAt      DateTime    @default(now())
+  contactPerson  String?
+  whatsapp       String?
+  email          String?
+  address        String?
+  category       String?
+  notes          String?
+  // Set when the owner confirmed this record is the same business as another one (see PartyMerge).
+  // Its entries were moved to that party; the record itself is kept (inactive), never deleted.
+  mergedIntoId   Int?
   vouchers       Voucher[]
   dayCredits     DayCredit[]
+
+  @@index([phone])
+  @@index([mergedIntoId])
+}
+
+// One confirmed merge of two party records that were the same business. Lists every moved entry,
+// so the merge can be undone exactly.
+model PartyMerge {
+  id                Int       @id @default(autoincrement())
+  fromPartyId       Int
+  intoPartyId       Int
+  voucherIds        Int[]     @default([])
+  dayCreditIds      Int[]     @default([])
+  fromOpening       Decimal   @db.Decimal(14, 2)
+  intoOpeningBefore Decimal   @db.Decimal(14, 2)
+  fromTypeBefore    PartyType
+  intoTypeBefore    PartyType
+  userId            Int
+  at                DateTime  @default(now())
+  undoneAt          DateTime?
+
+  @@index([fromPartyId])
+  @@index([intoPartyId])
 }
 
 model Account {

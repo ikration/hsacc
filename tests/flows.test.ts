@@ -226,7 +226,7 @@ describe("owner's worked example end to end", () => {
   });
 
   it("validates inputs on the server", async () => {
-    expect(await run(A.savePurchase(undefined, fd({ date: "2026-12-01", paidAmount: 0, lines: [{ productId: itemA, qty: 5, amount: 50 }] })))).toMatch(/needs a supplier/);
+    expect(await run(A.savePurchase(undefined, fd({ date: "2026-12-01", paidAmount: 0, lines: [{ productId: itemA, qty: 5, amount: 50 }] })))).toMatch(/needs a party/);
     expect(await run(A.savePurchase(undefined, fd({ date: "2026-12-01", paidAmount: 100, accountId: cash, lines: [{ productId: itemA, qty: 5, amount: 50 }] })))).toMatch(/more than the total/);
     expect(await run(A.saveClosing(undefined, fd({ date: "2026-12-01", lines: [{ productId: itemA, channel: "RETAIL", qty: 1, inputMode: "MARGIN_PCT", inputValue: 100 }], receipts: [], credits: [] })))).toMatch(/below 100/);
   });

@@ -112,16 +112,16 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
           <Field label="Date">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
           </Field>
-          <Field label={wholesale ? "Customer" : "Customer (only for credit)"}>
+          <Field label={wholesale ? "Party" : "Party (only for credit)"}>
             <SearchSelect
               options={customers}
               value={partyId}
               onChange={setPartyId}
               emptyLabel={wholesale ? undefined : "Walk-in customer"}
-              placeholder={wholesale ? "Search customer…" : "Walk-in customer (type to search)"}
+              placeholder={wholesale ? "Search party (name or mobile)…" : "Walk-in customer (type to search)"}
               required={wholesale}
-              ariaLabel="Customer"
-              add={{ kind: "customer", label: "customer" }}
+              ariaLabel="Party"
+              add={{ kind: "customer", label: "party" }}
             />
           </Field>
         </div>
@@ -199,7 +199,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
           <>
             <div className="text-mute">Total <span className="num ml-1 text-xl font-bold text-ink">₹{fmt(total)}</span>{cost > 0 && <span className="ml-2 text-[13px]">profit ≈ ₹{fmt(r2(total - cost))}</span>}</div>
             <div className={`text-[13px] ${credit < 0 || (credit > 0 && partyId === "") ? "text-bad" : "text-mute"}`}>
-              {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the customer` : `₹${fmt(credit)} on the customer's account`) : total > 0 ? "Fully paid" : "Add items to see the total"}
+              {credit < 0 ? "Received is more than the total" : credit > 0 ? (partyId === "" ? `₹${fmt(credit)} unpaid: choose the party` : `₹${fmt(credit)} on the party's account`) : total > 0 ? "Fully paid" : "Add items to see the total"}
             </div>
           </>
         }

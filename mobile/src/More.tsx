@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Me, PartyKind } from "./api";
+import type { Me } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
 import { Icon, type IconName } from "./icons";
@@ -16,10 +16,10 @@ const PORTAL: { path: string; label: string; icon: IconName }[] = [
   { path: "/expenses", label: "Expenses", icon: "expense" },
 ];
 
-/** More: receipts, customer and supplier statements, the portal's other pages, the signed-in user and log out. */
+/** More: receipts, payments, Parties with statements, the portal's other pages, the signed-in user and log out. */
 export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => void; go: Go; active: boolean }) {
   const ui = useUi();
-  const [parties, setParties] = useState<PartyKind | null>(null);
+  const [parties, setParties] = useState(false);
   return (
     <>
     <div className="screen">
@@ -58,18 +58,10 @@ export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => voi
         <div className="cap">Accounts</div>
         <ul className="menu">
           <li>
-            <button type="button" onClick={() => setParties("CUSTOMER")}>
+            <button type="button" onClick={() => setParties(true)}>
               <Icon name="customers" />
-              <span className="grow">Customers</span>
-              <small className="menu-sub">Statements</small>
-              <Icon name="chevron" size={16} />
-            </button>
-          </li>
-          <li>
-            <button type="button" onClick={() => setParties("SUPPLIER")}>
-              <Icon name="suppliers" />
-              <span className="grow">Suppliers</span>
-              <small className="menu-sub">Statements</small>
+              <span className="grow">Parties</span>
+              <small className="menu-sub">To receive · To pay · Statements</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>
@@ -109,7 +101,7 @@ export function More({ me, onLogout, go, active }: { me: Me; onLogout: () => voi
         </div>
       </div>
     </div>
-    {parties && <PartyList key={parties} kind={parties} active={active} onClose={() => setParties(null)} />}
+    {parties && <PartyList active={active} onClose={() => setParties(false)} />}
     </>
   );
 }

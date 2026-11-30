@@ -269,41 +269,7 @@ export async function importItems(_: FormState, fd: FormData): Promise<FormState
   return { ok: `${added} item${added === 1 ? "" : "s"} added.` + (skipped.length ? ` Skipped (already exist): ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : "") };
 }
 
-export async function saveParty(_: FormState, fd: FormData): Promise<FormState> {
-  let id: number;
-  try {
-    const user = await requireUser();
-    const d = z
-      .object({
-        id: optId,
-        name: z.string().trim().min(1, "Name is required").max(120),
-        type: z.enum(["CUSTOMER", "SUPPLIER", "BOTH"]),
-        phone: optStr,
-        town: optStr,
-        openingBalance: z.coerce.number().finite(),
-        openingSide: z.enum(["THEY_OWE", "WE_OWE"]),
-        active: z.preprocess((v) => v === "on" || v === "true", z.boolean()),
-      })
-      .parse(Object.fromEntries(fd));
-    const ob = money(D(Math.abs(d.openingBalance)).times(d.openingSide === "WE_OWE" ? -1 : 1));
-    const data = { name: d.name, type: d.type, phone: d.phone ?? null, town: d.town ?? null, openingBalance: ob.toString(), active: d.active };
-    id = await db.$transaction(async (tx) => {
-      if (d.id) {
-        const before = await tx.party.findUniqueOrThrow({ where: { id: d.id } });
-        if (!D(before.openingBalance).eq(ob) && user.role !== "OWNER") throw new Error("Only the owner can change an opening balance.");
-        await tx.party.update({ where: { id: d.id }, data });
-        await audit(tx, user, "party", d.id, "edit", `Party ${d.name} updated`, before, data);
-        return d.id;
-      }
-      const p = await tx.party.create({ data });
-      await audit(tx, user, "party", p.id, "create", `Party ${d.name} added`, undefined, data);
-      return p.id;
-    });
-  } catch (e) {
-    return { error: msg(e) };
-  }
-  return { goto: `/parties/${id}` };
-}
+// saveParty, mergeParties and undoMerge are in party-actions.ts.
 
 export async function saveAccount(_: FormState, fd: FormData): Promise<FormState> {
   try {
@@ -430,7 +396,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
     const paid = money(D(d.paidAmount));
     if (paid.gt(total)) throw new Error("Paid now can't be more than the total.");
     if (paid.gt(0) && !d.accountId) throw new Error("Choose where the money was paid from.");
-    if (paid.lt(total) && !d.partyId) throw new Error("An unpaid purchase needs a supplier, so it can go on their account.");
+    if (paid.lt(total) && !d.partyId) throw new Error("An unpaid purchase needs a party, so it can go on their account.");
     await assertUnlocked(d.date, "The purchase date");
     await ensureStock();
     const data = {
@@ -514,8 +480,8 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
     const paid = money(pays.reduce((a, p) => a.plus(D(p.amount)), D(0)));
     if (paid.gt(total)) throw new Error(`Money received (${paid.toFixed(2)}) is more than the sale total (${total.toFixed(2)}).`);
     if (new Set(pays.map((p) => p.accountId)).size !== pays.length) throw new Error("Each account can appear only once in the payment.");
-    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the customer for a wholesale sale.");
-    if (paid.lt(total) && !d.partyId) throw new Error(`₹${total.minus(paid).toFixed(2)} is on credit, so choose the customer it goes on.`);
+    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the party for a wholesale sale.");
+    if (paid.lt(total) && !d.partyId) throw new Error(`₹${total.minus(paid).toFixed(2)} is on credit, so choose the party it goes on.`);
     await assertUnlocked(d.date, "The sale date");
     await ensureStock();
     const groupIds = await classify(db, d.lines);
@@ -612,8 +578,8 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     const credit = money(D(d.credit));
     const diff = total.minus(paid).minus(credit);
     if (!diff.isZero()) throw new Error(`Cash + bank + credit (${paid.plus(credit).toFixed(2)}) must equal the sales value (${total.toFixed(2)}). Difference ${diff.toFixed(2)}.`);
-    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the customer for a wholesale sale.");
-    if (credit.gt(0) && !d.partyId) throw new Error(`₹${credit.toFixed(2)} is on credit, so choose the customer it goes on.`);
+    if (d.channel === "WHOLESALE" && !d.partyId) throw new Error("Choose the party for a wholesale sale.");
+    if (credit.gt(0) && !d.partyId) throw new Error(`₹${credit.toFixed(2)} is on credit, so choose the party it goes on.`);
     await assertUnlocked(d.date, "The sale date");
     const groups = new Set((await db.productGroup.findMany({ where: { id: { in: d.lines.map((l) => l.groupId!) } }, select: { id: true } })).map((g) => g.id));
     if (d.lines.some((l) => !groups.has(l.groupId!))) throw new Error("A chosen group no longer exists.");
@@ -800,7 +766,7 @@ export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> 
   try {
     const user = await requireUser();
     const d = moneyS.parse(parseJson(fd));
-    if ((d.type === "RECEIPT" || d.type === "PAYMENT") && !d.partyId) throw new Error("Choose the customer or supplier.");
+    if ((d.type === "RECEIPT" || d.type === "PAYMENT") && !d.partyId) throw new Error("Choose the party.");
     if (d.type === "EXPENSE" && !d.expenseCategoryId) throw new Error("Choose an expense category.");
     if (d.type === "TRANSFER" && (!d.toAccountId || d.toAccountId === d.accountId)) throw new Error("Choose two different accounts.");
     await assertEditable(user, d.date);

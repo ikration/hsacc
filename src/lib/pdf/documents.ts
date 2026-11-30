@@ -4,8 +4,9 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
-import { buildReport, REPORTS, type Col, type Report } from "../reports";
-import { partyBalances, accountBalances, stockPosition, partyStatement, accountBook, balanceWords } from "../ledger";
+import { buildReport, REPORTS, PARTY_REPORTS, type Col, type Report } from "../reports";
+import { partyBalances, partyTotalsOf, accountBalances, stockPosition, partyStatement, accountBook, balanceDrCr, netWords, LEDGER_KINDS, type LedgerKind } from "../ledger";
+import { filterParties, parseShow, SHOW, ROLE_LABEL } from "../parties";
 import { groupStockValues, totalStockValue } from "../group-stock";
 import { ensureStock } from "../stock";
 import { getShopProfile, pdfFileName, type ShopProfile } from "./profile";
@@ -153,8 +154,8 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     pdf.paragraph("Amount in words", rupeesInWords(amount));
     if (v.note) pdf.paragraph("Narration / reference", v.note);
     if (v.partyId && (v.type === "RECEIPT" || v.type === "PAYMENT")) {
-      const bal = (await partyBalances()).find((b) => b.party.id === v.partyId)?.balance;
-      if (bal) pdf.paragraph("Account balance now", bal.isZero() ? "All clear" : bal.gt(0) ? `${v.party?.type === "SUPPLIER" ? "Advance with supplier" : "Customer owes"} ${m(bal)}` : `We owe ${m(bal.neg())}`);
+      const b = (await partyBalances(undefined, { ids: [v.partyId] }))[0];
+      if (b) pdf.paragraph("Account balance now", `To receive ${m(b.receive)} · To pay ${m(b.pay)} · ${netWords(b.balance, m)}`);
     }
     pdf.signatures(v.type === "RECEIPT" ? ["Paid by", `Received by, for ${profile.shopName}`] : v.type === "PAYMENT" ? ["Receiver's signature", `For ${profile.shopName}`] : ["Prepared by", "Authorised signatory"]);
     return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, T[1], v.number) };
@@ -426,22 +427,22 @@ export async function productMovementPdf(id: number, sp: SP): Promise<PdfResult>
 /** Customer / supplier balances (Customers & Suppliers page filters). Receivables and payables. */
 export async function partiesPdf(sp: SP): Promise<PdfResult> {
   const [profile, all] = await Promise.all([getShopProfile(), partyBalances()]);
-  const search = sp.q?.toLowerCase().trim();
-  const type = sp.type ?? "";
-  const rows = all.filter((r) => (!search || r.party.name.toLowerCase().includes(search) || (r.party.town ?? "").toLowerCase().includes(search)) && (!type || r.party.type === type || r.party.type === "BOTH") && (sp.due !== "1" || !r.balance.isZero()));
-  const title = type === "CUSTOMER" ? (sp.due === "1" ? "Outstanding Receivables" : "Customer Balances") : type === "SUPPLIER" ? (sp.due === "1" ? "Outstanding Payables" : "Supplier Balances") : "Customer & Supplier Balances";
+  // old links (type=CUSTOMER&due=1) still give the same list
+  const show = parseShow(sp.show ?? (sp.due === "1" ? (sp.type === "SUPPLIER" ? "payable" : sp.type === "CUSTOMER" ? "receivable" : "") : sp.type));
+  const status = sp.status === "active" || sp.status === "inactive" ? sp.status : "";
+  const rows = filterParties(all, { q: sp.q, show, status });
+  const title = show === "receivable" ? "Receivable Report" : show === "payable" ? "Payable Report" : "Party Balances";
   const pdf = await start(profile, { title, subtitle: `Balances as on ${fmtDateLong(todayStr())}`, date: todayStr() });
-  pdf.details([["Show", type === "CUSTOMER" ? "Customers" : type === "SUPPLIER" ? "Suppliers" : "All"], ["Balance", sp.due === "1" ? "Not zero" : "Any"], ["Search", sp.q ?? ""]]);
-  const recv = rows.filter((r) => r.balance.gt(0)).reduce((a, r) => a.plus(r.balance), ZERO);
-  const pay = rows.filter((r) => r.balance.lt(0)).reduce((a, r) => a.plus(r.balance.neg()), ZERO);
-  const sorted = [...rows].sort((a, b) => b.balance.abs().cmp(a.balance.abs()));
+  pdf.details([["Show", SHOW[show]], ["Status", status === "active" ? "Active" : status === "inactive" ? "Inactive" : "Any"], ["Search", sp.q ?? ""]]);
+  const t = partyTotalsOf(rows);
+  const sorted = [...rows].sort((a, b) => (show === "payable" ? b.pay.cmp(a.pay) : b.receive.plus(b.pay).cmp(a.receive.plus(a.pay))));
   pdf.table(
-    [{ label: "Name", w: 150 }, { label: "Type", w: 65 }, { label: "Town", w: 80 }, { label: "Phone", w: 80 }, { label: "Last activity", w: 65 }, { label: type === "SUPPLIER" ? "Advance given" : "To receive", w: 80, align: "right" }, { label: "To pay", w: 80, align: "right" }],
-    sorted.map((r) => [r.party.name, r.party.type === "CUSTOMER" ? "Customer" : r.party.type === "SUPPLIER" ? "Supplier" : "Both", r.party.town ?? "", r.party.phone ?? "", r.lastActivity ? pdfDate(r.lastActivity) : "–", r.balance.gt(0) ? m(r.balance) : "", r.balance.lt(0) ? m(r.balance.neg()) : ""]),
-    { total: ["Total", "", "", "", "", m(recv), m(pay)], empty: "No balances for these filters." },
+    [{ label: "Party", w: 150 }, { label: "Role", w: 70 }, { label: "Phone", w: 78 }, { label: "To receive", w: 78, align: "right" }, { label: "To pay", w: 78, align: "right" }, { label: "Net", w: 86, align: "right" }],
+    sorted.map((r) => [r.party.name + (r.party.active ? "" : " (inactive)"), ROLE_LABEL[r.party.type], r.party.phone ?? "", r.receive.gt(0) ? m(r.receive) : "", r.pay.gt(0) ? m(r.pay) : "", balanceDrCr(r.balance, m)]),
+    { total: [`Total (${rows.length})`, "", "", m(t.receive), m(t.pay), balanceDrCr(t.net, m)], empty: "No parties for these filters." },
   );
-  pdf.summary([{ label: type === "SUPPLIER" ? "Advances given" : "Total receivable", value: m(recv), tone: "good" }, { label: "Total payable", value: m(pay), tone: "bad" }, { label: "Net", value: m(recv.minus(pay)), strong: true }], { title: "Summary" });
-  const kind = type === "CUSTOMER" ? (sp.due === "1" ? "Receivables" : "CustomerBalances") : type === "SUPPLIER" ? (sp.due === "1" ? "Payables" : "SupplierBalances") : "PartyBalances";
+  pdf.summary([{ label: "Total to receive", value: m(t.receive), tone: "good" }, { label: "Total to pay", value: m(t.pay), tone: "bad" }, { label: t.net.gte(0) ? "Net receivable" : "Net payable", value: m(t.net.abs()), strong: true }], { title: "Summary" });
+  const kind = show === "receivable" ? "Receivables" : show === "payable" ? "Payables" : "PartyBalances";
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, kind, todayStr()) };
 }
 
@@ -462,32 +463,47 @@ export async function accountsPdf(): Promise<PdfResult> {
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "CashBank", todayStr()) };
 }
 
-/** Customer / supplier ledger statement. */
-export async function statementPdf(partyId: number): Promise<PdfResult> {
-  const s = await partyStatement(partyId).catch(() => null);
-  if (!s) throw new NotFound("That customer or supplier was not found.");
+/** Party statement: one combined ledger (sales, purchases, receipts, payments) with filters. */
+export async function statementPdf(partyId: number, sp: SP = {}): Promise<PdfResult> {
+  const from = isDateStr(sp.from) ? sp.from : undefined, to = isDateStr(sp.to) ? sp.to : undefined;
+  const kind = sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : "";
+  const [s, bal] = await Promise.all([partyStatement(partyId, undefined, { from, to, kind }).catch(() => null), partyBalances(undefined, { ids: [partyId] })]);
+  if (!s || !bal[0]) throw new NotFound("That party was not found.");
+  const b = bal[0];
   const profile = await getShopProfile();
-  const sup = s.party.type === "SUPPLIER";
-  const title = sup ? "Supplier Statement" : s.party.type === "BOTH" ? "Party Statement" : "Customer Statement";
-  const first = s.rows[0]?.date, last = s.rows[s.rows.length - 1]?.date;
-  const pdf = await start(profile, { title, date: todayStr(), subtitle: first ? `Ledger from ${pdfDate(first)} to ${pdfDate(last!)}` : "No entries yet" });
-  const bal = (b: Decimal) => balanceWords(b, m);
-  const live = s.rows.filter((r) => !r.cancelled);
-  const tin = live.reduce((a, r) => a.plus(r.in), ZERO), tout = live.reduce((a, r) => a.plus(r.out), ZERO);
+  const first = from ?? s.rows[0]?.date, last = to ?? s.rows[s.rows.length - 1]?.date;
+  const pdf = await start(profile, { title: "Party Statement", date: todayStr(), subtitle: first ? `Ledger from ${pdfDate(first)} to ${pdfDate(last ?? todayStr())}${kind ? ` · ${LEDGER_KINDS[kind]}s only` : ""}` : "No entries yet" });
+  const p = s.party;
   pdf.boxes([
-    { title: sup ? "Supplier" : "Customer", lines: [s.party.name, s.party.town ?? "", s.party.phone ? `Phone: ${s.party.phone}` : ""] },
-    { title: "Account summary", lines: [`Balance now: ${bal(s.closing)}`, `Opening balance: ${bal(s.opening)}`, `Total in: ${m(tin)} · Total out: ${m(tout)}`] },
+    { title: "Party", lines: [p.name, p.contactPerson ?? "", [p.address, p.town].filter(Boolean).join(", "), p.phone ? `Mobile: ${p.phone}` : "", p.email ?? ""].filter(Boolean) },
+    { title: "Balance now", lines: [`To receive (you owe us): ${m(b.receive)}`, `To pay (we owe you): ${m(b.pay)}`, netWords(b.balance, m)] },
   ]);
   pdf.table(
-    [{ label: "Date", w: 58 }, { label: "Ref", w: 62 }, { label: "Details", w: 180 }, { label: "In", w: 75, align: "right" }, { label: "Out", w: 75, align: "right" }, { label: "Balance", w: 100, align: "right" }],
-    [["", "", "Opening balance", "", "", bal(s.opening)], ...s.rows.map((r) => [pdfDate(r.date), r.ref, (r.cancelled ? "CANCELLED · " : "") + r.text, r.in.isZero() ? "" : m(r.in), r.out.isZero() ? "" : m(r.out), bal(r.balance)])],
-    { total: ["", "", "Balance now", m(tin), m(tout), bal(s.closing)] },
+    [{ label: "Date", w: 52 }, { label: "Txn no.", w: 52 }, { label: "Type", w: 50 }, { label: "Description", w: 148 }, { label: "Debit", w: 68, align: "right" }, { label: "Credit", w: 68, align: "right" }, { label: "Balance", w: 82, align: "right" }],
+    [
+      [from ? pdfDate(from) : "", "", "", from ? "Balance brought forward" : "Opening balance", "", "", balanceDrCr(s.broughtForward, m)],
+      ...s.rows.map((r) => [pdfDate(r.date), r.ref, LEDGER_KINDS[r.kind], (r.cancelled ? "CANCELLED · " : "") + r.text, r.debit.isZero() ? "" : m(r.debit), r.credit.isZero() ? "" : m(r.credit), balanceDrCr(r.balance, m)]),
+    ],
+    { total: ["", "", "", s.filtered ? "Total shown" : "Total", m(s.totalDebit), m(s.totalCredit), balanceDrCr(s.endBalance, m)] },
+  );
+  const t = b.totals;
+  pdf.summary(
+    [
+      { label: "Total sales", value: m(t.sales) },
+      { label: "Total purchases", value: m(t.purchases) },
+      { label: "Total received", value: m(t.receipts.plus(t.paidAtSale)) },
+      { label: "Total paid", value: m(t.payments.plus(t.paidAtPurchase)) },
+      { label: "To receive", value: m(b.receive), tone: "good" },
+      { label: "To pay", value: m(b.pay), tone: "bad" },
+      { label: b.balance.gte(0) ? "Net receivable" : "Net payable", value: m(b.balance.abs()), strong: true },
+    ],
+    { title: "Account summary (all dates)" },
   );
   pdf.paragraph(
     "How to read",
-    `In: money or goods that came in to ${profile.shopName} (money you paid us, goods you supplied). Out: money or goods that went out from ${profile.shopName} (goods sold to you, money we paid you). "To receive" means you owe ${profile.shopName}; "to pay" means ${profile.shopName} owes you.`,
+    `Debit (Out): goods ${profile.shopName} sold to you or money we paid you. Credit (In): money you paid us or goods you supplied. Balance "Dr" means you owe ${profile.shopName} (to receive); "Cr" means ${profile.shopName} owes you (to pay).`,
   );
-  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, sup ? "SupplierStatement" : "CustomerStatement", s.party.name) };
+  return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "PartyStatement", p.name) };
 }
 
 /** Cash / bank day book for a period. */
@@ -534,12 +550,19 @@ function colWidth(c: Col) {
 const REPORT_FILE: Record<string, string> = {
   groups: "GroupWiseReport",
   register: "SalesRegister",
-  customers: "CustomerWiseSales",
+  customers: "PartyWiseWholesale",
+  ledger: "PartyLedger",
+  receivable: "Receivables",
+  payable: "Payables",
+  partysales: "PartyWiseSales",
+  partypurchases: "PartyWisePurchases",
+  partyreceipts: "ReceiptsByParty",
+  partypayments: "PaymentsByParty",
   daily: "DailySalesReport",
   monthly: "MonthlySummary",
   products: "ProfitByItem",
   stock: "StockReport",
-  outstanding: "Outstanding",
+  outstanding: "PartyOutstanding",
   expenses: "ExpenseReport",
 };
 
@@ -553,24 +576,26 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const [profile, rep, gName, iName] = await Promise.all([
     getShopProfile(),
-    buildReport(key, { from, to, group, item, period, channel }),
+    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined }),
     groupName(group),
     item ? db.product.findUnique({ where: { id: item }, select: { name: true } }).then((p) => p?.name ?? "") : "",
   ]);
   const name = REPORTS[key as keyof typeof REPORTS];
-  const asAt = key === "stock" || key === "outstanding";
-  const title = key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Outstanding Receivable & Payable Report" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
-  const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? (key === "stock" ? to : todayStr()) : undefined });
+  const balancesAt = key === "outstanding" || key === "receivable" || key === "payable";
+  const asAt = key === "stock" || balancesAt;
+  const title = key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
+  const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? to : undefined });
   const usesGroup = key === "groups" || key === "products" || key === "stock" || key === "register";
   pdf.details([
-    [asAt ? "As at" : "Period", key === "outstanding" ? pdfDate(todayStr()) : key === "stock" ? pdfDate(to) : periodText(from, to)],
+    [asAt ? "As at" : "Period", asAt ? pdfDate(to) : periodText(from, to)],
+    ...(PARTY_REPORTS.includes(key) && sp.q ? ([["Search", sp.q]] as [string, string][]) : []),
     ...(usesGroup ? ([["Group", gName || "All groups"]] as [string, string][]) : []),
     ...(item ? ([["Item", iName]] as [string, string][]) : []),
     ...(usesChannel ? ([["Sales", channel === "RETAIL" ? "Retail only" : channel === "WHOLESALE" ? "Wholesale only" : "Retail + wholesale"]] as [string, string][]) : []),
     ...(key === "groups" ? ([["Show", period === "day" ? "Daily" : period === "month" ? "Monthly" : period === "year" ? "Yearly" : "Period total"]] as [string, string][]) : []),
   ]);
   renderReport(pdf, rep);
-  const suffix = key === "outstanding" ? todayStr() : key === "stock" ? to : rangeSuffix(from, to);
+  const suffix = asAt ? to : rangeSuffix(from, to);
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, REPORT_FILE[key] ?? "Report", suffix) };
 }
 
