@@ -23,3 +23,13 @@ if (vv) {
   vv.addEventListener("resize", check);
   window.addEventListener("orientationchange", () => (full.h = 0));
 }
+
+// Keep the field being typed in visible above the keyboard (forms, sheets, statement dates).
+document.addEventListener("focusin", (e) => {
+  const el = e.target as HTMLElement | null;
+  if (!el || !el.matches("input, textarea, select")) return;
+  // wait for the keyboard to open and the page to resize
+  setTimeout(() => {
+    if (document.activeElement === el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, 350);
+});

@@ -9,6 +9,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // the app's own plugin: save PDFs to Downloads and open them
         registerPlugin(PdfFilesPlugin.class);
+        // portal links in their own task, and "freshLaunch" when the app icon is tapped again
+        registerPlugin(AppLaunchPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

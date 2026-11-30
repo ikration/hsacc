@@ -18,7 +18,7 @@ const PORTAL: { path: string; label: string; icon: IconName }[] = [
 ];
 
 /** More: receipts, payments, Parties with statements, the portal's other pages, the signed-in user and log out. */
-export function More({ me, onLogout, go, active, reportsSignal = 0 }: { me: Me; onLogout: () => void; go: Go; active: boolean; reportsSignal?: number }) {
+export function More({ me, onLogout, go, active, reportsSignal = 0, resetSignal = 0 }: { me: Me; onLogout: () => void; go: Go; active: boolean; reportsSignal?: number; resetSignal?: number }) {
   const ui = useUi();
   const [parties, setParties] = useState(false);
   const [reports, setReports] = useState(false);
@@ -29,13 +29,23 @@ export function More({ me, onLogout, go, active, reportsSignal = 0 }: { me: Me; 
     seen.current = reportsSignal;
     setReports(true);
   }, [reportsSignal]);
+  // back to the main More menu (fresh launch, or More tapped again)
+  const seenReset = useRef(resetSignal);
+  useEffect(() => {
+    if (resetSignal === seenReset.current) return;
+    seenReset.current = resetSignal;
+    setParties(false);
+    setReports(false);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [resetSignal]);
+  const scrollRef = useRef<HTMLDivElement>(null);
   return (
     <>
     <div className="screen">
       <header className="bar">
         <h1>More</h1>
       </header>
-      <div className="scroll">
+      <div className="scroll" ref={scrollRef}>
         <div className="who">
           <span className="avatar">{me.user.name.slice(0, 1).toUpperCase()}</span>
           <div style={{ minWidth: 0 }}>

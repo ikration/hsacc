@@ -71,6 +71,13 @@ Every PDF comes from one shared template (`src/lib/pdf/template.ts`): the shop h
 - File names: `HusainiShop_SalesInvoice_S-0001.pdf`, `HusainiShop_Sales_2026-11.pdf`, `HusainiShop_StockReport_2026-11-29.pdf` (from the shop name in Settings).
 - All of them are served by `/api/pdf?doc=…` and need a logged-in user.
 
+## Party statement periods
+
+- The statement (portal party page, app → More → Parties → a party, and the PDF) shows one period: **This month** by default, or Last month, This year, All time, or a Custom period (From date, To date, Apply filter). `src/lib/period.ts` (copied to `mobile/src/period.ts`).
+- Opening balance = the balance carried forward to the From date (never reset to zero), then the period's entries, then the closing balance on the To date. An empty period shows opening = closing.
+- The PDF shows "Statement Period: dd-mm-yyyy to dd-mm-yyyy", the opening balance, the period's entries and the closing balance, and its file name carries the dates.
+- Invoices and money taken with them are separate lines: a sale is one Debit (Out) line, and money received at the sale is its own Credit (In) **Receipt** line "Received at sale against S-0007" (a purchase paid with it: a Purchase credit line and a Payment debit line against the bill). No line carries both a debit and a credit. The money itself stays on the sale record, so cash, bank and every report count it once, exactly as before; old sales show the same split without any record being changed.
+
 ## Parties (customers and suppliers in one list)
 
 Every customer, supplier, shop or business is one record in **Parties** (side menu → Accounts → Parties; More → Parties in the app). A party's role (Customer, Supplier or Both) is only a label: any party can be chosen on a sale, purchase, receipt or payment. Old `/customers` and `/suppliers` links open Parties with the matching filter.
@@ -112,6 +119,8 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 - Saving calls the portal's own `saveSale` (item-wise, so item stock goes down), `savePurchase` and `saveMoney`, so stock, customer/supplier accounts, cash & bank, closing locks, staff limits, history and reports work exactly as in the portal. Each entry carries a key, so a double tap or a retry never saves twice.
 - Item and customer/supplier search happen on the server (50/40 results at a time); the phone never downloads the whole list.
 - An unsaved invoice is kept on the phone until it is saved or discarded.
+
+Screen sizes: the app adapts to Android Display size and Font size (rows wrap instead of cutting text, grids drop to one column, buttons grow with their text, the bottom bar grows). Tapping the app icon again, or More while on More, opens More's main menu; portal links open in the browser's own task so reopening the app never lands on a portal page.
 
 Build: GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push that changes `mobile/` and puts it on the `android-latest` release. Locally: `cd mobile && npm ci && npm run android`, then open `mobile/android` in Android Studio. `VITE_API_URL` sets the server (default `https://hsacc.vercel.app`).
 

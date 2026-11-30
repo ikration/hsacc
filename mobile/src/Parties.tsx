@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { api, type LedgerKind, type Party, type Statement } from "./api";
-import { dateText, drCr, money, netWords, receivePayText } from "./format";
+import { dateText, drCr, money, netWords, receivePayText, todayLocal } from "./format";
+import { PERIODS, PERIOD_LABELS, periodRange, periodText, type PeriodPreset } from "./period";
 import { Icon } from "./icons";
 import { Empty, PullScroll, Spinner, useBack, useUi } from "./ui";
 import { PdfActions } from "./pdf";
@@ -144,34 +145,77 @@ const KINDS: [LedgerKind | "", string][] = [
 ];
 const KIND_LABEL: Record<LedgerKind, string> = { SALE: "Sale", PURCHASE: "Purchase", RECEIPT: "Receipt", PAYMENT: "Payment" };
 
-/** One party's combined statement: To receive, To pay, totals, and every entry with Debit / Credit; PDF to share. */
+/** One party's combined statement for a period (This month by default): opening balance brought forward,
+ *  the period's entries with Out (Dr) / In (Cr), and the closing balance; PDF of the same period. */
 export function StatementView({ party, active, onClose }: { party: Party; active: boolean; onClose: () => void }) {
   const ui = useUi();
   const [s, setS] = useState<Statement | null>(null);
   const [err, setErr] = useState("");
   const [kind, setKind] = useState<LedgerKind | "">("");
+  const [preset, setPreset] = useState<PeriodPreset>("month");
+  // typed dates for Custom period, and the dates actually applied
+  const [cFrom, setCFrom] = useState("");
+  const [cTo, setCTo] = useState("");
+  const [range, setRange] = useState<{ from?: string; to?: string }>(() => periodRange("month", todayLocal()));
   const [sharing, setSharing] = useState(false);
+  const [loading, setLoading] = useState(false);
   useBack(active, onClose);
 
+  const query = useMemo(() => {
+    const q = new URLSearchParams();
+    if (kind) q.set("kind", kind);
+    if (range.from) q.set("from", range.from);
+    if (range.to) q.set("to", range.to);
+    const t = q.toString();
+    return t ? "?" + t : "";
+  }, [kind, range]);
+
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     setErr("");
+    setLoading(true);
     try {
-      setS(await api<Statement>(`/statement/${party.id}${kind ? `?kind=${kind}` : ""}`));
+      const r = await api<Statement>(`/statement/${party.id}${query}`);
+      if (n === seq.current) setS(r);
     } catch (e) {
-      setErr((e as { status?: number }).status === 404 && !(e as Error).message.includes("party") ? "Statements need the latest portal update." : (e as Error).message);
+      if (n === seq.current) setErr((e as { status?: number }).status === 404 && !(e as Error).message.includes("party") ? "Statements need the latest portal update." : (e as Error).message);
+    } finally {
+      if (n === seq.current) setLoading(false);
     }
-  }, [party.id, kind]);
+  }, [party.id, query]);
   useEffect(() => {
     load();
   }, [load]);
+
+  const pick = (p: PeriodPreset) => {
+    setPreset(p);
+    if (p === "custom") {
+      // start the custom dates from what is shown now
+      setCFrom((f) => f || range.from || "");
+      setCTo((t) => t || range.to || todayLocal());
+      return;
+    }
+    setRange(periodRange(p, todayLocal()));
+  };
+  const applyCustom = () => {
+    if (!cFrom && !cTo) {
+      ui.toast("Choose a From date or a To date.", "error");
+      return;
+    }
+    const r = periodRange("custom", todayLocal(), { from: cFrom, to: cTo });
+    setCFrom(r.from ?? "");
+    setCTo(r.to ?? "");
+    setRange(r);
+  };
 
   const sharePdf = async () => {
     if (sharing) return;
     setSharing(true);
     try {
-      const r = await api<{ filename: string; base64: string }>(`/statement/${party.id}/pdf${kind ? `?kind=${kind}` : ""}`, { timeoutMs: 60000 });
+      const r = await api<{ filename: string; base64: string }>(`/statement/${party.id}/pdf${query}`, { timeoutMs: 60000 });
       const file = await Filesystem.writeFile({ path: r.filename, data: r.base64, directory: Directory.Cache });
-      await Share.share({ title: r.filename.replace(/\.pdf$/, ""), text: `Statement: ${party.name}`, files: [file.uri], dialogTitle: "Share statement" });
+      await Share.share({ title: r.filename.replace(/\.pdf$/, ""), text: `Statement: ${party.name} (${periodText(range.from, range.to)})`, files: [file.uri], dialogTitle: "Share statement" });
     } catch (e) {
       const msg = (e as Error).message || "";
       if (!/cancel/i.test(msg)) ui.toast(msg || "Could not share the PDF.", "error");
@@ -182,6 +226,9 @@ export function StatementView({ party, active, onClose }: { party: Party; active
 
   const receive = s?.receive ?? Math.max(0, s?.closing ?? 0);
   const payV = s?.pay ?? Math.max(0, -(s?.closing ?? 0));
+  const opening = s ? s.broughtForward ?? s.opening : 0;
+  const closingP = s ? s.endBalance ?? s.closing : 0;
+  const ptext = periodText(range.from, range.to);
   return (
     <div className="layer">
       <div className="screen">
@@ -208,7 +255,8 @@ export function StatementView({ party, active, onClose }: { party: Party; active
           {!s && !err && <Spinner />}
           {s && (
             <>
-              <div className="panel figs" style={{ marginTop: 14 }}>
+              <div className="cap">Balance now (all dates)</div>
+              <div className="panel figs">
                 <div>
                   <div className="fig-l">To receive · they owe us</div>
                   <div className="fig-v big t-in">{money(receive)}</div>
@@ -221,34 +269,66 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                   <div className={"fig-v " + tone(s.closing)}>{netWords(s.closing)}</div>
                   <div className="fig-s">{[s.party.type && ROLE[s.party.type], s.party.contactPerson, s.party.phone, s.party.town].filter(Boolean).join(" · ")}</div>
                 </div>
-                {s.totals && (
-                  <>
-                    <div>
-                      <div className="fig-l">Total sales</div>
-                      <div className="fig-v">{money(s.totals.sales)}</div>
-                    </div>
-                    <div>
-                      <div className="fig-l">Total purchases</div>
-                      <div className="fig-v">{money(s.totals.purchases)}</div>
-                    </div>
-                    <div>
-                      <div className="fig-l">Total received</div>
-                      <div className="fig-v t-in">{money(s.totals.received)}</div>
-                    </div>
-                    <div>
-                      <div className="fig-l">Total paid</div>
-                      <div className="fig-v t-out">{money(s.totals.paid)}</div>
-                    </div>
-                  </>
-                )}
               </div>
+
+              <div className="cap">Statement period</div>
+              <div className="pad period">
+                <div className="chips" role="group" aria-label="Period">
+                  {PERIODS.map((p) => (
+                    <button key={p} type="button" className={"chip-btn" + (preset === p ? " on" : "")} aria-pressed={preset === p} onClick={() => pick(p)}>
+                      {PERIOD_LABELS[p]}
+                    </button>
+                  ))}
+                </div>
+                {preset === "custom" && (
+                  <div className="form-card" style={{ marginBottom: 0 }}>
+                    <div className="period-dates">
+                      <label className="field">
+                        <span>From date</span>
+                        <input className="input" type="date" value={cFrom} max={cTo || undefined} onChange={(e) => setCFrom(e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>To date</span>
+                        <input className="input" type="date" value={cTo} min={cFrom || undefined} onChange={(e) => setCTo(e.target.value)} />
+                      </label>
+                    </div>
+                    <button type="button" className="btn primary block" style={{ margin: "12px 0" }} onClick={applyCustom}>
+                      Apply filter
+                    </button>
+                  </div>
+                )}
+                <div className="period-note" aria-live="polite">
+                  Period: {ptext}
+                  {loading ? " · loading…" : ""}
+                </div>
+              </div>
+
+              <div className="panel figs" style={{ marginTop: 10 }}>
+                <div>
+                  <div className="fig-l">Opening balance{range.from ? " (b/f)" : ""}</div>
+                  <div className={"fig-v " + tone(opening)}>{drCr(opening)}</div>
+                </div>
+                <div>
+                  <div className="fig-l">Closing balance</div>
+                  <div className={"fig-v " + tone(closingP)}>{drCr(closingP)}</div>
+                </div>
+                <div>
+                  <div className="fig-l">Out (Dr) in period</div>
+                  <div className="fig-v t-out">{money(s.totalOut)}</div>
+                </div>
+                <div>
+                  <div className="fig-l">In (Cr) in period</div>
+                  <div className="fig-v t-in">{money(s.totalIn)}</div>
+                </div>
+              </div>
+
               <div className="pad" style={{ marginTop: 10 }}>
-                <PdfActions q={{ doc: "statement", party: party.id, kind: kind || undefined }} title={`Statement: ${party.name}`} />
+                <PdfActions q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
               </div>
               <div className="pad top">
-                <div className="chips">
+                <div className="chips" role="group" aria-label="Type">
                   {KINDS.map(([k, l]) => (
-                    <button key={k} type="button" className={"chip-btn" + (kind === k ? " on" : "")} onClick={() => setKind(k)}>
+                    <button key={k} type="button" className={"chip-btn" + (kind === k ? " on" : "")} aria-pressed={kind === k} onClick={() => setKind(k)}>
                       {l}
                     </button>
                   ))}
@@ -256,25 +336,41 @@ export function StatementView({ party, active, onClose }: { party: Party; active
               </div>
               <div className="legend pad">
                 <span>
-                  <b className="t-out">Dr</b> debit: goods sold or money paid to them (Out)
+                  <b className="t-out">Out · Dr</b> goods sold to them or money paid to them
                 </span>
                 <span>
-                  <b className="t-in">Cr</b> credit: money received or goods bought from them (In)
+                  <b className="t-in">In · Cr</b> money received from them or goods bought from them
                 </span>
+                <span>Balance Dr = they owe us (to receive) · Cr = we owe them (to pay)</span>
               </div>
               <div className="cap">
                 <span>Entries</span>
                 <span>Newest first</span>
               </div>
-              {s.rows.length === 0 && <Empty title={kind ? "No entries of this type" : "No entries yet"} />}
               <ul className="list stmt">
+                <li className="list-row static bal">
+                  <div className="lr-top">
+                    <span className="lr-mid">
+                      <b>Closing balance</b>
+                      <span className="stmt-row-sub">{range.to ? `on ${dateText(range.to)}` : "now"}</span>
+                    </span>
+                    <b className={tone(closingP)}>{drCr(closingP)}</b>
+                  </div>
+                </li>
+                {s.rows.length === 0 && (
+                  <li className="list-row static">
+                    <div className="empty small" style={{ border: 0 }}>
+                      {kind ? "No entries of this type in this period." : "No transactions in this period."}
+                    </div>
+                  </li>
+                )}
                 {s.rows.map((r, i) => (
                   <li key={i} className={"list-row static" + (r.cancelled ? " off" : "")}>
                     <div className="lr-top">
                       <span className="lr-mid">{r.text}</span>
                       <span style={{ textAlign: "right" }}>
-                        {r.out > 0 && <b className="t-out" style={{ display: "block" }}>Dr {money(r.out)}</b>}
-                        {r.in > 0 && <b className="t-in" style={{ display: "block" }}>Cr {money(r.in)}</b>}
+                        {r.out > 0 && <b className="t-out" style={{ display: "block" }}>Out · Dr {money(r.out)}</b>}
+                        {r.in > 0 && <b className="t-in" style={{ display: "block" }}>In · Cr {money(r.in)}</b>}
                       </span>
                     </div>
                     <div className="lr-bot">
@@ -283,14 +379,17 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                         {r.kind ? ` · ${KIND_LABEL[r.kind]}` : ""}
                         {r.cancelled ? " · Cancelled" : ""}
                       </span>
-                      <span>{drCr(r.balance)}</span>
+                      <span>Bal {drCr(r.balance)}</span>
                     </div>
                   </li>
                 ))}
-                <li className="list-row static">
+                <li className="list-row static bal">
                   <div className="lr-top">
-                    <span className="lr-mid">Opening balance</span>
-                    <b className={tone(s.opening)}>{drCr(s.opening)}</b>
+                    <span className="lr-mid">
+                      <b>Opening balance</b>
+                      <span className="stmt-row-sub">{range.from ? `brought forward to ${dateText(range.from)}` : "as entered for the party"}</span>
+                    </span>
+                    <b className={tone(opening)}>{drCr(opening)}</b>
                   </div>
                 </li>
               </ul>
