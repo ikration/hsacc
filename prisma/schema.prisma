@@ -283,6 +283,9 @@ model VoucherLine {
   // Sales only: price typed per unit, and cost of goods sold (calculated, refreshed with StockDay)
   rate      Decimal? @db.Decimal(14, 4)
   cost      Decimal? @db.Decimal(14, 2)
+  // Sales only: cost of the line typed at the sale (qty × cost price). NULL = Cost Pending. Profit
+  // reports use this; stock value keeps using the average cost above.
+  enteredCost Decimal? @db.Decimal(14, 2)
   reason    String?
 
   @@index([productId])
@@ -457,7 +460,10 @@ model SaleValueLine {
   unit      String?
   rate      Decimal?     @db.Decimal(14, 4)
   sales     Decimal      @db.Decimal(14, 2)
+  // Reduces the group's stock value. When no cost or margin was typed it holds the sales value (as
+  // before) and costEntered is false: profit reports then show the line as Cost Pending.
   cost      Decimal      @db.Decimal(14, 2)
+  costEntered Boolean    @default(true)
 
   @@index([voucherId])
   @@index([groupId])

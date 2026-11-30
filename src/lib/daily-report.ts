@@ -51,7 +51,16 @@ async function salesOf(date: string, channel: Ch, tx: Tx) {
   const sum = (f: (r: SalesRow) => Decimal | null) => rows.reduce((a, r) => a.plus(f(r) ?? ZERO), ZERO);
   return {
     rows,
-    total: { sales: sum((r) => r.sales), cost: sum((r) => r.cost), profit: rows.some((r) => r.profit === null) ? null : sum((r) => r.profit), received: sum((r) => r.received), outstanding: sum((r) => r.outstanding) },
+    // profit and margin only over the lines with a cost entered; the rest is Cost pending
+    total: {
+      sales: sum((r) => r.sales),
+      cost: sum((r) => r.cost),
+      costedSales: sum((r) => (r.cost === null ? null : r.sales)),
+      pendingSales: sum((r) => (r.cost === null ? r.sales : null)),
+      profit: rows.some((r) => r.profit !== null) ? sum((r) => r.profit) : null,
+      received: sum((r) => r.received),
+      outstanding: sum((r) => r.outstanding),
+    },
   };
 }
 

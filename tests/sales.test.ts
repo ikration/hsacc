@@ -112,8 +112,11 @@ describe("retail and wholesale sales", () => {
     expect(s.cash.toFixed(2)).toBe("820.00");
     expect(s.bank.toFixed(2)).toBe("200.00");
     expect(s.credit.toFixed(2)).toBe("600.00");
-    // cost: retail 2*100 + 4*50 = 400, wholesale 4*100 + 10*50 = 900
-    expect(s.profit.toFixed(2)).toBe("320.00");
+    // Profit comes only from cost typed at the sale (Cost & Margin). These item-wise sales had none, so
+    // they are Cost pending: no profit is assumed (the stock average cost from purchases isn't used).
+    expect(s.profit.toFixed(2)).toBe("0.00");
+    expect(s.costedSales.toFixed(2)).toBe("0.00");
+    expect(s.pendingSales.toFixed(2)).toBe("1620.00");
   });
 
   it("a receipt reduces the customer balance without adding sales", async () => {

@@ -2,18 +2,19 @@
 import { useActionState, useCallback, useMemo, useState } from "react";
 import { saveValueSale } from "@/lib/actions";
 import { FormMessage, Submit, useKeepForm } from "./forms";
-import { Field, inputCls, btnGhost, btnPrimary, btnBig, Section, SaveBar, segWrap, segBtn } from "./ui";
+import { Field, inputCls, btnGhost, btnPrimary, btnBig, Section, SaveBar } from "./ui";
 import { Sheet } from "./sheet";
 import { Icon } from "./icons";
 import { GroupsProvider, SearchSelect, useCreated, useMerged, type QuickRecord } from "./search-select";
 import { useGroups } from "./product-picker";
+import { CostMarginFields, CostStatus, SaleProfitSummary, useCostOpen } from "./cost-margin";
+import { costInputFrom, lineCost, saleTotals, type CostInput } from "@/lib/margin";
 
 type Opt = { id: number; name: string };
 type Acc = { id: number; name: string; type: string };
 export type ItemOpt = { name: string; unit: string; groupId: number | null; rate: number | null };
 export type NarrationOpt = { id: number; text: string; channel: string | null; groupId: number | null };
-type Basis = "margin" | "cost" | "pct";
-type Line = { key: number; groupId: number | ""; item: string; qty: string; unit: string; rate: string; narration: string; save: boolean; sales: string; m: string };
+type Line = { key: number; groupId: number | ""; item: string; qty: string; unit: string; rate: string; narration: string; save: boolean; sales: string; ci: CostInput };
 
 const n = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? 0 : Number(s));
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -25,7 +26,8 @@ export type ValueSaleInitial = {
   date: string;
   partyId: number | null;
   note: string;
-  lines: { groupId: number; item: string; qty: string; unit: string; rate: string; narration: string; sales: string; cost: string }[];
+  /** cost: null = Cost pending (no cost or margin typed) */
+  lines: { groupId: number; item: string; qty: string; unit: string; rate: string; narration: string; sales: string; cost: string | null }[];
   payments: { accountId: number; amount: string }[];
   credit: string;
 };
@@ -43,11 +45,11 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
   const [note, setNote] = useState(initial.note);
   const [saveNote, setSaveNote] = useState(false);
-  const [basis, setBasis] = useState<Basis>("margin");
-  const blank = (key: number): Line => ({ key, groupId: "", item: "", qty: "", unit: "", rate: "", narration: "", save: false, sales: "", m: "" });
+  const [costOpen, setCostOpen] = useCostOpen(initial.lines.some((l) => l.cost !== null));
+  const blank = (key: number): Line => ({ key, groupId: "", item: "", qty: "", unit: "", rate: "", narration: "", save: false, sales: "", ci: costInputFrom(null, null) });
   const [lines, setLines] = useState<Line[]>(() =>
     initial.lines.length
-      ? initial.lines.map((l, i) => ({ key: i, groupId: l.groupId, item: l.item, qty: l.qty, unit: l.unit, rate: l.rate, narration: l.narration, save: false, sales: l.sales, m: String(r2(n(l.sales) - n(l.cost))) }))
+      ? initial.lines.map((l, i) => ({ key: i, groupId: l.groupId, item: l.item, qty: l.qty, unit: l.unit, rate: l.rate, narration: l.narration, save: false, sales: l.sales, ci: costInputFrom(l.cost === null ? null : n(l.cost), l.qty.trim() ? n(l.qty) : null) }))
       : [],
   );
   // the line open in the popup
@@ -64,11 +66,9 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   const myNarr = useMemo(() => narrations.filter((x) => !x.channel || x.channel === ch), [narrations, ch]);
   /** Total of a line: quantity × price when both are typed, otherwise the total typed. */
   const totalOf = (l: Line) => (l.qty.trim() && l.rate.trim() ? r2(n(l.qty) * n(l.rate)) : n(l.sales));
-  const costOf = (l: Line) => {
-    const s = totalOf(l);
-    if (l.m.trim() === "") return null;
-    return r2(basis === "margin" ? s - n(l.m) : basis === "cost" ? n(l.m) : s * (1 - n(l.m) / 100));
-  };
+  const qtyOf = (l: Line) => (l.qty.trim() && n(l.qty) > 0 ? n(l.qty) : null);
+  /** Cost of the line from the Cost & Margin boxes; null = Cost pending (never taken as zero). */
+  const costOf = (l: Line) => lineCost(totalOf(l), qtyOf(l), l.ci);
   const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const setGroup = (l: Line, g: number | "") => set(l.key, { groupId: g });
   const setItem = (l: Line, name: string, rec?: QuickRecord) => {
@@ -106,28 +106,14 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   };
   const addNarration = (text: string) => setNote((v) => (v.trim() ? `${v.trim()}, ${text}` : text));
 
-  const changeBasis = (b: Basis) => {
-    // keep the same cost when switching how it's typed
-    setLines((ls) =>
-      ls.map((l) => {
-        const c = costOf(l);
-        if (c === null) return l;
-        const s = totalOf(l);
-        return { ...l, m: String(b === "margin" ? r2(s - c) : b === "cost" ? c : s ? r2(((s - c) / s) * 100) : 0) };
-      }),
-    );
-    setBasis(b);
-  };
-
   // closing the popup drops a line left completely empty
   const closeEdit = useCallback(() => {
-    setLines((ls) => ls.filter((l) => l.key !== editing || l.groupId !== "" || l.sales.trim() || l.qty.trim() || l.item.trim() || l.m.trim()));
+    setLines((ls) => ls.filter((l) => l.key !== editing || l.groupId !== "" || l.sales.trim() || l.qty.trim() || l.item.trim() || l.ci.value.trim()));
     setEditing(null);
   }, [editing]);
-  const used = lines.filter((l) => l.groupId !== "" || totalOf(l) || l.narration.trim() || l.item.trim() || l.m.trim());
+  const used = lines.filter((l) => l.groupId !== "" || totalOf(l) || l.narration.trim() || l.item.trim() || l.ci.value.trim());
   const total = r2(used.reduce((a, l) => a + totalOf(l), 0));
-  const cost = r2(used.reduce((a, l) => a + (costOf(l) ?? 0), 0));
-  const profit = r2(total - cost);
+  const totals = saleTotals(used.map((l) => ({ sales: totalOf(l), cost: costOf(l) })));
   const paid = r2(accounts.reduce((a, x) => a + n(pay[x.id] ?? ""), 0));
   const diff = r2(total - paid - n(credit));
   const known = new Set(myNarr.map((x) => x.text.toLowerCase()));
@@ -145,11 +131,10 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
     partyId: partyId === "" ? null : partyId,
     note,
     saveNarration: saveNote,
-    lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: String(costOf(l) ?? totalOf(l)) })),
+    lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: costOf(l) === null ? null : String(costOf(l)) })),
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
     credit: credit || "0",
   });
-  const mLabel = basis === "margin" ? "Margin ₹" : basis === "cost" ? "Cost ₹" : "Margin %";
   const cashAcc = accounts.find((a) => a.type === "CASH");
 
   return (
@@ -180,14 +165,13 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
 
       <Section
         title={<>{wholesale ? "Goods sold" : "Sales by group"}{used.length > 0 && <span className="ml-1.5 rounded-full bg-tint px-2 py-0.5 text-xs text-navy">{used.length}</span>}</>}
-        right={used.length > 0 && <span className="num text-sm text-mute">Profit ₹{fmt(profit)} · {total ? ((profit / total) * 100).toFixed(1) : "0.0"}%</span>}
+        right={used.length > 0 && <span className="num text-sm text-mute">{totals.costedLines ? <>Profit ₹{fmt(totals.profit)}{totals.marginPct !== null ? ` · ${totals.marginPct.toFixed(1)}%` : ""}{totals.pendingLines ? " · some cost pending" : ""}</> : "Cost pending"}</span>}
       >
         {used.length > 0 && (
           <ul className="-mt-1 mb-3 divide-y divide-line">
             {used.map((l) => {
               const c = costOf(l);
               const t = totalOf(l);
-              const p = c === null ? null : r2(t - c);
               const g = groups.find((x) => x.id === l.groupId);
               return (
                 <li key={l.key} className="flex items-center gap-2">
@@ -196,7 +180,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
                       <span className="block truncate font-medium">{g?.name ?? <span className="text-bad">Choose group</span>}{l.item.trim() ? <span className="font-normal text-mute"> · {l.item.trim()}</span> : ""}</span>
                       <span className="block text-[13px] text-mute">
                         {l.qty.trim() && l.rate.trim() ? `${l.qty} ${l.unit} × ₹${fmt(n(l.rate))} · ` : ""}
-                        {p === null ? "Margin not entered" : <span className={p < 0 ? "text-bad" : ""}>Profit ₹{fmt(p)} · {t ? ((p / t) * 100).toFixed(1) : "0.0"}%</span>}
+                        <CostStatus sales={t} cost={c} />
                       </span>
                     </span>
                     <span className="num font-semibold">₹{fmt(t)}</span>
@@ -227,9 +211,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
       >
         {edit && (() => {
           const l = edit;
-          const c = costOf(l);
           const t = totalOf(l);
-          const p = c === null ? null : r2(t - c);
           const auto = !!(l.qty.trim() && l.rate.trim());
           return (
             <div className="space-y-4">
@@ -267,23 +249,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
                   className={`${inputCls} text-right text-lg font-semibold ${auto ? "bg-bg" : ""}`}
                 />
               </Field>
-              <div>
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-mute">{mLabel}</span>
-                  <div className={segWrap}>
-                    {(["margin", "cost", "pct"] as Basis[]).map((b) => (
-                      <button key={b} type="button" onClick={() => changeBasis(b)} className={`${segBtn(basis === b)} min-h-8! px-2.5! text-[13px]`}>
-                        {b === "margin" ? "Margin ₹" : b === "cost" ? "Cost ₹" : "Margin %"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <input inputMode="decimal" aria-label={mLabel} value={l.m} onChange={(e) => set(l.key, { m: e.target.value })} className={`${inputCls} text-right`} />
-              </div>
-              <div className="flex items-center justify-between rounded-xl bg-bg px-4 py-3 text-sm">
-                <span className="text-mute">Profit</span>
-                <span className={`num font-semibold ${p !== null && p < 0 ? "text-bad" : ""}`}>{p === null ? "–" : `₹${fmt(p)} · ${t ? ((p / t) * 100).toFixed(1) : "0.0"}%`}</span>
-              </div>
+              <CostMarginFields sales={t} qty={qtyOf(l)} unit={l.unit} value={l.ci} onChange={(ci) => set(l.key, { ci })} open={costOpen} onToggle={setCostOpen} />
             </div>
           );
         })()}
@@ -343,6 +309,8 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
           </label>
         )}
       </Section>
+
+      <SaleProfitSummary t={totals} />
 
       <SaveBar
         summary={

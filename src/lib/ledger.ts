@@ -531,24 +531,28 @@ function fromDateMinus1(s: string) {
 
 // ---------- Reports ----------
 
+type SalesAgg = { date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; costed: Prisma.Decimal | null; cost: Prisma.Decimal | null };
+
 export async function dailySummary(from: string, to: string, tx: Tx = db) {
   await ensureStock();
   const range = { gte: toDate(from), lte: toDate(to) };
   const [sales, purchases, expenses, closings, totals, invoices, valueSales] = await Promise.all([
-    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
-      SELECT d."date", s."channel", SUM(s."sales") AS sales, SUM(s."cost") AS cost
+    // costed: sales of the lines with a cost typed at the sale; cost: their cost (see sale-profit.ts).
+    // Lines without one are Cost pending and are left out of cost and profit.
+    tx.$queryRaw<SalesAgg[]>`
+      SELECT d."date", s."channel", SUM(s."sales") AS sales, SUM(CASE WHEN s."inputMode" <> 'SALES' THEN s."sales" END) AS costed, SUM(CASE WHEN s."inputMode" <> 'SALES' THEN s."cost" END) AS cost
       FROM "SaleLine" s JOIN "DayClosing" d ON d."id" = s."dayClosingId"
       WHERE d."date" BETWEEN ${from}::date AND ${to}::date GROUP BY d."date", s."channel"`,
     tx.voucher.groupBy({ by: ["date"], where: { type: "PURCHASE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
     tx.voucher.groupBy({ by: ["date"], where: { type: "EXPENSE", status: "ACTIVE", date: range }, _sum: { amount: true } }),
     tx.dayClosing.findMany({ where: { date: range }, select: { date: true, status: true, holiday: true } }),
     tx.dailySalesTotal.findMany({ where: { date: range }, select: { date: true, channel: true, sales: true, profit: true } }),
-    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
-      SELECT v."date", v."channel", SUM(l."amount") AS sales, SUM(l."cost") AS cost
+    tx.$queryRaw<SalesAgg[]>`
+      SELECT v."date", v."channel", SUM(l."amount") AS sales, SUM(CASE WHEN l."enteredCost" IS NOT NULL THEN l."amount" END) AS costed, SUM(l."enteredCost") AS cost
       FROM "VoucherLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY v."date", v."channel"`,
-    tx.$queryRaw<{ date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | null; cost: Prisma.Decimal | null }[]>`
-      SELECT v."date", v."channel", SUM(l."sales") AS sales, SUM(l."cost") AS cost
+    tx.$queryRaw<SalesAgg[]>`
+      SELECT v."date", v."channel", SUM(l."sales") AS sales, SUM(CASE WHEN l."costEntered" THEN l."sales" END) AS costed, SUM(CASE WHEN l."costEntered" THEN l."cost" END) AS cost
       FROM "SaleValueLine" l JOIN "Voucher" v ON v."id" = l."voucherId"
       WHERE v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY v."date", v."channel"`,
   ]);
@@ -562,6 +566,9 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     wholesaleSales: Decimal;
     wholesaleProfit: Decimal;
     sales: Decimal;
+    /** sales with a cost entered, and the rest (Cost pending) */
+    costedSales: Decimal;
+    pendingSales: Decimal;
     cost: Decimal;
     profit: Decimal;
     purchases: Decimal;
@@ -571,7 +578,7 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
   const get = (date: string) => {
     let r = map.get(date);
     if (!r) {
-      r = { date, status: "-", holiday: false, retailSales: ZERO, retailProfit: ZERO, wholesaleSales: ZERO, wholesaleProfit: ZERO, sales: ZERO, cost: ZERO, profit: ZERO, purchases: ZERO, expenses: ZERO };
+      r = { date, status: "-", holiday: false, retailSales: ZERO, retailProfit: ZERO, wholesaleSales: ZERO, wholesaleProfit: ZERO, sales: ZERO, costedSales: ZERO, pendingSales: ZERO, cost: ZERO, profit: ZERO, purchases: ZERO, expenses: ZERO };
       map.set(date, r);
     }
     return r;
@@ -582,10 +589,15 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     r.holiday = c.holiday;
   }
   // day totals (from the WhatsApp sales chat) carry sales and profit; cost is the difference
-  const all = [...sales, ...invoices, ...valueSales, ...totals.map((t) => ({ date: t.date, channel: t.channel, sales: t.sales, cost: D(t.sales).minus(D(t.profit)) as unknown as Prisma.Decimal }))];
+  const all: { date: Date; channel: "RETAIL" | "WHOLESALE"; sales: Prisma.Decimal | Decimal | null; costed: Prisma.Decimal | Decimal | null; cost: Prisma.Decimal | Decimal | null }[] = [
+    ...sales,
+    ...invoices,
+    ...valueSales,
+    ...totals.map((t) => ({ date: t.date, channel: t.channel, sales: t.sales, costed: t.sales, cost: D(t.sales).minus(D(t.profit)) })),
+  ];
   for (const x of all) {
     const r = get(fromDate(x.date));
-    const sa = D(x.sales ?? 0), co = D(x.cost ?? 0), pr = sa.minus(co);
+    const sa = D(x.sales ?? 0), cs = D(x.costed ?? 0), co = D(x.cost ?? 0), pr = cs.minus(co);
     if (x.channel === "RETAIL") {
       r.retailSales = r.retailSales.plus(sa);
       r.retailProfit = r.retailProfit.plus(pr);
@@ -594,6 +606,8 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
       r.wholesaleProfit = r.wholesaleProfit.plus(pr);
     }
     r.sales = r.sales.plus(sa);
+    r.costedSales = r.costedSales.plus(cs);
+    r.pendingSales = r.pendingSales.plus(sa.minus(cs));
     r.cost = r.cost.plus(co);
     r.profit = r.profit.plus(pr);
   }
@@ -618,11 +632,11 @@ export async function salesSummary(from: string, to: string, tx: Tx = db) {
       SELECT a."type", SUM(t."sales") AS amount FROM "DailySalesTotal" t LEFT JOIN "Account" a ON a."id" = t."accountId"
       WHERE t."date" BETWEEN ${from}::date AND ${to}::date GROUP BY a."type"`,
   ]);
-  const s = (k: "retailSales" | "wholesaleSales" | "sales" | "profit") => days.reduce((a, r) => a.plus(r[k]), ZERO);
+  const s = (k: "retailSales" | "wholesaleSales" | "sales" | "profit" | "costedSales" | "pendingSales" | "cost") => days.reduce((a, r) => a.plus(r[k]), ZERO);
   const by = (rows: { type: string | null; amount: Prisma.Decimal }[], cash: boolean) => rows.filter((r) => r.type !== null && (r.type === "CASH") === cash).reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const cash = by(pay, true).plus(by(dayRec, true)).plus(by(totals, true));
   const bank = by(pay, false).plus(by(dayRec, false)).plus(by(totals, false));
   const unlinked = totals.filter((t) => t.type === null).reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const total = s("sales");
-  return { retail: s("retailSales"), wholesale: s("wholesaleSales"), total, profit: s("profit"), cash, bank, unlinked, credit: total.minus(cash).minus(bank).minus(unlinked), closingCredit: D(dayCredit[0]?.amount ?? 0) };
+  return { retail: s("retailSales"), wholesale: s("wholesaleSales"), total, profit: s("profit"), costedSales: s("costedSales"), pendingSales: s("pendingSales"), cost: s("cost"), cash, bank, unlinked, credit: total.minus(cash).minus(bank).minus(unlinked), closingCredit: D(dayCredit[0]?.amount ?? 0) };
 }

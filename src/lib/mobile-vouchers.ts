@@ -10,6 +10,7 @@ import { fromDate } from "./dates";
 import { saveSale, savePurchase, saveMoney, saveValueSale } from "./actions";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
+import { saleTotals } from "./margin";
 import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
 
 const PAGE = 30;
@@ -75,15 +76,12 @@ export async function voucherDetail(type: VoucherType, id: number) {
   const groups = new Map((await db.productGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })).map((g) => [g.id, g.name]));
   const amount = D(v.amount);
   const paid = D(v.paidAmount);
-  // Sales: cost of goods and profit (margin). Stock lines get their cost when costing has run;
-  // until then the profit is left out rather than shown wrong. Day-end totals carry it as typed.
-  let cost: ReturnType<typeof D> | null = null;
-  if (type === "SALE" && (v.lines.length || v.valueLines.length)) {
-    cost = D(0);
-    for (const l of v.lines) cost = l.cost == null || cost == null ? null : cost.plus(D(l.cost));
-    for (const l of v.valueLines) cost = cost == null ? null : cost.plus(D(l.cost));
-  }
-  const profit = cost != null ? amount.minus(cost) : null;
+  // Sales: cost and profit only from what was typed at the sale (cost price or margin). Lines without
+  // it are Cost pending: never counted as zero cost, and left out of profit and margin %.
+  const lineCost = (l: { enteredCost: Parameters<typeof num>[0] }) => (l.enteredCost != null ? num(l.enteredCost) : null);
+  const t = type === "SALE" && (v.lines.length || v.valueLines.length)
+    ? saleTotals([...v.lines.map((l) => ({ sales: num(l.amount), cost: lineCost(l) })), ...v.valueLines.map((l) => ({ sales: num(l.sales), cost: l.costEntered ? num(l.cost) : null }))])
+    : null;
   return {
     id: v.id,
     number: v.number,
@@ -98,9 +96,12 @@ export async function voucherDetail(type: VoucherType, id: number) {
     amount: num(amount),
     paid: num(paid),
     outstanding: num(amount.minus(paid)),
-    cost: cost != null ? num(money(cost)) : null,
-    profit: profit != null ? num(money(profit)) : null,
-    marginPct: profit != null && amount.gt(0) ? Math.round(profit.div(amount).times(10000).toNumber()) / 100 : null,
+    // cost / profit / margin of the lines with a cost entered; null when none has one
+    cost: t && t.costedLines ? t.totalCost : null,
+    profit: t && t.costedLines ? t.profit : null,
+    marginPct: t && t.costedLines ? t.marginPct : null,
+    costPending: t ? t.pendingLines > 0 : false,
+    pendingSales: t ? t.pendingSales : 0,
     dayEnd: type === "SALE" && v.note === DAY_END_NOTE,
     lines: [
       ...v.lines.map((l) => ({
@@ -111,9 +112,9 @@ export async function voucherDetail(type: VoucherType, id: number) {
         rate: l.rate != null ? num(l.rate) : num(l.qty) ? Math.round((num(l.amount) / num(l.qty)) * 100) / 100 : 0,
         // quantity × price as typed; an invoice discount is shown once below, not spread over the lines
         amount: l.rate != null ? num(money(D(l.qty).times(D(l.rate)))) : num(l.amount),
-        cost: l.cost != null ? num(l.cost) : null,
+        cost: lineCost(l),
       })),
-      ...v.valueLines.map((l) => ({ name: l.narration || "Sales value", unit: "", group: l.group.name, qty: null, rate: null, amount: num(l.sales), cost: num(l.cost) })),
+      ...v.valueLines.map((l) => ({ name: l.item || l.narration || "Sales value", unit: l.unit ?? "", group: l.group.name, qty: l.qty != null ? num(l.qty) : null, rate: l.rate != null ? num(l.rate) : null, amount: num(l.sales), cost: l.costEntered ? num(l.cost) : null })),
     ],
     payments: v.payments.length
       ? v.payments.map((p) => ({ account: p.account.name, amount: num(p.amount) }))
@@ -127,6 +128,8 @@ const lineS = z.object({
   productId: z.number().int().positive(),
   qty: z.number().finite().positive("Quantity must be more than zero").max(1e9),
   rate: z.number().finite().nonnegative("Price can't be negative").max(1e9),
+  // sales only, optional: cost of the whole line (qty × cost price) typed in Cost & Margin
+  cost: z.number().finite().nonnegative("Cost can't be below zero. Check the margin.").max(1e11).nullable().optional(),
 });
 const lineAmount = (l: z.infer<typeof lineS>) => money(D(l.qty).times(D(l.rate)));
 const amountS = z.number().finite().nonnegative().max(1e11);
@@ -187,7 +190,7 @@ export async function createSale(user: CurrentUser, body: unknown) {
     partyId: d.partyId ?? null,
     note,
     discount: d.discount,
-    lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, amount: lineAmount(l).toNumber() })),
+    lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, amount: lineAmount(l).toNumber(), cost: l.cost ?? null })),
     payments: d.received > 0 ? [{ accountId: d.accountId, amount: d.received }] : [],
   }));
   if (d.partyId) await rememberPhone(user, d.partyId, d.mobile);

@@ -8,7 +8,7 @@ export type Go = (where: "sale" | "dayend" | "purchase" | "receipt" | "payment")
 
 type Summary = {
   today: string;
-  sales: { total: number; retail: number; wholesale: number; profit: number; cash: number; bank: number; credit: number };
+  sales: { total: number; retail: number; wholesale: number; profit: number; costedSales?: number; pendingSales?: number; cash: number; bank: number; credit: number };
   moneyIn: number;
   moneyOut: number;
   receipts: number;
@@ -123,7 +123,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <>
             <div className="cap">Today</div>
             <div className="panel figs">
-              <Fig label="Sales" value={money(s.sales.total)} tone="t-sale" sub={`Profit ${money(s.sales.profit)}`} />
+              <Fig label="Sales" value={money(s.sales.total)} tone="t-sale" sub={s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
               <Fig label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={`Expenses ${money(s.expenses)}`} />
               <Fig label="Money in" value={money(s.moneyIn)} tone="t-in" sub={`Receipts ${money(s.receipts)}`} />
               <Fig label="Money out" value={money(s.moneyOut)} tone="t-out" sub="Payments + expenses" />

@@ -4,7 +4,8 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
-import { buildReport, REPORTS, PARTY_REPORTS, type Col, type Report } from "../reports";
+import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col, type Report } from "../reports";
+import { COST_FILTERS, parseCostFilter } from "../sale-profit";
 import { partyBalances, partyTotalsOf, accountBalances, stockPosition, partyStatement, accountBook, balanceDrCr, netWords, LEDGER_KINDS, type LedgerKind } from "../ledger";
 import { filterParties, parseShow, SHOW, ROLE_LABEL } from "../parties";
 import { groupStockValues, totalStockValue } from "../group-stock";
@@ -561,6 +562,7 @@ const REPORT_FILE: Record<string, string> = {
   daily: "DailySalesReport",
   monthly: "MonthlySummary",
   products: "ProfitByItem",
+  profit: "SalesProfitReport",
   stock: "StockReport",
   outstanding: "PartyOutstanding",
   expenses: "ExpenseReport",
@@ -571,19 +573,23 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const { from, to } = range(sp, key === "monthly" ? todayStr().slice(0, 4) + "-01-01" : undefined);
   const group = Number(sp.group) || undefined;
   const item = Number(sp.item) || undefined;
-  const usesChannel = key === "groups" || key === "register";
+  const usesChannel = key === "groups" || key === "register" || key === "profit";
+  const profitTab = key === "profit";
+  const by = parseProfitView(sp.by);
+  const cost = parseCostFilter(sp.cost);
+  const itemQ = sp.itemq?.trim().slice(0, 60) || undefined;
   const channel = usesChannel && (sp.channel === "RETAIL" || sp.channel === "WHOLESALE") ? sp.channel : undefined;
   const period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const [profile, rep, gName, iName] = await Promise.all([
     getShopProfile(),
-    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined }),
+    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined, ...(profitTab ? { by, cost, itemQ } : {}) }),
     groupName(group),
     item ? db.product.findUnique({ where: { id: item }, select: { name: true } }).then((p) => p?.name ?? "") : "",
   ]);
   const name = REPORTS[key as keyof typeof REPORTS];
   const balancesAt = key === "outstanding" || key === "receivable" || key === "payable";
   const asAt = key === "stock" || balancesAt;
-  const title = key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
+  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
   const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? to : undefined });
   const usesGroup = key === "groups" || key === "products" || key === "stock" || key === "register";
   pdf.details([
@@ -592,8 +598,11 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
     ...(usesGroup ? ([["Group", gName || "All groups"]] as [string, string][]) : []),
     ...(item ? ([["Item", iName]] as [string, string][]) : []),
     ...(usesChannel ? ([["Sales", channel === "RETAIL" ? "Retail only" : channel === "WHOLESALE" ? "Wholesale only" : "Retail + wholesale"]] as [string, string][]) : []),
+    ...(profitTab ? ([["Party", (await partyName(Number(sp.party) || undefined)) || "All"], ["Item", itemQ ?? "All"], ["Cost", cost ? COST_FILTERS[cost] : "All sales"], ["Internal", "Contains cost and margin. Not for customers."]] as [string, string][]) : []),
     ...(key === "groups" ? ([["Show", period === "day" ? "Daily" : period === "month" ? "Monthly" : period === "year" ? "Yearly" : "Period total"]] as [string, string][]) : []),
   ]);
+  if (rep.summary?.length) pdf.summary(rep.summary.map((x) => ({ label: x.label, value: x.value, tone: x.tone === "good" ? ("good" as const) : x.tone === "bad" ? ("bad" as const) : undefined, strong: x.label === "Gross profit" })), { title: "Summary" });
+  if (rep.note) pdf.paragraph("Profit incomplete", rep.note);
   renderReport(pdf, rep);
   const suffix = asAt ? to : rangeSuffix(from, to);
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, REPORT_FILE[key] ?? "Report", suffix) };

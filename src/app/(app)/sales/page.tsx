@@ -4,7 +4,9 @@ import { db } from "@/lib/db";
 import { salesSummary } from "@/lib/ledger";
 import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, statsRow, MList, MRow } from "@/components/ui";
 import { Filters } from "@/components/filters";
-import { fmtMoney, D } from "@/lib/num";
+import { fmtMoney, fmtPct, D } from "@/lib/num";
+import { marginPct } from "@/lib/costing";
+import { saleCostStatus } from "@/lib/sale-profit";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts, groupOpts } from "@/lib/options";
 import { SearchSelectField } from "@/components/search-select";
@@ -51,6 +53,13 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
     showDays ? db.dayClosing.findMany({ where: { date: { gte: toDate(from), lte: toDate(to) }, saleLines: { some: channel ? { channel } : {} } }, select: { date: true, status: true }, orderBy: { date: "desc" }, take: 200 }) : [],
   ]);
   const pages = Math.max(1, Math.ceil(count / PAGE));
+  const costs = await saleCostStatus(rows.map((r) => r.id));
+  const profitCell = (id: number) => {
+    const c = costs.get(id);
+    if (!c) return "";
+    if (c.pendingLines === c.lines) return <span className="text-[12.5px] font-medium text-amber-700">Cost pending</span>;
+    return <span className={c.profit.isNegative() ? "text-bad" : ""}>{fmtMoney(c.profit)}{c.pendingLines ? <span className="ml-1 text-[12px] text-amber-700">+ pending</span> : null}</span>;
+  };
   const qs = (p: number) => {
     const u = new URLSearchParams({ ...sp, page: String(p) });
     return `/sales?${u.toString()}`;
@@ -73,7 +82,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
       <div className={statsRow(4)}>
         <Stat label="Retail sales" value={fmtMoney(sum.retail)} tone="tint" />
         <Stat label="Wholesale sales" value={fmtMoney(sum.wholesale)} tone="tint" />
-        <Stat label="Total sales" value={fmtMoney(sum.total)} sub={`gross profit ${fmtMoney(sum.profit)}`} />
+        <Stat label="Total sales" value={fmtMoney(sum.total)} sub={<>Profit {fmtMoney(sum.profit)}{sum.costedSales.gt(0) ? ` · ${fmtPct(marginPct(sum.profit, sum.costedSales))}` : ""}{sum.pendingSales.gt(0) && <Link className="block text-amber-700 underline-offset-2 hover:underline" href={`/reports?tab=profit&from=${from}&to=${to}&cost=pending`}>{fmtMoney(sum.pendingSales)} cost pending</Link>}</>} />
         <Stat label="Paid by" value={<span className="text-base">Cash {fmtMoney(sum.cash)}</span>} sub={<>Bank {fmtMoney(sum.bank)} · Credit {fmtMoney(sum.credit)}{sum.unlinked.gt(0) ? ` · not linked ${fmtMoney(sum.unlinked)}` : ""}</>} />
       </div>
       <Filters
@@ -128,7 +137,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                   })}
                 </MList>
               }
-              head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={th}>Payment</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
+              head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={`${thR} no-print`}>Profit</th><th className={th}>Payment</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
               {rows.map((r) => {
                 const due = D(r.amount).minus(D(r.paidAmount));
                 return (
@@ -139,6 +148,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                     <td>{r.party?.name ?? "Walk-in"}</td>
                     <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>
                     <td className="num text-right">{fmtMoney(r.amount)}</td>
+                    <td className="num no-print text-right">{r.status === "ACTIVE" ? profitCell(r.id) : ""}</td>
                     <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
                     <td className="no-print"><ExportPdfButton compact href={`/api/pdf?doc=voucher&id=${r.id}`} label={`Export ${r.number} as PDF`} /></td>
                   </tr>

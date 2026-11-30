@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { accountBalances, partyBalances, partyTotalsOf, salesSummary } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
-import { buckets, cashFlow, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
+import { buckets, cashFlow, marginAnalytics, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
 import { Notice, Stat, Stats, btnGhost } from "@/components/ui";
 import { Icon, type IconName } from "@/components/icons";
 import { Bars, C, ChartCard, Columns, Donut, Figure, Legend, fmtShort } from "@/components/charts";
@@ -32,7 +32,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const bs = buckets(today, days);
   const from = bs[0].from;
   await ensureStock();
-  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent] = await Promise.all([
+  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent, margin] = await Promise.all([
     salesSummary(today, today),
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
@@ -44,6 +44,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     cashFlow(bs),
     salesByGroup(from, today),
     db.voucher.findMany({ where: { partyId: { not: null }, type: { in: ["SALE", "PURCHASE", "RECEIPT", "PAYMENT"] } }, orderBy: [{ date: "desc" }, { id: "desc" }], take: 6, select: { id: true, number: true, type: true, date: true, amount: true, paidAmount: true, status: true, party: { select: { id: true, name: true } } } }),
+    marginAnalytics(bs),
   ]);
   const sumOf = (t: string, k: "amount" | "paidAmount" = "amount") => D(money.find((m) => m.type === t)?._sum[k] ?? 0);
   const receipts = sumOf("RECEIPT");
@@ -63,6 +64,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const wholesaleP = sum(trend.map((t) => t.wholesale));
   const salesP = retailP.plus(wholesaleP);
   const profitP = sum(trend.map((t) => t.profit));
+  const costedP = sum(trend.map((t) => t.costedSales));
+  const mt = margin.totals;
   const inP = sum(flow.map((f) => f.cashIn.plus(f.bankIn)));
   const outP = sum(flow.map((f) => f.cashOut.plus(f.bankOut)));
   const netP = inP.minus(outP);
@@ -71,7 +74,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const topGroups = groups.length > 8 ? groups.slice(0, 7) : groups.slice();
   if (groups.length > 8) {
     const rest = groups.slice(7);
-    topGroups.push({ name: `Other (${rest.length} groups)`, sales: sum(rest.map((g) => g.sales)), profit: sum(rest.map((g) => g.profit)) });
+    topGroups.push({ name: `Other (${rest.length} groups)`, sales: sum(rest.map((g) => g.sales)), costedSales: sum(rest.map((g) => g.costedSales)), profit: sum(rest.map((g) => g.profit)) });
   }
 
   const moneyIn = sales.cash.plus(sales.bank).plus(receipts);
@@ -111,7 +114,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       <h2 className="mb-2 text-[13px] font-semibold text-mute">Today</h2>
       <Stats cols={4}>
-        <Stat bare label="Sales" value={fmtMoney(sales.total)} tone="sale" sub={`Profit ${fmtMoney(sales.profit)} · ${fmtPct(marginPct(sales.profit, sales.total))}`} href={`/sales?from=${today}&to=${today}`} />
+        <Stat bare label="Sales" value={fmtMoney(sales.total)} tone="sale" sub={sales.costedSales.isZero() ? (sales.total.isZero() ? "No sales yet" : "Cost pending") : `Profit ${fmtMoney(sales.profit)} · ${fmtPct(marginPct(sales.profit, sales.costedSales))}${sales.pendingSales.gt(0) ? " · part pending" : ""}`} href={`/sales?from=${today}&to=${today}`} />
         <Stat bare label="Money in" value={fmtMoney(moneyIn)} tone="good" sub={`Receipts ${fmtMoney(receipts)}`} href={`/receipts?from=${today}&to=${today}`} />
         <Stat bare label="Money out" value={fmtMoney(moneyOut)} tone="bad" sub={`Expenses ${fmtMoney(expenses)}`} href={`/payments?from=${today}&to=${today}`} />
         <Stat bare label="Purchases" value={fmtMoney(sumOf("PURCHASE"))} tone="purchase" sub={`Paid ${fmtMoney(sumOf("PURCHASE", "paidAmount"))}`} href={`/purchases?from=${today}&to=${today}`} />
@@ -137,7 +140,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Figure label="Total" value={fmtMoney(salesP)} />
             <Figure label="Retail" value={fmtMoney(retailP)} color={C.retail} />
             <Figure label="Wholesale" value={fmtMoney(wholesaleP)} color={C.wholesale} />
-            <Figure label={`Profit · ${fmtPct(marginPct(profitP, salesP))}`} value={fmtMoney(profitP)} tone={profitP.isNegative() ? "bad" : "good"} />
+            <Figure label={`Profit · ${fmtPct(marginPct(profitP, costedP))}`} value={costedP.isZero() ? "–" : fmtMoney(profitP)} tone={profitP.isNegative() ? "bad" : "good"} />
           </div>
           <Columns
             empty="No sales in this period yet"
@@ -186,6 +189,40 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </div>
         </ChartCard>
 
+        <ChartCard
+          className="lg:col-span-3"
+          title="Sales margin"
+          sub="From the cost price or margin typed on each sale"
+          right={<div className="flex flex-wrap items-center gap-3"><Legend items={[{ label: "Cost entered", color: C.cost }, { label: "Gross profit", color: C.profit }, { label: "Cost pending", color: C.pending }]} /><Link href={`/reports?tab=profit&from=${from}&to=${today}`} className="text-[12.5px] font-medium text-navy">Sales profit report</Link></div>}
+        >
+          {!mt.complete && mt.lines > 0 && (
+            <Link href={`/reports?tab=profit&from=${from}&to=${today}&cost=pending`} className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800 hover:bg-amber-100">
+              <span aria-hidden className="font-bold">!</span>
+              <span>Profit report incomplete: {mt.salesPending} sale{mt.salesPending === 1 ? "" : "s"} ({fmtMoney(mt.pendingSales)}) have no cost entered. Profit and margin below are for the {fmtMoney(mt.costedSales)} with cost entered. Tap to see them.</span>
+            </Link>
+          )}
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <Figure label="Sales revenue" value={fmtMoney(mt.totalSales)} />
+            <Figure label="Cost entered" value={mt.costedSales.isZero() ? "–" : fmtMoney(mt.totalCost)} color={C.cost} />
+            <Figure label="Gross profit" value={mt.costedSales.isZero() ? "–" : fmtMoney(mt.grossProfit)} color={C.profit} tone={mt.grossProfit.isNegative() ? "bad" : "good"} />
+            <Figure label="Profit margin" value={mt.marginPct === null ? "–" : `${mt.marginPct.toFixed(1)}%`} />
+            <Figure label={`Cost pending · ${mt.salesPending} sale${mt.salesPending === 1 ? "" : "s"}`} value={fmtMoney(mt.pendingSales)} color={C.pending} />
+          </div>
+          <Columns
+            empty="No sales in this period yet"
+            cols={margin.points.map((p) => ({
+              label: p.label,
+              up: [
+                { name: "Cost entered", value: p.cost, color: C.cost },
+                { name: "Gross profit", value: p.profit.isNegative() ? ZERO : p.profit, color: C.profit },
+                { name: "Cost pending sales", value: p.pendingSales, color: C.pending },
+              ],
+              extra: [{ name: "Sales", value: p.sales }, ...(p.profit.isNegative() ? [{ name: "Loss", value: p.profit }] : [])],
+            }))}
+          />
+          <p className="mt-2 text-[12px] text-mute">Each bar is the sales: cost entered + gross profit, with sales still waiting for a cost on top.</p>
+        </ChartCard>
+
         <ChartCard className="lg:col-span-2" title="Cash flow" right={<Legend items={[{ label: "In", color: C.inCash }, { label: "Out", color: C.outCash }]} />}>
           <div className="mb-4 grid grid-cols-3 gap-3">
             <Figure label="Money in" value={fmtMoney(inP)} tone="good" />
@@ -228,7 +265,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               label: g.name,
               value: g.sales,
               color: "#c7d7f5",
-              note: fmtPct(marginPct(g.profit, g.sales)),
+              note: g.costedSales.isZero() ? "cost pending" : fmtPct(marginPct(g.profit, g.costedSales)),
               inner: { name: "Gross profit", value: g.profit, color: C.wholesale },
             }))}
           />

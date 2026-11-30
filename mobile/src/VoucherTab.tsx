@@ -274,7 +274,10 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
                 <tr key={i}>
                   <td>
                     {l.name}
-                    <small>{l.group}</small>
+                    <small>
+                      {l.group}
+                      {sale && l.cost === null ? " · cost pending" : ""}
+                    </small>
                   </td>
                   <td>{l.qty != null ? `${qtyText(l.qty)} ${l.unit}` : ""}</td>
                   <td>{l.rate != null ? money(l.rate) : ""}</td>
@@ -320,21 +323,26 @@ function DetailSheet({ path, id, sale, onClose }: { path: string; id: number | n
               <StatusChip status={d.status} />
             </div>
           </div>
-          {sale && !d.dayEnd && d.profit != null && (
+          {sale && !d.dayEnd && (d.profit != null || d.costPending) && (
             <div className="profit-strip">
-              <div>
+              <div className={d.costPending ? "pending" : ""}>
                 <small>Cost</small>
-                <b>{moneyShort(d.cost ?? 0)}</b>
+                <b>{d.cost != null ? moneyShort(d.cost) : "Pending"}</b>
               </div>
               <div>
                 <small>Profit</small>
-                <b className={d.profit < 0 ? "neg" : ""}>{moneyShort(d.profit)}</b>
+                <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.profit != null ? moneyShort(d.profit) : "—"}</b>
               </div>
               <div>
                 <small>Margin</small>
-                <b className={d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
+                <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
               </div>
             </div>
+          )}
+          {sale && !d.dayEnd && d.costPending && (
+            <p className="hint" style={{ marginTop: 8 }}>
+              Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
+            </p>
           )}
           <p className="hint">To edit or cancel this entry, use the web portal.</p>
         </div>

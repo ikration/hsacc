@@ -11,6 +11,7 @@ import { fmtMoney, fmtQty, fmtPct, D, ZERO } from "@/lib/num";
 import { marginPct } from "@/lib/costing";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 import { pdfDate } from "@/lib/pdf/template";
+import { saleTotals } from "@/lib/margin";
 
 export default async function SaleDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
   const [v, user] = await Promise.all([
@@ -24,9 +25,9 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
   const credit = D(v.amount).minus(D(v.paidAmount));
   const byValue = v.valueLines.length > 0;
   const lineNarr = v.valueLines.some((l) => l.narration.trim() !== "");
-  const vCost = v.valueLines.reduce((a, l) => a.plus(D(l.cost)), ZERO);
-  const costKnown = v.lines.every((l) => l.cost !== null);
-  const cost = v.lines.reduce((a, l) => a.plus(D(l.cost ?? 0)), ZERO);
+  // cost and profit only from the cost typed at the sale; lines without it are Cost pending
+  const t = saleTotals([...v.valueLines.map((l) => ({ sales: Number(l.sales), cost: l.costEntered ? Number(l.cost) : null })), ...v.lines.map((l) => ({ sales: Number(l.amount), cost: l.enteredCost !== null ? Number(l.enteredCost) : null }))]);
+  const pend = <span className="text-[12.5px] font-medium text-amber-700">Pending</span>;
   const gross = v.lines.reduce((a, l) => a.plus(l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount)), ZERO);
   const wholesale = v.channel === "WHOLESALE";
   return (
@@ -55,11 +56,20 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
         <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : "–"}</div></Card>
         <Card><div className="text-[13px] text-mute">Credit</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
       </div>
+      {(t.costedLines > 0 || t.pendingLines > 0) && (
+        <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
+          <Card><div className="text-[13px] text-mute">Cost entered</div><div className="num font-semibold">{t.costedLines ? fmtMoney(t.totalCost) : "–"}</div></Card>
+          <Card><div className="text-[13px] text-mute">Profit</div><div className={`num font-semibold ${t.profit < 0 ? "text-bad" : "text-good"}`}>{t.costedLines ? fmtMoney(t.profit) : "–"}</div></Card>
+          <Card><div className="text-[13px] text-mute">Margin</div><div className="num font-semibold">{t.marginPct !== null ? `${t.marginPct.toFixed(1)}%` : "–"}</div></Card>
+          <Card><div className="text-[13px] text-mute">Cost status</div><div className="font-semibold">{t.complete ? <Tag tone="good">Entered</Tag> : <Tag tone="brand">{t.costedLines ? `Pending on ${fmtMoney(t.pendingSales)}` : "Cost pending"}</Tag>}</div></Card>
+        </div>
+      )}
+      {!t.complete && v.status === "ACTIVE" && <div className="no-print mb-3 text-[13px] text-mute">Cost &amp; margin are optional. <Link className="font-semibold text-navy" href={`/sales/${v.id}/edit`}>Edit the sale</Link> to add the cost price or margin; until then profit leaves out the lines marked Pending. Customers never see cost or margin on the invoice.</div>}
       {byValue && v.note && <div className="mb-3 rounded-xl border border-line bg-white p-3 text-sm"><div className="text-[13px] text-mute">Narration</div><p className="whitespace-pre-line">{v.note}</p></div>}
       {byValue ? (
         <Table
           head={<tr><th className={`${th} no-print`}>Group</th><th className={th}>Item</th><th className={thR}>Qty</th><th className={thR}>Price</th>{lineNarr && <th className={th}>Narration</th>}<th className={thR}>Total</th><th className={`${thR} no-print`}>Cost</th><th className={`${thR} no-print`}>Profit</th><th className={`${thR} no-print`}>Margin</th></tr>}
-          foot={<tr><td className="no-print" /><td colSpan={lineNarr ? 4 : 3}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{fmtMoney(vCost)}</td><td className="num no-print text-right">{fmtMoney(D(v.amount).minus(vCost))}</td><td className="num no-print text-right">{fmtPct(marginPct(D(v.amount).minus(vCost), D(v.amount)))}</td></tr>}
+          foot={<tr><td className="no-print" /><td colSpan={lineNarr ? 4 : 3}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.totalCost) : pend}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.profit) : ""}</td><td className="num no-print text-right">{t.marginPct !== null ? `${t.marginPct.toFixed(1)}%` : ""}</td></tr>}
         >
           {v.valueLines.map((l) => (
             <tr key={l.id}>
@@ -69,19 +79,19 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
               <td className="num text-right">{l.rate !== null ? fmtMoney(l.rate) : ""}</td>
               {lineNarr && <td>{l.narration}</td>}
               <td className="num text-right">{fmtMoney(l.sales)}</td>
-              <td className="num no-print text-right">{fmtMoney(l.cost)}</td>
-              <td className="num no-print text-right">{fmtMoney(D(l.sales).minus(D(l.cost)))}</td>
-              <td className="num no-print text-right">{fmtPct(marginPct(D(l.sales).minus(D(l.cost)), D(l.sales)))}</td>
+              <td className="num no-print text-right">{l.costEntered ? fmtMoney(l.cost) : pend}</td>
+              <td className="num no-print text-right">{l.costEntered ? fmtMoney(D(l.sales).minus(D(l.cost))) : ""}</td>
+              <td className="num no-print text-right">{l.costEntered ? fmtPct(marginPct(D(l.sales).minus(D(l.cost)), D(l.sales))) : ""}</td>
             </tr>
           ))}
         </Table>
       ) : (
       <Table
-        head={<tr><th className={th}>Item</th><th className={`${th} no-print`}>Group</th><th className={thR}>Qty</th><th className={thR}>Price</th><th className={thR}>Amount</th><th className={`${thR} no-print`}>Profit</th></tr>}
+        head={<tr><th className={th}>Item</th><th className={`${th} no-print`}>Group</th><th className={thR}>Qty</th><th className={thR}>Price</th><th className={thR}>Amount</th><th className={`${thR} no-print`}>Cost</th><th className={`${thR} no-print`}>Profit</th></tr>}
         foot={
           <>
-            {!D(v.discount).isZero() && <tr><td colSpan={3}>Discount</td><td className="no-print" /><td className="num text-right">−{fmtMoney(v.discount)}</td><td className="no-print" /></tr>}
-            <tr><td colSpan={3}>Total</td><td className="no-print" /><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{costKnown ? fmtMoney(D(v.amount).minus(cost)) : ""}</td></tr>
+            {!D(v.discount).isZero() && <tr><td colSpan={3}>Discount</td><td className="no-print" /><td className="num text-right">−{fmtMoney(v.discount)}</td><td className="no-print" /><td className="no-print" /></tr>}
+            <tr><td colSpan={3}>Total</td><td className="no-print" /><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.totalCost) : pend}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.profit) : ""}</td></tr>
           </>
         }
       >
@@ -94,7 +104,8 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
               <td className="num text-right">{fmtQty(l.qty)} {l.product.unit}</td>
               <td className="num text-right">{l.rate !== null ? fmtMoney(l.rate) : fmtMoney(D(l.amount).div(D(l.qty)))}</td>
               <td className="num text-right">{fmtMoney(lineGross)}</td>
-              <td className="num no-print text-right">{l.cost !== null ? fmtMoney(D(l.amount).minus(D(l.cost))) : ""}</td>
+              <td className="num no-print text-right">{l.enteredCost !== null ? fmtMoney(l.enteredCost) : pend}</td>
+              <td className="num no-print text-right">{l.enteredCost !== null ? fmtMoney(D(l.amount).minus(D(l.enteredCost))) : ""}</td>
             </tr>
           );
         })}
