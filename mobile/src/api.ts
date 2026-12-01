@@ -103,7 +103,8 @@ export type Detail = {
   /** RETAIL / WHOLESALE day-end total (portals from 1.0.10), and the notes typed on a wholesale one */
   dayEndKind?: "RETAIL" | "WHOLESALE" | null;
   dayEndNotes?: string | null;
-  lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null }[];
+  /** productId / groupId / stock: item lines from portals with Repeat (1.0.14); missing on value lines */
+  lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null; productId?: number; groupId?: number | null; stock?: number }[];
   payments: { account: string; amount: number }[];
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };

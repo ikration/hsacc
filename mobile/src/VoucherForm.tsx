@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Me, type Party, type Saved } from "./api";
+import { api, type Detail, type Me, type Party, type Saved } from "./api";
 import { cleanNum, money, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
 import { ItemSheet, type Line } from "./ItemSheet";
 import { PartyPicker } from "./PartyPicker";
@@ -7,7 +7,8 @@ import { AccountChips } from "./AccountChips";
 import { NumInput, useBack, useUi } from "./ui";
 import { Icon } from "./icons";
 import { CostTag, ProfitSummary } from "./CostMargin";
-import { lineCost, saleTotals } from "./margin";
+import { costInputFrom, lineCost, saleTotals } from "./margin";
+import { lastAccount, partyChannel, rememberAccount, rememberChannel } from "./remember";
 
 type Draft = {
   clientKey: string;
@@ -38,7 +39,8 @@ const blank = (me: Me, mode: string): Draft => ({
   discount: "",
   paid: "",
   paidMode: mode === "sale" ? "full" : "none",
-  accountId: me.accounts.find((a) => a.type === "CASH")?.id ?? me.accounts[0]?.id ?? null,
+  // the payment method used last time for this kind of entry
+  accountId: lastAccount(mode === "sale" ? "sale" : "purchase", me.accounts),
 });
 function loadDraft(mode: string): Draft | null {
   try {
@@ -50,12 +52,45 @@ function loadDraft(mode: string): Draft | null {
 }
 export const hasDraft = (mode: string) => !!loadDraft(mode)?.lines.length;
 
+/** Lines of a saved entry that can be entered again (items only; day totals and value lines can't). */
+export const repeatable = (d: Detail) => !d.dayEnd && d.lines.length > 0 && d.lines.every((l) => l.productId != null && l.qty != null && l.qty > 0 && l.rate != null);
+/** Repeat: a new unsaved entry with the same party, sale type, items and prices, dated today. */
+export function startRepeat(mode: "sale" | "purchase", me: Me, d: Detail, fresh?: Party | null) {
+  const party: Party | null = d.party ? fresh ?? { id: d.party.id, name: d.party.name, phone: d.party.phone, town: null, balance: 0 } : null;
+  const draft: Draft = {
+    ...blank(me, mode),
+    channel: d.channel === "WHOLESALE" ? "WHOLESALE" : "RETAIL",
+    party,
+    mobile: d.party?.phone ?? "",
+    // a sale on account repeats on account; a paid one is paid in full again
+    paidMode: mode === "sale" ? (d.paid > 0.001 || !party ? "full" : "none") : d.paid > 0.001 ? "full" : "none",
+    lines: d.lines.map((l, i) => ({
+      key: `${l.productId}-${Date.now()}-${i}`,
+      productId: l.productId!,
+      name: l.name,
+      groupId: l.groupId ?? 0,
+      group: l.group,
+      unit: l.unit,
+      stock: l.stock ?? 0,
+      qty: l.qty!,
+      rate: l.rate!,
+      ...(mode === "sale" ? { ci: costInputFrom(l.cost ?? null, l.qty) } : {}),
+    })),
+  };
+  try {
+    localStorage.setItem(draftKey(mode), JSON.stringify(draft));
+  } catch {
+    /* storage off */
+  }
+}
+
 /** New sale invoice or new purchase: items added one by one through the Add Item sheet. */
 export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purchase"; me: Me; active: boolean; onDone: (saved: Saved | null) => void }) {
   const ui = useUi();
   const sale = mode === "sale";
   const [d, setD] = useState<Draft>(() => loadDraft(mode) ?? blank(me, mode));
-  const [sheet, setSheet] = useState<{ edit: Line | null } | null>(null);
+  // a new entry opens straight on the item search; a continued or repeated one opens on the form
+  const [sheet, setSheet] = useState<{ edit: Line | null } | null>(() => (d.lines.length ? null : { edit: null }));
   const [saving, setSaving] = useState(false);
   const [showDiscount, setShowDiscount] = useState(false);
   const busy = useRef(false); // blocks a second tap before the screen updates
@@ -129,6 +164,8 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
         : { clientKey: d.clientKey, date: d.date, partyId: d.party?.id ?? null, billNo: d.billNo.trim() || null, note: d.note.trim() || null, paid: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) };
       const saved = await api<Saved>(sale ? "/sales" : "/purchases", { method: "POST", body, timeoutMs: 45000 });
       localStorage.removeItem(draftKey(mode));
+      if (paidN > 0) rememberAccount(sale ? "sale" : "purchase", d.accountId);
+      if (sale && d.party) rememberChannel(d.party.id, d.channel);
       onDone(saved);
     } catch (e) {
       // The same entry key is sent again on retry, so a save that did reach the server is never made twice.
@@ -180,7 +217,11 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             kind={sale ? "CUSTOMER" : "SUPPLIER"}
             label="Party"
             value={d.party}
-            onChange={(p) => set({ party: p, mobile: p?.phone ?? (sale && !p ? d.mobile : "") })}
+            onChange={(p) => {
+              // the sale type used last time for this party
+              const ch = sale && p ? partyChannel(p.id) : null;
+              set({ party: p, mobile: p?.phone ?? (sale && !p ? d.mobile : ""), ...(ch ? { channel: ch } : {}) });
+            }}
             none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No party (cash purchase)", hint: "Must be paid in full." }}
           />
         </div>

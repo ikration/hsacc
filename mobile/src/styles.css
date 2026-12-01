@@ -574,3 +574,12 @@ input[type=date].input { min-width: 0; max-width: 100%; }
 .stmt .lr-top { flex-wrap: wrap; row-gap: 2px; }
 .stmt .lr-top > .lr-mid { flex: 1 1 9em; }
 .stmt .lr-top > :last-child { margin-left: auto; }
+
+/* ---------- toast with a button, pages of 10 ---------- */
+.toast.has-action { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; }
+.toast.has-action > span { flex: 1; min-width: 0; }
+.toast-btn { flex: none; min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 0; background: #fff; color: #101828; font: inherit; font-weight: 700; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px 4px; }
+.pager > span { color: var(--muted); font-size: 14px; text-align: center; }
+.pager .btn { display: inline-flex; align-items: center; gap: 4px; }
+.pick-cap { padding: 10px 4px 4px; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }

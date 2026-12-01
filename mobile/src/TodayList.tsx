@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { dateText, money } from "./format";
 import { Icon } from "./icons";
-import { Empty, PullScroll, Spinner, useBack } from "./ui";
+import { Empty, Pager, PullScroll, Spinner, useBack, usePages } from "./ui";
 import { DetailSheet } from "./VoucherTab";
 
 export type TodayKind = "sales" | "purchases" | "in" | "out";
@@ -33,6 +33,15 @@ export function TodayList({ kind, active, editor, onClose }: { kind: TodayKind; 
   }, [load]);
 
   const count = d?.sections.reduce((a, s) => a + s.lines.length, 0) ?? 0;
+  // 10 entries a page across the sections; each section's heading shows above its entries on the page
+  const flat = useMemo(() => (d?.sections ?? []).flatMap((s) => s.lines.map((l) => ({ s, l }))), [d]);
+  const pg = usePages(flat);
+  const onPage = pg.rows.reduce<{ s: Data["sections"][number]; lines: Line[] }[]>((a, x) => {
+    const last = a[a.length - 1];
+    if (last && last.s === x.s) last.lines.push(x.l);
+    else a.push({ s: x.s, lines: [x.l] });
+    return a;
+  }, []);
   return (
     <div className="layer">
       <div className="screen">
@@ -78,16 +87,15 @@ export function TodayList({ kind, active, editor, onClose }: { kind: TodayKind; 
                   ))}
               </div>
               {count === 0 && <Empty title={EMPTY[kind]} text="Entries saved today show here." />}
-              {d.sections
-                .filter((s) => s.lines.length > 0)
-                .map((s) => (
+              <div ref={pg.top} />
+              {onPage.map(({ s, lines }) => (
                   <div key={s.title}>
                     <div className="cap">
                       <span>{s.title}</span>
                       <span>{money(s.total)}</span>
                     </div>
                     <ul className="list">
-                      {s.lines.map((l) => {
+                      {lines.map((l) => {
                         const body = (
                           <>
                             <div className="lr-top">
@@ -128,6 +136,7 @@ export function TodayList({ kind, active, editor, onClose }: { kind: TodayKind; 
                     </ul>
                   </div>
                 ))}
+              <Pager pg={pg} />
               <div className="foot-note">Pull down to refresh. Older days are in Sales, Purchase and Payments, and in More → Reports.</div>
             </>
           )}

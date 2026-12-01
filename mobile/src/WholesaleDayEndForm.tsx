@@ -6,6 +6,7 @@ import { useBack, useUi } from "./ui";
 
 const LAST_GROUP = "hs_wdayend_group";
 const LAST_BASIS = "hs_wdayend_basis";
+const LAST_MARGIN = "hs_wdayend_margin";
 const read = (k: string) => {
   try {
     return localStorage.getItem(k);
@@ -35,9 +36,11 @@ export function WholesaleDayEndForm({ me, active, onDone, saved = [] }: { me: Me
   const [sales, setSales] = useState("");
   const remembered = Number(read(LAST_GROUP));
   const [groupId, setGroupId] = useState<number | null>(me.groups.some((g) => g.id === remembered) ? remembered : me.groups.length === 1 ? me.groups[0].id : null);
-  const [costOpen, setCostOpen] = useState(false);
+  // the margin typed last time is filled in again (like the retail day-end), so most days it's amount, Save
+  const lastMargin = read(LAST_BASIS) === "pct" || !read(LAST_BASIS) ? read(LAST_MARGIN) ?? "" : "";
+  const [costOpen, setCostOpen] = useState(!!lastMargin);
   const [basis, setBasis] = useState<Basis>(read(LAST_BASIS) === "amt" ? "amt" : read(LAST_BASIS) === "cost" ? "cost" : "pct");
-  const [m, setM] = useState("");
+  const [m, setM] = useState(lastMargin);
   const [notes, setNotes] = useState("");
   const [payOpen, setPayOpen] = useState(false);
   const hasCash = me.accounts.some((a) => a.type === "CASH");
@@ -57,7 +60,7 @@ export function WholesaleDayEndForm({ me, active, onDone, saved = [] }: { me: Me
   const inCash = parseNum(cashAmt) || 0;
   const inBank = parseNum(bankAmt) || 0;
   const received = round2(inCash + inBank);
-  const dirty = !!(sales || m || notes || cashAmt || bankAmt);
+  const dirty = !!(sales || (m && m !== lastMargin) || notes || cashAmt || bankAmt);
 
   const cancel = async () => {
     if (dirty && !(await ui.confirm({ title: "Discard the wholesale day total?", ok: "Discard", cancel: "Keep editing", danger: true }))) return;
@@ -114,6 +117,8 @@ export function WholesaleDayEndForm({ me, active, onDone, saved = [] }: { me: Me
       const s = await api<Saved>("/day-sales", { method: "POST", body, timeoutMs: 45000 });
       write(LAST_GROUP, String(groupId));
       write(LAST_BASIS, basis);
+      // a margin % is kept for next time; a cost or margin in ₹ is for that day only
+      write(LAST_MARGIN, basis === "pct" ? m.trim() : "");
       ui.toast(`Wholesale day total ${s.number} saved · ${money(s.amount)}${margin !== null ? ` · margin ${money(margin)}` : " · cost pending"}`);
       setKey(newKey());
       onDone(s);

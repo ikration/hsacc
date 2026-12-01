@@ -5,9 +5,10 @@ import { api, type LedgerKind, type Party, type Statement } from "./api";
 import { dateText, drCr, money, netWords, receivePayText, todayLocal } from "./format";
 import { PERIODS, PERIOD_LABELS, periodRange, periodText, type PeriodPreset } from "./period";
 import { Icon } from "./icons";
-import { Empty, PullScroll, Spinner, useBack, useUi } from "./ui";
+import { Empty, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 
+const round = (n: number) => Math.round(n * 100) / 100;
 const tone = (b: number) => (Math.abs(b) < 0.005 ? "" : b > 0 ? "t-in" : "t-out");
 const ROLE = { CUSTOMER: "Customer", SUPPLIER: "Supplier", BOTH: "Customer & supplier" } as const;
 const SHOW = [
@@ -23,7 +24,9 @@ const rec = (p: Party) => p.receive ?? Math.max(0, p.balance);
 const pay = (p: Party) => p.pay ?? Math.max(0, -p.balance);
 
 /** Parties: customers and suppliers in one list, with To receive and To pay; tap one for its statement. */
-export function PartyList({ active, onClose, show: initialShow = "" }: { active: boolean; onClose: () => void; show?: "receivable" | "payable" | "" }) {
+/** onMoney: Receive / Pay buttons on a statement open that entry with the party filled in (editors only). */
+export type OnMoney = (kind: "RECEIPT" | "PAYMENT", party: Party) => void;
+export function PartyList({ active, onClose, show: initialShow = "", onMoney }: { active: boolean; onClose: () => void; show?: "receivable" | "payable" | ""; onMoney?: OnMoney }) {
   const [rows, setRows] = useState<Party[] | null>(null);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
@@ -60,6 +63,7 @@ export function PartyList({ active, onClose, show: initialShow = "" }: { active:
   }, [rows, q, show]);
   const toReceive = (rows ?? []).reduce((a, p) => a + rec(p), 0);
   const toPay = (rows ?? []).reduce((a, p) => a + pay(p), 0);
+  const pg = usePages(shown, `${q}|${show}`);
 
   return (
     <div className="layer">
@@ -112,8 +116,9 @@ export function PartyList({ active, onClose, show: initialShow = "" }: { active:
           )}
           {!rows && !err && <Spinner />}
           {rows && shown.length === 0 && <Empty title="No party found" text={q ? "Check the spelling." : "Parties are added from a sale, purchase, receipt, payment or the portal."} />}
+          <div ref={pg.top} />
           <ul className="list" style={{ marginTop: 12 }}>
-            {shown.map((p) => (
+            {pg.rows.map((p) => (
               <li key={p.id}>
                 <button type="button" className="list-row" onClick={() => setOpen(p)}>
                   <div className="lr-top">
@@ -129,9 +134,10 @@ export function PartyList({ active, onClose, show: initialShow = "" }: { active:
               </li>
             ))}
           </ul>
+          <Pager pg={pg} />
         </PullScroll>
       </div>
-      {open && <StatementView party={open} active={active} onClose={() => setOpen(null)} />}
+      {open && <StatementView party={open} active={active} onClose={() => setOpen(null)} onMoney={onMoney} />}
     </div>
   );
 }
@@ -147,7 +153,7 @@ const KIND_LABEL: Record<LedgerKind, string> = { SALE: "Sale", PURCHASE: "Purcha
 
 /** One party's combined statement for a period (This month by default): opening balance brought forward,
  *  the period's entries with Out (Dr) / In (Cr), and the closing balance; PDF of the same period. */
-export function StatementView({ party, active, onClose }: { party: Party; active: boolean; onClose: () => void }) {
+export function StatementView({ party, active, onClose, onMoney }: { party: Party; active: boolean; onClose: () => void; onMoney?: OnMoney }) {
   const ui = useUi();
   const [s, setS] = useState<Statement | null>(null);
   const [err, setErr] = useState("");
@@ -184,9 +190,10 @@ export function StatementView({ party, active, onClose }: { party: Party; active
       if (n === seq.current) setLoading(false);
     }
   }, [party.id, query]);
+  // also when coming back to it, so a receipt or payment just saved shows
   useEffect(() => {
-    load();
-  }, [load]);
+    if (active) load();
+  }, [load, active]);
 
   const pick = (p: PeriodPreset) => {
     setPreset(p);
@@ -229,6 +236,10 @@ export function StatementView({ party, active, onClose }: { party: Party; active
   const opening = s ? s.broughtForward ?? s.opening : 0;
   const closingP = s ? s.endBalance ?? s.closing : 0;
   const ptext = periodText(range.from, range.to);
+  const pg = usePages(s?.rows, query);
+  const firstPage = pg.page === 0;
+  const lastPage = pg.page >= pg.pages - 1;
+  const money4 = (k: "RECEIPT" | "PAYMENT") => onMoney?.(k, { ...party, receive, pay: payV, balance: round(receive - payV) });
   return (
     <div className="layer">
       <div className="screen">
@@ -270,6 +281,16 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                   <div className="fig-s">{[s.party.type && ROLE[s.party.type], s.party.contactPerson, s.party.phone, s.party.town].filter(Boolean).join(" · ")}</div>
                 </div>
               </div>
+              {onMoney && (
+                <div className="pad dayend-pair" style={{ marginTop: 10 }}>
+                  <button type="button" className="btn big block" onClick={() => money4("RECEIPT")}>
+                    <Icon name="arrowIn" size={20} /> Receive money
+                  </button>
+                  <button type="button" className="btn big block" onClick={() => money4("PAYMENT")}>
+                    <Icon name="arrowOut" size={20} /> Pay money
+                  </button>
+                </div>
+              )}
 
               <div className="cap">Statement period</div>
               <div className="pad period">
@@ -347,8 +368,9 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                 <span>Entries</span>
                 <span>Newest first</span>
               </div>
+              <div ref={pg.top} />
               <ul className="list stmt">
-                <li className="list-row static bal">
+                {firstPage && <li className="list-row static bal">
                   <div className="lr-top">
                     <span className="lr-mid">
                       <b>Closing balance</b>
@@ -356,7 +378,7 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                     </span>
                     <b className={tone(closingP)}>{drCr(closingP)}</b>
                   </div>
-                </li>
+                </li>}
                 {s.rows.length === 0 && (
                   <li className="list-row static">
                     <div className="empty small" style={{ border: 0 }}>
@@ -364,8 +386,8 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                     </div>
                   </li>
                 )}
-                {s.rows.map((r, i) => (
-                  <li key={i} className={"list-row static" + (r.cancelled ? " off" : "")}>
+                {pg.rows.map((r, i) => (
+                  <li key={pg.page * 10 + i} className={"list-row static" + (r.cancelled ? " off" : "")}>
                     <div className="lr-top">
                       <span className="lr-mid">{r.text}</span>
                       <span style={{ textAlign: "right" }}>
@@ -383,7 +405,7 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                     </div>
                   </li>
                 ))}
-                <li className="list-row static bal">
+                {lastPage && <li className="list-row static bal">
                   <div className="lr-top">
                     <span className="lr-mid">
                       <b>Opening balance</b>
@@ -391,8 +413,9 @@ export function StatementView({ party, active, onClose }: { party: Party; active
                     </span>
                     <b className={tone(opening)}>{drCr(opening)}</b>
                   </div>
-                </li>
+                </li>}
               </ul>
+              <Pager pg={pg} />
             </>
           )}
         </PullScroll>
