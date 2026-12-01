@@ -18,7 +18,7 @@ const PORTAL: { path: string; label: string; icon: IconName }[] = [
 ];
 
 /** More: receipts, payments, Parties with statements, the portal's other pages, the signed-in user and log out. */
-export function More({ me, onLogout, go, active, reportsSignal = 0, resetSignal = 0 }: { me: Me; onLogout: () => void; go: Go; active: boolean; reportsSignal?: number; resetSignal?: number }) {
+export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSignal = 0, resetSignal = 0 }: { me: Me; onLogout: () => void; go: Go; active: boolean; reportsSignal?: number; partiesSignal?: number; resetSignal?: number }) {
   const ui = useUi();
   const [parties, setParties] = useState(false);
   const [reports, setReports] = useState(false);
@@ -27,8 +27,17 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, resetSignal 
   useEffect(() => {
     if (reportsSignal === seen.current) return;
     seen.current = reportsSignal;
+    setParties(false);
     setReports(true);
   }, [reportsSignal]);
+  // "Parties" on Home opens the parties list
+  const seenParties = useRef(partiesSignal);
+  useEffect(() => {
+    if (partiesSignal === seenParties.current) return;
+    seenParties.current = partiesSignal;
+    setReports(false);
+    setParties(true);
+  }, [partiesSignal]);
   // back to the main More menu (fresh launch, or More tapped again)
   const seenReset = useRef(resetSignal);
   useEffect(() => {

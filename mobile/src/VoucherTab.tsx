@@ -9,7 +9,7 @@ import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } fr
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
-export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0, wholesaleDayEndSignal = 0 }: { mode: "sale" | "purchase"; me: Me; active: boolean; openSignal?: number; dayEndSignal?: number; wholesaleDayEndSignal?: number }) {
+export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me: Me; active: boolean }) {
   const ui = useUi();
   const sale = mode === "sale";
   const editor = canEdit(me);
@@ -78,30 +78,6 @@ export function VoucherTab({ mode, me, active, openSignal = 0, dayEndSignal = 0,
     setFormKey((k) => k + 1);
     setView("form");
   };
-
-  // "Sale" / "Purchase" on Home opens the form straight away
-  const lastSignal = useRef(openSignal);
-  useEffect(() => {
-    if (openSignal === lastSignal.current) return;
-    lastSignal.current = openSignal;
-    if (view !== "form" && editor) openForm();
-    // openForm only bumps the form key; it never changes between renders in a way that matters here
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openSignal]);
-
-  // "Day total" on Home opens the day-end form straight away
-  const lastDay = useRef(dayEndSignal);
-  useEffect(() => {
-    if (dayEndSignal === lastDay.current) return;
-    lastDay.current = dayEndSignal;
-    if (view === "list" && editor) setView("dayend");
-  }, [dayEndSignal, view, editor]);
-  const lastWDay = useRef(wholesaleDayEndSignal);
-  useEffect(() => {
-    if (wholesaleDayEndSignal === lastWDay.current) return;
-    lastWDay.current = wholesaleDayEndSignal;
-    if (view === "list" && editor) setView("wdayend");
-  }, [wholesaleDayEndSignal, view, editor]);
 
   if (view === "wdayend")
     return (

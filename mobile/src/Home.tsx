@@ -4,7 +4,8 @@ import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
 import { PullScroll, Spinner } from "./ui";
 
-export type Go = (where: "sale" | "dayend" | "wdayend" | "purchase" | "receipt" | "payment" | "reports") => void;
+/** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
+export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports") => void;
 
 type Summary = {
   today: string;
@@ -24,12 +25,12 @@ type Summary = {
 };
 
 const ACTIONS: { go: Parameters<Go>[0]; label: string; icon: IconName; c: string }[] = [
-  { go: "sale", label: "Sale", icon: "sales", c: "bg-sale" },
-  { go: "dayend", label: "Retail day", icon: "calendar", c: "bg-sale" },
-  { go: "wdayend", label: "Wholesale day", icon: "calendar", c: "bg-sale" },
-  { go: "purchase", label: "Purchase", icon: "purchase", c: "bg-purchase" },
-  { go: "receipt", label: "Receive", icon: "arrowIn", c: "bg-in" },
-  { go: "payment", label: "Pay", icon: "arrowOut", c: "bg-out" },
+  { go: "sales", label: "Sales", icon: "sales", c: "bg-sale" },
+  { go: "purchase", label: "Purchases", icon: "purchase", c: "bg-purchase" },
+  { go: "parties", label: "Parties", icon: "customers", c: "bg-sale" },
+  { go: "receipt", label: "Receipts", icon: "arrowIn", c: "bg-in" },
+  { go: "payment", label: "Payments", icon: "arrowOut", c: "bg-out" },
+  { go: "reports", label: "Reports", icon: "reports", c: "bg-purchase" },
 ];
 const KIND: Record<string, { icon: IconName; c: string }> = {
   SALE: { icon: "sales", c: "bg-sale" },
