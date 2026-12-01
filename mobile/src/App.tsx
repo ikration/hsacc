@@ -31,21 +31,18 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [offlineMsg, setOfflineMsg] = useState("");
   const [tab, setTab] = useState<Tab>("home");
-  // a quick action from Home or More: which tab, and a counter so the same action can be repeated
-  const [newSale, setNewSale] = useState(0);
-  const [newPurchase, setNewPurchase] = useState(0);
-  const [newDayEnd, setNewDayEnd] = useState(0);
-  const [newWDayEnd, setNewWDayEnd] = useState(0);
+  // a shortcut from Home or More: which tab, and a counter so the same shortcut can be repeated.
+  // Shortcuts open a page (the list), never an entry form straight away.
   const [openReports, setOpenReports] = useState(0);
+  const [openParties, setOpenParties] = useState(0);
   // closes More's sub-pages (Parties, statements, Reports) so More opens on its main menu
   const [moreReset, setMoreReset] = useState(0);
   const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
   const go: Go = (where) => {
-    if (where === "sale") (setNewSale((n) => n + 1), setTab("sales"));
-    else if (where === "dayend") (setNewDayEnd((n) => n + 1), setTab("sales"));
-    else if (where === "wdayend") (setNewWDayEnd((n) => n + 1), setTab("sales"));
+    if (where === "sales") setTab("sales");
+    else if (where === "purchase") setTab("purchase");
     else if (where === "reports") (setOpenReports((n) => n + 1), setTab("more"));
-    else if (where === "purchase") (setNewPurchase((n) => n + 1), setTab("purchase"));
+    else if (where === "parties") (setOpenParties((n) => n + 1), setTab("more"));
     else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1 })), setTab("money"));
   };
   const tabRef = useRef(tab);
@@ -140,16 +137,16 @@ export default function App() {
           <Home me={me} active={tab === "home"} go={go} />
         </section>
         <section hidden={tab !== "sales"}>
-          <VoucherTab mode="sale" me={me} active={tab === "sales"} openSignal={newSale} dayEndSignal={newDayEnd} wholesaleDayEndSignal={newWDayEnd} />
+          <VoucherTab mode="sale" me={me} active={tab === "sales"} />
         </section>
         <section hidden={tab !== "purchase"}>
-          <VoucherTab mode="purchase" me={me} active={tab === "purchase"} openSignal={newPurchase} />
+          <VoucherTab mode="purchase" me={me} active={tab === "purchase"} />
         </section>
         <section hidden={tab !== "money"}>
           <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
         </section>
         <section hidden={tab !== "more"}>
-          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} resetSignal={moreReset} />
+          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} partiesSignal={openParties} resetSignal={moreReset} />
         </section>
       </main>
       <nav className="bottom-nav">
