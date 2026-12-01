@@ -3,6 +3,8 @@ import { api, canEdit, type Me } from "./api";
 import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
 import { PullScroll, Spinner } from "./ui";
+import { TodayList, type TodayKind } from "./TodayList";
+import { PartyList } from "./Parties";
 
 /** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
 export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports") => void;
@@ -58,6 +60,9 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
   const [s, setS] = useState<Summary | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // a figure tapped: the entries behind it, or the parties behind To receive / To pay
+  const [today, setToday] = useState<TodayKind | null>(null);
+  const [owed, setOwed] = useState<"receivable" | "payable" | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -133,18 +138,18 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <>
             <div className="cap">Today</div>
             <div className="panel figs">
-              <Fig label="Sales" value={money(s.sales.total)} tone="t-sale" sub={s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
-              <Fig label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={`Expenses ${money(s.expenses)}`} />
-              <Fig label="Money in" value={money(s.moneyIn)} tone="t-in" sub={`Receipts ${money(s.receipts)}`} />
-              <Fig label="Money out" value={money(s.moneyOut)} tone="t-out" sub="Payments + expenses" />
+              <Fig onClick={() => setToday("sales")} label="Sales" value={money(s.sales.total)} tone="t-sale" sub={s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
+              <Fig onClick={() => setToday("purchases")} label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={`Expenses ${money(s.expenses)}`} />
+              <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={`Receipts ${money(s.receipts)}`} />
+              <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub="Payments + expenses" />
             </div>
 
             <div className="cap">Right now</div>
             <div className="panel figs">
               <Fig label="Cash in hand" value={money(s.cash)} />
               <Fig label="In bank / UPI" value={money(s.bank)} />
-              <Fig label="To receive" value={money(s.toReceive)} tone="t-in" />
-              <Fig label="To pay" value={money(s.toPay)} tone="t-out" />
+              <Fig onClick={() => setOwed("receivable")} label="To receive" value={money(s.toReceive)} tone="t-in" />
+              <Fig onClick={() => setOwed("payable")} label="To pay" value={money(s.toPay)} tone="t-out" />
               <Fig wide label="Stock value (at cost)" value={money(s.stockValue)} />
             </div>
 
@@ -210,20 +215,33 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 </div>
               </>
             )}
-            <div className="foot-note">Parties and their statements are in More. Reports, inventory and edits are in More → Open portal.</div>
+            <div className="foot-note">Tap a figure to see the entries behind it. Reports, inventory and edits are in More.</div>
           </>
         )}
       </PullScroll>
+      {today && <TodayList kind={today} active={active} editor={canEdit(me)} onClose={() => setToday(null)} />}
+      {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} />}
     </div>
   );
 }
 
-function Fig({ label, value, sub, tone, wide }: { label: string; value: string; sub?: string; tone?: string; wide?: boolean }) {
-  return (
-    <div className={wide ? "wide" : undefined}>
-      <div className="fig-l">{label}</div>
+function Fig({ label, value, sub, tone, wide, onClick }: { label: string; value: string; sub?: string; tone?: string; wide?: boolean; onClick?: () => void }) {
+  const inner = (
+    <>
+      <div className="fig-l">
+        {label}
+        {onClick && <Icon name="chevron" size={13} />}
+      </div>
       <div className={"fig-v " + (tone ?? "")}>{value}</div>
       {sub && <div className="fig-s">{sub}</div>}
-    </div>
+    </>
+  );
+  // a tappable figure opens the entries it is made of
+  return onClick ? (
+    <button type="button" className={"fig-btn" + (wide ? " wide" : "")} onClick={onClick}>
+      {inner}
+    </button>
+  ) : (
+    <div className={wide ? "wide" : undefined}>{inner}</div>
   );
 }

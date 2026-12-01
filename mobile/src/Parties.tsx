@@ -23,11 +23,11 @@ const rec = (p: Party) => p.receive ?? Math.max(0, p.balance);
 const pay = (p: Party) => p.pay ?? Math.max(0, -p.balance);
 
 /** Parties: customers and suppliers in one list, with To receive and To pay; tap one for its statement. */
-export function PartyList({ active, onClose }: { active: boolean; onClose: () => void }) {
+export function PartyList({ active, onClose, show: initialShow = "" }: { active: boolean; onClose: () => void; show?: "receivable" | "payable" | "" }) {
   const [rows, setRows] = useState<Party[] | null>(null);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
-  const [show, setShow] = useState<Show>("");
+  const [show, setShow] = useState<Show>(initialShow);
   const [open, setOpen] = useState<Party | null>(null);
   const seq = useRef(0);
   useBack(active && !open, onClose);
