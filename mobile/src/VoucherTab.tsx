@@ -190,7 +190,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
   );
 }
 
-function DetailSheet({ path, id, sale, editor, onClose }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void }) {
+export function DetailSheet({ path, id, sale, editor, onClose }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
