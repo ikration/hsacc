@@ -51,18 +51,20 @@ export function Sheet({ open, title, onClose, children, footer }: { open: boolea
 
 // ---------- Confirm dialog and messages ----------
 type ConfirmOpts = { title: string; text?: string; ok: string; cancel?: string; danger?: boolean };
-type Ctx = { confirm: (o: ConfirmOpts) => Promise<boolean>; toast: (text: string, kind?: "ok" | "error") => void };
+/** action: a button on the message (e.g. "New sale"), so a saved entry needs no popup to close. */
+type ToastAction = { label: string; run: () => void };
+type Ctx = { confirm: (o: ConfirmOpts) => Promise<boolean>; toast: (text: string, kind?: "ok" | "error", action?: ToastAction) => void };
 const UiCtx = createContext<Ctx>({ confirm: async () => false, toast: () => {} });
 export const useUi = () => useContext(UiCtx);
 
 export function UiProvider({ children }: { children: ReactNode }) {
   const [dlg, setDlg] = useState<(ConfirmOpts & { resolve: (v: boolean) => void }) | null>(null);
-  const [msg, setMsg] = useState<{ text: string; kind: "ok" | "error"; id: number } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; kind: "ok" | "error"; id: number; action?: ToastAction } | null>(null);
   const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => setDlg({ ...o, resolve })), []);
-  const toast = useCallback((text: string, kind: "ok" | "error" = "ok") => setMsg({ text, kind, id: Date.now() }), []);
+  const toast = useCallback((text: string, kind: "ok" | "error" = "ok", action?: ToastAction) => setMsg({ text, kind, id: Date.now(), action }), []);
   useEffect(() => {
     if (!msg) return;
-    const t = setTimeout(() => setMsg(null), msg.kind === "error" ? 5000 : 3000);
+    const t = setTimeout(() => setMsg(null), msg.kind === "error" || msg.action ? 5000 : 3000);
     return () => clearTimeout(t);
   }, [msg]);
   const close = (v: boolean) => {
@@ -91,8 +93,21 @@ export function UiProvider({ children }: { children: ReactNode }) {
         </div>
       )}
       {msg && (
-        <div key={msg.id} className={"toast " + msg.kind} role="status" onClick={() => setMsg(null)}>
-          {msg.text}
+        <div key={msg.id} className={"toast " + msg.kind + (msg.action ? " has-action" : "")} role="status" onClick={() => setMsg(null)}>
+          <span>{msg.text}</span>
+          {msg.action && (
+            <button
+              type="button"
+              className="toast-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMsg(null);
+                msg.action!.run();
+              }}
+            >
+              {msg.action.label}
+            </button>
+          )}
         </div>
       )}
     </UiCtx.Provider>
@@ -210,5 +225,54 @@ export function PullScroll({ onRefresh, className, children }: { onRefresh: () =
       {busy && <span className="sr-only" role="status">Refreshing</span>}
       {children}
     </div>
+  );
+}
+
+// ---------- Lists: 10 entries a page ----------
+export const PAGE_SIZE = 10;
+/**
+ * Pages of 10 for a list. `reset` (search text, filter) goes back to page 1 when it changes.
+ * `top` goes on the list, so turning a page shows the page from its first entry.
+ */
+export function usePages<T>(items: T[] | null | undefined, reset: unknown = null) {
+  const [page, setPage] = useState(0);
+  const top = useRef<HTMLDivElement>(null);
+  const all = items ?? [];
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  useEffect(() => setPage(0), [reset]);
+  const p = Math.min(page, pages - 1);
+  const go = (n: number) => {
+    setPage(n);
+    top.current?.scrollIntoView({ block: "start" });
+  };
+  return { page: p, pages, go, top, rows: all.slice(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE), total: all.length };
+}
+
+/** Previous / Page x of y / Next. `more`: older entries are still on the server (Next loads them). */
+export function Pager({ pg, more, loadMore, loading }: { pg: { page: number; pages: number; go: (n: number) => void; total: number }; more?: boolean; loadMore?: () => Promise<unknown>; loading?: boolean }) {
+  const last = pg.page >= pg.pages - 1;
+  if (pg.pages <= 1 && !more) return null;
+  const next = async () => {
+    if (!last) return pg.go(pg.page + 1);
+    if (more && loadMore) {
+      await loadMore();
+      pg.go(pg.page + 1);
+    }
+  };
+  const from = pg.page * PAGE_SIZE + 1;
+  const to = Math.min(pg.total, from + PAGE_SIZE - 1);
+  return (
+    <nav className="pager" aria-label="Pages">
+      <button type="button" className="btn ghost small" disabled={pg.page === 0} onClick={() => pg.go(pg.page - 1)} aria-label="Previous page">
+        <Icon name="back" size={18} /> Prev
+      </button>
+      <span>
+        {from}–{to} of {pg.total}
+        {more ? "+" : ""}
+      </span>
+      <button type="button" className="btn ghost small" disabled={(last && !more) || loading} onClick={next} aria-label="Next page">
+        {loading ? "Loading…" : "Next"} <Icon name="chevron" size={18} />
+      </button>
+    </nav>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, canEdit, type Me } from "./api";
+import { api, canEdit, type Me, type Party } from "./api";
 import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
 import { PullScroll, Spinner } from "./ui";
@@ -7,7 +7,7 @@ import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
 
 /** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
-export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports") => void;
+export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports", party?: Party) => void;
 
 type Summary = {
   today: string;
@@ -220,7 +220,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
         )}
       </PullScroll>
       {today && <TodayList kind={today} active={active} editor={canEdit(me)} onClose={() => setToday(null)} />}
-      {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} />}
+      {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     </div>
   );
 }

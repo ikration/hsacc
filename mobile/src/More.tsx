@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ROLE_TEXT, type Me } from "./api";
+import { canEdit, ROLE_TEXT, type Me } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
 import { Icon, type IconName } from "./icons";
@@ -141,7 +141,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
         </div>
       </div>
     </div>
-    {parties && <PartyList active={active} onClose={() => setParties(false)} />}
+    {parties && <PartyList active={active} onClose={() => setParties(false)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     {reports && <Reports active={active} onClose={() => setReports(false)} />}
     </>
   );

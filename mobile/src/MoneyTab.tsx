@@ -2,22 +2,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, type Me, type Party, type Row, type Saved } from "./api";
 import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal } from "./format";
 import { AccountChips } from "./AccountChips";
+import { lastAccount, rememberAccount } from "./remember";
 import { PartyPicker } from "./PartyPicker";
-import { Empty, PullScroll, Sheet, Spinner, StatusChip, useUi } from "./ui";
+import { Empty, Pager, PullScroll, Sheet, Spinner, StatusChip, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
 
 /** Payment / Receipt tab: receive money from a party or pay a party. */
-export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?: { kind: Kind; n: number } }) {
+export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?: { kind: Kind; n: number; party?: Party } }) {
   const [kind, setKind] = useState<Kind>(want?.kind ?? "PAYMENT");
   // "Receive" / "Pay" on Home, or Receipts in More, pick the side
+  const [fill, setFill] = useState<{ kind: Kind; party: Party; n: number } | null>(null);
   const seen = useRef(want?.n ?? 0);
   useEffect(() => {
     if (!want || want.n === seen.current) return;
     seen.current = want.n;
     setKind(want.kind);
+    // Receive / Pay on a party's statement: that form opens with the party filled in
+    if (want.party) setFill({ kind: want.kind, party: want.party, n: want.n });
   }, [want]);
   // each form registers its list loader, so pulling down refreshes the side that is showing
   const loaders = useRef<Partial<Record<Kind, () => Promise<void>>>>({});
@@ -42,20 +46,21 @@ export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?:
         </div>
         {/* both stay mounted so switching keeps what was typed */}
         <div hidden={kind !== "RECEIPT"}>
-          <MoneyForm kind="RECEIPT" me={me} active={active && kind === "RECEIPT"} register={register} />
+          <MoneyForm kind="RECEIPT" me={me} active={active && kind === "RECEIPT"} register={register} fill={fill?.kind === "RECEIPT" ? fill : null} />
         </div>
         <div hidden={kind !== "PAYMENT"}>
-          <MoneyForm kind="PAYMENT" me={me} active={active && kind === "PAYMENT"} register={register} />
+          <MoneyForm kind="PAYMENT" me={me} active={active && kind === "PAYMENT"} register={register} fill={fill?.kind === "PAYMENT" ? fill : null} />
         </div>
       </PullScroll>
     </div>
   );
 }
 
-function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active: boolean; register: (k: Kind, fn: () => Promise<void>) => void }) {
+function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; active: boolean; register: (k: Kind, fn: () => Promise<void>) => void; fill: { party: Party; n: number } | null }) {
   const ui = useUi();
   const rec = kind === "RECEIPT";
-  const firstAccount = me.accounts.find((a) => a.type === "CASH")?.id ?? me.accounts[0]?.id ?? null;
+  // cash / bank / UPI used last time for this kind of entry
+  const firstAccount = lastAccount(kind, me.accounts);
   const [key, setKey] = useState(newKey);
   const [date, setDate] = useState(todayLocal);
   const [party, setParty] = useState<Party | null>(null);
@@ -70,12 +75,46 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
   const [listErr, setListErr] = useState("");
   const [openRow, setOpenRow] = useState<Row | null>(null);
   const loaded = useRef(false);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const pg = usePages(rows);
+  const loadMore = async () => {
+    if (!rows?.length || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ rows: Row[]; more?: boolean }>(`/money?type=${kind}&before=${rows[rows.length - 1].id}`);
+      setRows([...rows, ...r.rows]);
+      setMore(!!r.more);
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
   const editor = canEdit(me);
+  const amountRef = useRef<HTMLInputElement>(null);
+  // what the party owes us (receipt) or we owe them (payment): one tap fills it
+  const due = party ? (rec ? party.receive ?? Math.max(0, party.balance) : party.pay ?? Math.max(0, -party.balance)) : 0;
+  const pickParty = (p: Party | null) => {
+    setParty(p);
+    setError("");
+    // straight to the amount if it isn't typed yet
+    if (p && !amount) setTimeout(() => amountRef.current?.focus(), 250);
+  };
+  const filled = useRef(0);
+  useEffect(() => {
+    if (!fill || fill.n === filled.current) return;
+    filled.current = fill.n;
+    pickParty(fill.party);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fill]);
 
   const load = useCallback(async () => {
     setListErr("");
     try {
-      setRows((await api<{ rows: Row[] }>(`/money?type=${kind}`)).rows);
+      const r = await api<{ rows: Row[]; more?: boolean }>(`/money?type=${kind}`);
+      setRows(r.rows);
+      setMore(!!r.more);
     } catch (e) {
       setListErr((e as Error).message);
     }
@@ -101,6 +140,7 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
     try {
       const s = await api<Saved>("/money", { method: "POST", body: { clientKey: key, type: kind, date, partyId: party!.id, amount: amt, accountId, reference: reference.trim() || null, note: note.trim() || null }, timeoutMs: 45000 });
       ui.toast(`${rec ? "Receipt" : "Payment"} ${s.number} saved · ${money(s.amount)}`);
+      rememberAccount(kind, accountId);
       setKey(newKey());
       setParty(null);
       setAmount("");
@@ -124,14 +164,21 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
           <span>{rec ? "Amount received" : "Amount paid"}</span>
           <span className="amount-in">
             <b>₹</b>
-            <input type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
+            <input ref={amountRef} type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
           </span>
         </label>
         <div className="form-card">
           <div className="field">
             <span>{rec ? "Received from" : "Paid to"}</span>
-            <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label="Party" value={party} onChange={setParty} />
+            <PartyPicker kind={rec ? "CUSTOMER" : "SUPPLIER"} label="Party" value={party} onChange={pickParty} />
           </div>
+          {due >= 0.005 && Math.abs((parseNum(amount) || 0) - due) >= 0.005 && (
+            <div className="quick">
+              <button type="button" className="btn small choice" onClick={() => setAmount(cleanNum(due.toFixed(2)))}>
+                Full due · {money(due)}
+              </button>
+            </div>
+          )}
           {party && parseNum(amount) > 0 && (
             <div className="hint">
               After this: {netWords(rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
@@ -185,8 +232,9 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
       )}
       {!rows && !listErr && <Spinner />}
       {rows && rows.length === 0 && <Empty title={rec ? "No receipts yet" : "No payments yet"} />}
+      <div ref={pg.top} />
       <ul className="list">
-        {rows?.map((r) => (
+        {pg.rows.map((r) => (
           <li key={r.id} className="list-row" role="button" tabIndex={0} onClick={() => setOpenRow(r)}>
             <div className="lr-top">
               <b>{r.party}</b>
@@ -203,6 +251,7 @@ function MoneyForm({ kind, me, active, register }: { kind: Kind; me: Me; active:
           </li>
         ))}
       </ul>
+      <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
       <Sheet open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
         {openRow && (
           <div className="detail">

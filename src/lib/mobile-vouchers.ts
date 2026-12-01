@@ -6,7 +6,8 @@ import { z } from "zod";
 import type { VoucherType } from "@prisma/client";
 import { db } from "./db";
 import { D, money } from "./num";
-import { fromDate } from "./dates";
+import { fromDate, todayStr } from "./dates";
+import { ensureStock, positionsAt } from "./stock";
 import { saveSale, savePurchase, saveMoney, saveValueSale } from "./actions";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
@@ -73,6 +74,13 @@ export async function voucherDetail(type: VoucherType, id: number) {
   if (!v) throw new ApiError(404, "Not found. It may have been removed.");
   const groupIds = [...new Set(v.lines.map((l) => l.groupId).filter((g): g is number => g != null))];
   const groups = new Map((await db.productGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })).map((g) => [g.id, g.name]));
+  // stock in hand now, so the app can repeat this entry as a new one (Repeat sale / purchase)
+  const productIds = [...new Set(v.lines.map((l) => l.productId))];
+  let pos: Awaited<ReturnType<typeof positionsAt>> | null = null;
+  if (productIds.length) {
+    await ensureStock();
+    pos = await positionsAt(todayStr(), db, productIds);
+  }
   const amount = D(v.amount);
   const paid = D(v.paidAmount);
   // Sales: cost and profit only from what was typed at the sale (cost price or margin). Lines without
@@ -107,6 +115,9 @@ export async function voucherDetail(type: VoucherType, id: number) {
     dayEndNotes: type === "SALE" && dayEndKind(v.note) === "WHOLESALE" ? wholesaleNotes(v.note) : null,
     lines: [
       ...v.lines.map((l) => ({
+        productId: l.productId,
+        groupId: l.groupId,
+        stock: num(pos?.get(l.productId)?.qty),
         name: l.product.name,
         unit: l.product.unit,
         group: l.groupId ? groups.get(l.groupId) ?? "" : "",

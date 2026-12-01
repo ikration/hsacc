@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { App as CapApp } from "@capacitor/app";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
-import { api, clearToken, loadToken, setSignedOutHandler, type Me } from "./api";
+import { api, clearToken, loadToken, setSignedOutHandler, type Me, type Party } from "./api";
 import { setCurrency } from "./format";
 import { Login } from "./Login";
 import { setGroups } from "./quick";
@@ -37,13 +37,13 @@ export default function App() {
   const [openParties, setOpenParties] = useState(0);
   // closes More's sub-pages (Parties, statements, Reports) so More opens on its main menu
   const [moreReset, setMoreReset] = useState(0);
-  const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number }>({ kind: "PAYMENT", n: 0 });
-  const go: Go = (where) => {
+  const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number; party?: Party }>({ kind: "PAYMENT", n: 0 });
+  const go: Go = (where, party) => {
     if (where === "sales") setTab("sales");
     else if (where === "purchase") setTab("purchase");
     else if (where === "reports") (setOpenReports((n) => n + 1), setTab("more"));
     else if (where === "parties") (setOpenParties((n) => n + 1), setTab("more"));
-    else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1 })), setTab("money"));
+    else (setMoneyKind((m) => ({ kind: where === "receipt" ? "RECEIPT" : "PAYMENT", n: m.n + 1, party })), setTab("money"));
   };
   const tabRef = useRef(tab);
   tabRef.current = tab;

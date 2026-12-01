@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, canEdit, dayEndKind, type Detail, type Me, type Row, type Saved } from "./api";
+import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, type Saved } from "./api";
 import { dateText, money, moneyShort, qtyText } from "./format";
-import { hasDraft, VoucherForm } from "./VoucherForm";
+import { hasDraft, repeatable, startRepeat, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
 import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
 import { PdfActions } from "./pdf";
-import { Empty, PullScroll, Sheet, Spinner, StatusChip, useDebounced, useUi } from "./ui";
+import { Empty, Pager, PullScroll, Sheet, Spinner, StatusChip, useDebounced, usePages, useUi } from "./ui";
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
@@ -66,13 +66,21 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
     setDraft(hasDraft(mode));
     if (!saved) return;
     load();
-    const again = await ui.confirm({
-      title: sale ? `Invoice ${saved.number} saved` : `Purchase ${saved.number} saved`,
-      text: `Total ${money(saved.amount)} · ${sale ? "Received" : "Paid"} ${money(saved.paid)}${saved.amount - saved.paid > 0.001 ? ` · Outstanding ${money(saved.amount - saved.paid)}` : ""}`,
-      ok: sale ? "New sale" : "New purchase",
-      cancel: "Done",
-    });
-    if (again) openForm();
+    // no popup to close: a message with a button for the next one
+    ui.toast(
+      `${sale ? "Invoice" : "Purchase"} ${saved.number} saved · ${money(saved.amount)}${saved.amount - saved.paid > 0.001 ? ` · ${money(saved.amount - saved.paid)} due` : ""}`,
+      "ok",
+      { label: sale ? "New sale" : "New purchase", run: openForm },
+    );
+  };
+  const pg = usePages(rows, dq);
+  const repeat = async (d: Detail) => {
+    if (hasDraft(mode) && !(await ui.confirm({ title: sale ? "Replace the unsaved sale?" : "Replace the unsaved purchase?", text: "The items you had entered but not saved will be lost.", ok: "Replace", cancel: "Keep it", danger: true }))) return;
+    // the party with today's balance
+    const fresh = d.party ? await api<{ parties: Party[] }>(`/parties?q=${encodeURIComponent(d.party.name)}`).then((x) => x.parties.find((p) => p.id === d.party!.id) ?? null).catch(() => null) : null;
+    startRepeat(mode, me, d, fresh);
+    setOpenId(null);
+    openForm();
   };
   const openForm = () => {
     setFormKey((k) => k + 1);
@@ -148,8 +156,9 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
         )}
         {!rows && !err && <Spinner />}
         {rows && rows.length === 0 && <Empty title={dq ? "Nothing found" : sale ? "No sales yet" : "No purchases yet"} text={dq ? "Try another name or number." : `Tap “${sale ? "New sale" : "New purchase"}” to add the first one.`} />}
+        <div ref={pg.top} />
         <ul className="list">
-          {rows?.map((r) => (
+          {pg.rows.map((r) => (
             <li key={r.id}>
               <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
                 <div className="lr-top">
@@ -177,20 +186,14 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
             </li>
           ))}
         </ul>
-        {more && (
-          <div className="pad">
-            <button type="button" className="btn ghost block" disabled={loadingMore} onClick={loadMore}>
-              {loadingMore ? "Loading…" : "Show older"}
-            </button>
-          </div>
-        )}
+        <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
       </PullScroll>
-      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} />
+      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} />
     </div>
   );
 }
 
-export function DetailSheet({ path, id, sale, editor, onClose }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void }) {
+export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -350,6 +353,11 @@ export function DetailSheet({ path, id, sale, editor, onClose }: { path: string;
             <p className="hint" style={{ marginTop: 8 }}>
               Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
             </p>
+          )}
+          {onRepeat && repeatable(d) && (
+            <button type="button" className="btn primary big block" style={{ marginTop: 12 }} onClick={() => onRepeat(d)}>
+              <Icon name="refresh" size={20} /> {sale ? "Repeat this sale" : "Repeat this purchase"}
+            </button>
           )}
           <PdfActions q={{ doc: "voucher", id: d.id }} title={`${sale ? "Invoice" : "Purchase"} ${d.number}`} />
           <p className="hint">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
