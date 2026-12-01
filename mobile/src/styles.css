@@ -583,3 +583,26 @@ input[type=date].input { min-width: 0; max-width: 100%; }
 .pager > span { color: var(--muted); font-size: 14px; text-align: center; }
 .pager .btn { display: inline-flex; align-items: center; gap: 4px; }
 .pick-cap { padding: 10px 4px 4px; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+/* ---------- sales & purchase returns ---------- */
+.tag-ret { display: inline-flex; align-items: center; gap: 3px; background: var(--out-bg); color: var(--out); border-radius: 99px; padding: 1px 8px 1px 6px; font-size: 12px; font-weight: 700; vertical-align: 1px; }
+.ret-from { display: flex; align-items: flex-start; gap: 8px; background: var(--out-bg); color: var(--ink); border-radius: 10px; padding: 9px 12px; margin-bottom: 12px; font-size: 14.5px; }
+.ret-from .ico { color: var(--out); flex: none; margin-top: 1px; }
+.picker-val.static { min-height: 48px; align-content: center; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--soft); }
+.ret-line { padding-right: 10px; gap: 8px; }
+.ret-line.off .line-main b, .ret-line.off .line-amt { color: var(--muted); }
+.ret-line .sum-input { max-width: 8.5em; }
+.stepper { flex: none; display: inline-flex; align-items: center; border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+.stepper button { width: 44px; min-height: 44px; border: 0; background: var(--soft); font-size: 22px; font-weight: 600; color: var(--ink); }
+.stepper button:disabled { color: var(--line); }
+.stepper .q { width: 3.2em; min-height: 44px; border: 0; text-align: center; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ret-pair { display: grid; grid-template-columns: 1fr; margin-top: 10px; }
+.summary > .grand.good b { color: var(--good); }
+.ret-list { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; display: grid; gap: 6px; font-size: 14.5px; }
+.ret-list > div { display: flex; justify-content: space-between; gap: 10px; }
+.ret-list .off { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 380px) {
+  .ret-line { flex-wrap: wrap; padding-bottom: 8px; }
+  .ret-line .line-main { flex-basis: 100%; padding-bottom: 4px; }
+  .ret-line .line-amt { margin-left: auto; }
+}

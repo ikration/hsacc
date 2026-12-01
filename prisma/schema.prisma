@@ -251,6 +251,14 @@ model Voucher {
   status            Status           @default(ACTIVE)
   cancelReason      String?
   clientKey         String?          @unique
+  // Sales return / purchase return: saved as a SALE or PURCHASE with every amount and quantity
+  // negative (numbered SR- / PR-), so stock, party balances, cash & bank and every report net it off
+  // without special cases. returnOfId: the sale or purchase it returns goods from (empty for a
+  // return made without one).
+  isReturn          Boolean          @default(false)
+  returnOfId        Int?
+  returnOf          Voucher?         @relation("returns", fields: [returnOfId], references: [id])
+  returns           Voucher[]        @relation("returns")
   // Set when the entry came from a WhatsApp import (clientKey then holds the message's fingerprint)
   importBatchId     Int?
   importBatch       ImportBatch?     @relation(fields: [importBatchId], references: [id])
@@ -269,6 +277,7 @@ model Voucher {
   @@index([partyId])
   @@index([accountId])
   @@index([toAccountId])
+  @@index([returnOfId])
 }
 
 model VoucherLine {
@@ -466,6 +475,8 @@ model SaleValueLine {
   // before) and costEntered is false: profit reports then show the line as Cost Pending.
   cost      Decimal      @db.Decimal(14, 2)
   costEntered Boolean    @default(true)
+  // On a sales return: the line of the original sale this returns value from
+  returnOfLineId Int?
 
   @@index([voucherId])
   @@index([groupId])

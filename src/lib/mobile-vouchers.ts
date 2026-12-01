@@ -8,12 +8,13 @@ import { db } from "./db";
 import { D, money } from "./num";
 import { fromDate, todayStr } from "./dates";
 import { ensureStock, positionsAt } from "./stock";
-import { saveSale, savePurchase, saveMoney, saveValueSale } from "./actions";
+import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn } from "./actions";
+import { returnableOf } from "./returns";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
 import { saleTotals } from "./margin";
 import { DAY_END_ITEM, dayEndKind, RETAIL_DAY_END_NOTE, wholesaleNote, wholesaleNotes } from "./day-end";
-import { ApiError, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
+import { ApiError, balancesFor, callAction, clientKeyS, dateS, num, optText, payStatus } from "./mobile-api";
 
 const PAGE = 30;
 
@@ -37,7 +38,7 @@ export async function listVouchers(type: VoucherType, url: string) {
           }
         : {}),
     },
-    select: { id: true, number: true, date: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, party: { select: { name: true } }, account: { select: { name: true } } },
+    select: { id: true, number: true, date: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, isReturn: true, returnOf: { select: { number: true } }, party: { select: { name: true } }, account: { select: { name: true } } },
     orderBy: { id: "desc" },
     take: PAGE,
   });
@@ -54,6 +55,9 @@ export async function listVouchers(type: VoucherType, url: string) {
       billNo: v.billNo,
       note: v.note,
       account: v.account?.name ?? null,
+      // sales / purchase returns: amount and paid are negative; returnOf is the entry they came from
+      isReturn: v.isReturn,
+      returnOf: v.returnOf?.number ?? null,
     })),
     more: rows.length === PAGE,
   };
@@ -69,9 +73,14 @@ export async function voucherDetail(type: VoucherType, id: number) {
       lines: { orderBy: { id: "asc" }, include: { product: { select: { name: true, unit: true } } } },
       valueLines: { orderBy: { id: "asc" }, include: { group: { select: { name: true } } } },
       payments: { include: { account: { select: { name: true } } } },
+      returnOf: { select: { id: true, number: true, date: true } },
+      returns: { orderBy: { id: "asc" }, select: { id: true, number: true, date: true, amount: true, paidAmount: true, status: true } },
     },
   });
   if (!v) throw new ApiError(404, "Not found. It may have been removed.");
+  // goods left to return on it (none on a cancelled entry or on a return itself)
+  const left = v.isReturn || v.status !== "ACTIVE" ? null : await returnableOf(db, v.id);
+  const canReturn = !!left && (left.items.some((i) => i.leftQty.gt(0)) || left.values.some((x) => x.left.gt(0)));
   const groupIds = [...new Set(v.lines.map((l) => l.groupId).filter((g): g is number => g != null))];
   const groups = new Map((await db.productGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } })).map((g) => [g.id, g.name]));
   // stock in hand now, so the app can repeat this entry as a new one (Repeat sale / purchase)
@@ -113,6 +122,12 @@ export async function voucherDetail(type: VoucherType, id: number) {
     dayEnd: type === "SALE" && dayEndKind(v.note) !== null,
     dayEndKind: type === "SALE" ? dayEndKind(v.note) : null,
     dayEndNotes: type === "SALE" && dayEndKind(v.note) === "WHOLESALE" ? wholesaleNotes(v.note) : null,
+    // returns: isReturn (amounts and quantities are negative) and the sale / purchase it came from.
+    // On a sale or purchase: its returns, and whether anything is left to return.
+    isReturn: v.isReturn,
+    returnOf: v.returnOf ? { id: v.returnOf.id, number: v.returnOf.number, date: fromDate(v.returnOf.date) } : null,
+    returns: v.returns.map((r) => ({ id: r.id, number: r.number, date: fromDate(r.date), amount: num(r.amount), refund: num(r.paidAmount), cancelled: r.status !== "ACTIVE" })),
+    canReturn,
     lines: [
       ...v.lines.map((l) => ({
         productId: l.productId,
@@ -131,7 +146,7 @@ export async function voucherDetail(type: VoucherType, id: number) {
     ],
     payments: v.payments.length
       ? v.payments.map((p) => ({ account: p.account.name, amount: num(p.amount) }))
-      : v.account && paid.gt(0)
+      : v.account && !paid.isZero()
         ? [{ account: v.account.name, amount: num(paid) }]
         : [],
   };
@@ -303,4 +318,71 @@ export async function createMoney(body: unknown) {
   const d = moneyS.parse(body);
   const note = [d.reference ? `Ref: ${d.reference}` : null, d.note].filter(Boolean).join(" · ") || null;
   return saveOnce(d.clientKey, () => callAction(saveMoney, { clientKey: d.clientKey, type: d.type, date: d.date, partyId: d.partyId, accountId: d.accountId, amount: d.amount, note }));
+}
+
+// ---------- Sales returns and purchase returns ----------
+
+/**
+ * What can still be returned from a sale or purchase, for the app's return form: its party (with
+ * today's balance), sale type, how it was paid, and each item with the quantity left to return and
+ * the price actually charged (after any invoice discount). Value lines (sales entered by value) with
+ * the amount left.
+ */
+export async function returnSource(type: VoucherType, id: number) {
+  const r = await returnableOf(db, id);
+  const v = r?.voucher;
+  if (!r || !v || v.type !== type) throw new ApiError(404, "Not found. It may have been removed.");
+  if (v.status !== "ACTIVE") throw new ApiError(400, `${v.number} is cancelled; nothing can be returned from it.`);
+  if (v.isReturn) throw new ApiError(400, `${v.number} is itself a return.`);
+  const [products, groups, party] = await Promise.all([
+    db.product.findMany({ where: { id: { in: r.items.map((i) => i.productId) } }, select: { id: true, name: true, unit: true } }),
+    db.productGroup.findMany({ where: { id: { in: [...r.items.map((i) => i.groupId ?? 0), ...r.values.map((x) => x.line.groupId)] } }, select: { id: true, name: true } }),
+    v.partyId ? db.party.findUnique({ where: { id: v.partyId }, select: { id: true, name: true, phone: true, town: true } }) : null,
+  ]);
+  const pn = new Map(products.map((p) => [p.id, p]));
+  const gn = new Map(groups.map((g) => [g.id, g.name]));
+  const bal = party ? (await balancesFor([party.id])).get(party.id) : undefined;
+  return {
+    id: v.id,
+    number: v.number,
+    date: fromDate(v.date),
+    channel: v.channel,
+    party: party ? { ...party, balance: num(bal) } : null,
+    amount: num(v.amount),
+    paid: num(v.paidAmount),
+    items: r.items.map((i) => ({
+      productId: i.productId,
+      name: pn.get(i.productId)?.name ?? "Item",
+      unit: pn.get(i.productId)?.unit ?? "",
+      groupId: i.groupId,
+      group: i.groupId ? gn.get(i.groupId) ?? "" : "",
+      qty: num(i.qty),
+      left: num(i.leftQty),
+      // price per unit actually charged
+      rate: i.qty.isZero() ? 0 : num(money(i.amount.div(i.qty))),
+      leftAmount: num(i.leftAmount),
+    })),
+    values: r.values.map((x) => ({ lineId: x.line.id, name: x.line.item || x.line.narration || "Sales value", group: gn.get(x.line.groupId) ?? "", sales: num(x.line.sales), left: num(x.left) })),
+  };
+}
+
+const returnBodyS = z.object({
+  clientKey: clientKeyS,
+  kind: z.enum(["SALE", "PURCHASE"]),
+  returnOfId: z.number().int().positive().nullable().optional(),
+  date: dateS,
+  channel: z.enum(["RETAIL", "WHOLESALE"]).optional(),
+  partyId: z.number().int().positive().nullable().optional(),
+  note: optText(),
+  lines: z.array(z.object({ productId: z.number().int().positive(), qty: z.number().finite().positive("Quantity must be more than zero").max(1e9), rate: z.number().finite().nonnegative().max(1e9).default(0), cost: z.number().finite().nonnegative().max(1e11).nullable().optional() })).max(200).default([]),
+  valueLines: z.array(z.object({ lineId: z.number().int().positive(), amount: z.number().finite().positive().max(1e11) })).max(50).default([]),
+  refund: amountS.default(0),
+  accountId: z.number().int().positive().nullable().optional(),
+});
+
+/** Saves a sales return or purchase return through the portal's saveReturn. */
+export async function createReturn(body: unknown) {
+  const d = returnBodyS.parse(body);
+  if (d.refund > 0 && !d.accountId) throw new ApiError(400, "Choose the payment method (cash or bank).");
+  return saveOnce(d.clientKey, () => callAction(saveReturn, { ...d, returnOfId: d.returnOfId ?? null, partyId: d.partyId ?? null, accountId: d.refund > 0 ? d.accountId : null }));
 }

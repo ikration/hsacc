@@ -22,6 +22,8 @@ type Summary = {
   toReceive: number;
   toPay: number;
   stockValue: number;
+  /** today's returns (portals from 1.0.15) */
+  returns?: { sales: number; purchases: number; refundsOut: number; refundsIn: number };
   week: { date: string; label: string; sales: number; retail?: number; wholesale?: number }[];
   recent: { id: number; number: string; type: string; label: string; date: string; amount: number; party: string | null; cancelled: boolean }[];
 };
@@ -138,10 +140,10 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <>
             <div className="cap">Today</div>
             <div className="panel figs">
-              <Fig onClick={() => setToday("sales")} label="Sales" value={money(s.sales.total)} tone="t-sale" sub={s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
-              <Fig onClick={() => setToday("purchases")} label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={`Expenses ${money(s.expenses)}`} />
-              <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={`Receipts ${money(s.receipts)}`} />
-              <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub="Payments + expenses" />
+              <Fig onClick={() => setToday("sales")} label="Sales" value={money(s.sales.total)} tone="t-sale" sub={(s.returns?.sales ?? 0) > 0 ? `Less returns ${money(s.returns!.sales)}` : s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
+              <Fig onClick={() => setToday("purchases")} label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={(s.returns?.purchases ?? 0) > 0 ? `Less returns ${money(s.returns!.purchases)}` : `Expenses ${money(s.expenses)}`} />
+              <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={(s.returns?.refundsIn ?? 0) > 0 ? `Receipts ${money(s.receipts)} · refunds ${money(s.returns!.refundsIn)}` : `Receipts ${money(s.receipts)}`} />
+              <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub={(s.returns?.refundsOut ?? 0) > 0 ? `Incl. refunds ${money(s.returns!.refundsOut)}` : "Payments + expenses"} />
             </div>
 
             <div className="cap">Right now</div>
@@ -208,7 +210,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                             {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}
                           </small>
                         </div>
-                        <span className="amt">{money(r.amount)}</span>
+                        <span className="amt">{r.amount < 0 ? `− ${money(-r.amount)}` : money(r.amount)}</span>
                       </div>
                     );
                   })}

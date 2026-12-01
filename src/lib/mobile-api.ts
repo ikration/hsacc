@@ -71,6 +71,8 @@ export const num = (d: Decimal | Prisma.Decimal | null | undefined) => (d == nul
 
 export function payStatus(status: string, amount: Decimal, paid: Decimal) {
   if (status !== "ACTIVE") return "Cancelled";
+  // returns are saved negative: money given / taken back now, or taken off the party's account
+  if (amount.lt(0)) return paid.lte(amount) ? "Refunded" : paid.lt(0) ? "Part refunded" : "On account";
   if (amount.lte(0) || paid.gte(amount)) return "Paid";
   if (paid.gt(0)) return "Part paid";
   return "Unpaid";

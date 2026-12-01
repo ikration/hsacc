@@ -17,7 +17,8 @@ const cashOrBank = (t: string) => (t === "CASH" ? "Cash" : "Bank / UPI");
 /**
  * The entries behind each "Today" figure on the app's Home: ?kind=sales|purchases|in|out&date=YYYY-MM-DD
  * (default today). Uses the same sources and rules as /api/mobile/summary (salesSummary, dailySummary),
- * so the total shown equals the figure on Home.
+ * so the total shown equals the figure on Home. Returns: sales and purchases show them as negative
+ * lines (net figures); money in / out list refunds on their own, each on the side the money moved.
  */
 export const GET = withUser(async (req) => {
   const u = new URL(req.url);
@@ -37,7 +38,7 @@ export const GET = withUser(async (req) => {
       db.voucher.findMany({
         where: { date: day, status: "ACTIVE", OR: [{ type: "SALE" }, { valueLines: { some: {} } }] },
         orderBy: { id: "desc" },
-        select: { id: true, type: true, number: true, channel: true, note: true, party: { select: { name: true } }, lines: { select: { amount: true, enteredCost: true } }, valueLines: { select: { sales: true, cost: true, costEntered: true } } },
+        select: { id: true, type: true, number: true, channel: true, note: true, isReturn: true, party: { select: { name: true } }, lines: { select: { amount: true, enteredCost: true } }, valueLines: { select: { sales: true, cost: true, costEntered: true } } },
       }),
       db.saleLine.findMany({ where: { dayClosing: { date: day } }, select: { channel: true, sales: true, cost: true, inputMode: true } }),
       db.dailySalesTotal.findMany({ where: { date: day }, orderBy: { id: "asc" }, select: { id: true, channel: true, sales: true, profit: true, note: true } }),
@@ -66,8 +67,9 @@ export const GET = withUser(async (req) => {
       pending = pending.plus(sales.minus(costed));
       const de = dayEndKind(v.note);
       const title = de ? (de === "WHOLESALE" ? "Wholesale day total" : "Retail day total") : (v.party?.name ?? "Walk-in customer");
-      const parts = [v.number, chText(v.channel), costed.isZero() ? "Cost pending" : ""];
-      lines.push({ key: `v${v.id}`, open: v.type === "SALE" ? { kind: "sale", id: v.id } : null, title, sub: parts.filter(Boolean).join(" · "), amount: sales, tag: de ? "Day total" : undefined, extra: costed.isZero() ? null : { label: "Profit", amount: p } });
+      const parts = [v.number, chText(v.channel), costed.isZero() && !v.isReturn ? "Cost pending" : ""];
+      // a sales return is negative: it takes its value off the day's sales
+      lines.push({ key: `v${v.id}`, open: v.type === "SALE" ? { kind: "sale", id: v.id } : null, title, sub: parts.filter(Boolean).join(" · "), amount: sales, tag: v.isReturn ? "Return" : de ? "Day total" : undefined, extra: costed.isZero() ? null : { label: "Profit", amount: p } });
     }
     // portal day closing (item-wise), one line per channel
     for (const ch of ["RETAIL", "WHOLESALE"] as const) {
@@ -89,22 +91,24 @@ export const GET = withUser(async (req) => {
   }
 
   if (kind === "purchases") {
-    const vs = await db.voucher.findMany({ where: { type: "PURCHASE", status: "ACTIVE", date: day }, orderBy: { id: "desc" }, select: { id: true, number: true, billNo: true, amount: true, paidAmount: true, party: { select: { name: true } } } });
+    const vs = await db.voucher.findMany({ where: { type: "PURCHASE", status: "ACTIVE", date: day }, orderBy: { id: "desc" }, select: { id: true, number: true, billNo: true, amount: true, paidAmount: true, isReturn: true, party: { select: { name: true } } } });
     sections = [
       {
         title: "Purchases",
-        lines: vs.map((v) => ({ key: `v${v.id}`, open: { kind: "purchase" as const, id: v.id }, title: v.party?.name ?? "No party", sub: [v.number, v.billNo ? `Bill ${v.billNo}` : ""].filter(Boolean).join(" · "), amount: D(v.amount), extra: { label: "Paid", amount: D(v.paidAmount) } })),
+        // a purchase return is negative: it takes its value off the day's purchases
+        lines: vs.map((v) => ({ key: `v${v.id}`, open: { kind: "purchase" as const, id: v.id }, title: v.party?.name ?? "No party", sub: [v.number, v.billNo ? `Bill ${v.billNo}` : ""].filter(Boolean).join(" · "), amount: D(v.amount), tag: v.isReturn ? "Return" : undefined, extra: v.isReturn ? { label: "Refund", amount: D(v.paidAmount).neg() } : { label: "Paid", amount: D(v.paidAmount) } })),
       },
     ];
   }
 
   if (kind === "in") {
     const [salePays, dayRecs, totals, receipts] = await Promise.all([
-      db.voucherPayment.findMany({ where: { voucher: { type: "SALE", status: "ACTIVE", date: day } }, orderBy: { id: "desc" }, select: { id: true, amount: true, account: { select: { name: true, type: true } }, voucher: { select: { id: true, number: true, note: true, party: { select: { name: true } } } } } }),
+      db.voucherPayment.findMany({ where: { amount: { gt: 0 }, voucher: { type: "SALE", status: "ACTIVE", date: day } }, orderBy: { id: "desc" }, select: { id: true, amount: true, account: { select: { name: true, type: true } }, voucher: { select: { id: true, number: true, note: true, party: { select: { name: true } } } } } }),
       db.dayReceipt.findMany({ where: { dayClosing: { date: day } }, select: { id: true, amount: true, account: { select: { name: true, type: true } } } }),
       db.dailySalesTotal.findMany({ where: { date: day, accountId: { not: null } }, select: { id: true, channel: true, sales: true, account: { select: { name: true, type: true } } } }),
       db.voucher.findMany({ where: { type: "RECEIPT", status: "ACTIVE", date: day }, orderBy: { id: "desc" }, select: { id: true, number: true, amount: true, note: true, party: { select: { name: true } }, account: { select: { name: true } } } }),
     ]);
+    const supRefunds = await db.voucher.findMany({ where: { type: "PURCHASE", isReturn: true, status: "ACTIVE", date: day, paidAmount: { lt: 0 } }, orderBy: { id: "desc" }, select: { id: true, number: true, paidAmount: true, party: { select: { name: true } }, account: { select: { name: true } } } });
     const atSale: Line[] = [
       ...salePays.map((p) => {
         const de = dayEndKind(p.voucher.note);
@@ -116,6 +120,7 @@ export const GET = withUser(async (req) => {
     sections = [
       { title: "Received at sale", lines: atSale },
       { title: "Receipts from parties", lines: receipts.map((v) => ({ key: `v${v.id}`, open: null, title: v.party?.name ?? "No party", sub: [v.number, v.account?.name, v.note].filter(Boolean).join(" · "), amount: D(v.amount) })) },
+      ...(supRefunds.length ? [{ title: "Refunds from suppliers", lines: supRefunds.map((v) => ({ key: `r${v.id}`, open: { kind: "purchase" as const, id: v.id }, title: v.party?.name ?? "No party", sub: [v.number, "Purchase return", v.account?.name].filter(Boolean).join(" · "), amount: D(v.paidAmount).neg(), tag: "Return" })) }] : []),
     ];
   }
 
@@ -125,10 +130,13 @@ export const GET = withUser(async (req) => {
       db.voucher.findMany({ where: { type: "PURCHASE", status: "ACTIVE", date: day, paidAmount: { gt: 0 } }, orderBy: { id: "desc" }, select: { id: true, number: true, amount: true, paidAmount: true, party: { select: { name: true } } } }),
       db.voucher.findMany({ where: { type: "EXPENSE", status: "ACTIVE", date: day }, orderBy: { id: "desc" }, select: { id: true, number: true, amount: true, note: true, expenseCategory: { select: { name: true } }, account: { select: { name: true } } } }),
     ]);
+    // money given back on sales returns (negative payments at the sale)
+    const custRefunds = await db.voucherPayment.findMany({ where: { amount: { lt: 0 }, voucher: { type: "SALE", status: "ACTIVE", date: day } }, orderBy: { id: "desc" }, select: { id: true, amount: true, account: { select: { name: true, type: true } }, voucher: { select: { id: true, number: true, party: { select: { name: true } } } } } });
     sections = [
       { title: "Payments to parties", lines: payments.map((v) => ({ key: `v${v.id}`, open: null, title: v.party?.name ?? "No party", sub: [v.number, v.account?.name, v.note].filter(Boolean).join(" · "), amount: D(v.amount) })) },
       { title: "Paid at purchase", lines: purchases.map((v) => ({ key: `v${v.id}`, open: { kind: "purchase" as const, id: v.id }, title: v.party?.name ?? "No party", sub: v.number, amount: D(v.paidAmount), extra: { label: "Purchase", amount: D(v.amount) } })) },
       { title: "Expenses", lines: expenses.map((v) => ({ key: `v${v.id}`, open: null, title: v.expenseCategory?.name ?? "Expense", sub: [v.number, v.account?.name, v.note].filter(Boolean).join(" · "), amount: D(v.amount) })) },
+      ...(custRefunds.length ? [{ title: "Refunds to customers", lines: custRefunds.map((p) => ({ key: `p${p.id}`, open: { kind: "sale" as const, id: p.voucher.id }, title: p.voucher.party?.name ?? "Walk-in customer", sub: `${p.voucher.number} · Sales return · ${p.account.name} (${cashOrBank(p.account.type)})`, amount: D(p.amount).neg(), tag: "Return" })) }] : []),
     ];
   }
 

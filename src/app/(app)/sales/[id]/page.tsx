@@ -18,7 +18,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
   const [v, user] = await Promise.all([
     db.voucher.findUnique({
       where: { id: Number((await params).id) },
-      include: { party: { select: { id: true, name: true, phone: true, town: true } }, payments: { include: { account: { select: { name: true } } } }, valueLines: { orderBy: { id: "asc" }, include: { group: { select: { name: true } }, ledger: { select: { name: true } } } }, lines: { orderBy: { id: "asc" }, include: { product: { select: { name: true, unit: true, group: { select: { name: true } } } } } } },
+      include: { returnOf: { select: { id: true, number: true } }, returns: { orderBy: { id: "asc" }, select: { id: true, number: true, amount: true, status: true } }, party: { select: { id: true, name: true, phone: true, town: true } }, payments: { include: { account: { select: { name: true } } } }, valueLines: { orderBy: { id: "asc" }, include: { group: { select: { name: true } }, ledger: { select: { name: true } } } }, lines: { orderBy: { id: "asc" }, include: { product: { select: { name: true, unit: true, group: { select: { name: true } } } } } } },
     }),
     getUser(),
   ]);
@@ -37,21 +37,23 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       {(await searchParams).saved && <div className="no-print"><Notice>Saved {v.number}. Stock{v.partyId ? ", the customer's account" : ""} and cash/bank are updated.</Notice></div>}
       <div className="no-print">
       <PageHead
-        title={`${dayEnd === "WHOLESALE" ? "Wholesale day-end total" : dayEnd === "RETAIL" ? "Retail day-end total" : wholesale ? "Wholesale invoice" : "Retail sale"} ${v.number}`}
+        title={v.isReturn ? `Sales return ${v.number}` : `${dayEnd === "WHOLESALE" ? "Wholesale day-end total" : dayEnd === "RETAIL" ? "Retail day-end total" : wholesale ? "Wholesale invoice" : "Retail sale"} ${v.number}`}
         sub={fmtDateLong(fromDate(v.date))}
         actions={
           <>
-            {v.status === "ACTIVE" && <LinkButton href={dayEnd === "WHOLESALE" ? "/sales/wholesale-day-end" : dayEnd === "RETAIL" ? "/sales/day-end" : `/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
+            {v.status === "ACTIVE" && !v.isReturn && <LinkButton href={dayEnd === "WHOLESALE" ? "/sales/wholesale-day-end" : dayEnd === "RETAIL" ? "/sales/day-end" : `/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
             <ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />
             <a href={`/api/pdf?doc=voucher&id=${v.id}&inline=1`} target="_blank" rel="noopener" className="no-print inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-ink hover:bg-tint">Print invoice</a>
-            {v.status === "ACTIVE" && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
+            {v.status === "ACTIVE" && !v.isReturn && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
             {v.status === "ACTIVE" && user?.role === "OWNER" && <CancelForm id={v.id} />}
           </>
         }
       />
       </div>
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}. Stock, the customer&apos;s account and cash/bank no longer include it.</Notice>}
-      <PrintLetterhead title={v.status === "CANCELLED" ? "Sales invoice (cancelled)" : "Sales invoice"} number={v.number} date={pdfDate(fromDate(v.date))} to={v.party ? [v.party.name, v.party.town ?? "", v.party.phone ?? ""] : ["Walk-in customer"]} />
+      {v.isReturn && <div className="no-print"><Notice tone="info">Goods returned by the customer{v.returnOf ? <> from <Link className="font-semibold text-navy" href={`/sales/${v.returnOf.id}`}>{v.returnOf.number}</Link></> : ""}. Amounts are minus: they came back into stock, off sales, and off what the customer owes; a refund is a minus amount received. To change it, cancel it and enter the return again in the app.</Notice></div>}
+      {v.returns.length > 0 && <div className="no-print"><Notice tone="info">Returns from this sale: {v.returns.map((r, i) => <span key={r.id}>{i ? ", " : ""}<Link className={`font-semibold text-navy ${r.status !== "ACTIVE" ? "line-through" : ""}`} href={`/sales/${r.id}`}>{r.number}</Link> ({fmtMoney(r.amount)})</span>)}.</Notice></div>}
+      <PrintLetterhead title={`${v.isReturn ? "Sales return" : "Sales invoice"}${v.status === "CANCELLED" ? " (cancelled)" : ""}`} number={v.number} date={pdfDate(fromDate(v.date))} to={v.party ? [v.party.name, v.party.town ?? "", v.party.phone ?? ""] : ["Walk-in customer"]} />
       <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
         <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : dayEnd === "WHOLESALE" ? "All wholesale parties (day total)" : "Walk-in"}</div></Card>
         <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
@@ -66,7 +68,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
           <Card><div className="text-[13px] text-mute">Cost status</div><div className="font-semibold">{t.complete ? <Tag tone="good">Entered</Tag> : <Tag tone="brand">{t.costedLines ? `Pending on ${fmtMoney(t.pendingSales)}` : "Cost pending"}</Tag>}</div></Card>
         </div>
       )}
-      {!t.complete && v.status === "ACTIVE" && <div className="no-print mb-3 text-[13px] text-mute">Cost &amp; margin are optional. <Link className="font-semibold text-navy" href={`/sales/${v.id}/edit`}>Edit the sale</Link> to add the cost price or margin; until then profit leaves out the lines marked Pending. Customers never see cost or margin on the invoice.</div>}
+      {!t.complete && v.status === "ACTIVE" && !v.isReturn && <div className="no-print mb-3 text-[13px] text-mute">Cost &amp; margin are optional. <Link className="font-semibold text-navy" href={`/sales/${v.id}/edit`}>Edit the sale</Link> to add the cost price or margin; until then profit leaves out the lines marked Pending. Customers never see cost or margin on the invoice.</div>}
       {byValue && v.note && <div className="mb-3 rounded-xl border border-line bg-white p-3 text-sm"><div className="text-[13px] text-mute">Narration</div><p className="whitespace-pre-line">{v.note}</p></div>}
       {byValue ? (
         <Table

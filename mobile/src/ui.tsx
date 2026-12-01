@@ -129,7 +129,7 @@ export const Empty = ({ title, text }: { title: string; text?: string }) => (
 );
 
 export function StatusChip({ status }: { status: string }) {
-  const cls = status === "Paid" || status === "Saved" ? "good" : status === "Part paid" ? "warn" : status === "Cancelled" ? "muted" : "bad";
+  const cls = status === "Paid" || status === "Saved" || status === "Refunded" || status === "On account" ? "good" : status === "Part paid" || status === "Part refunded" ? "warn" : status === "Cancelled" ? "muted" : "bad";
   return <span className={"chip " + cls}>{status}</span>;
 }
 

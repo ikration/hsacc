@@ -16,6 +16,7 @@ import { D, money, type Decimal } from "./num";
 import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
 import { refreshStock, ensureStock } from "./stock";
+import { returnableOf } from "./returns";
 
 // goto: where the browser should go after a successful save (done on the client; a server-side
 // redirect from an action sometimes left the form stuck on "Saving…").
@@ -418,6 +419,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
       if (d.id) {
         const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { lines: true } });
         if (before.type !== "PURCHASE" || before.status !== "ACTIVE") throw new Error("This purchase can't be edited.");
+        if (before.isReturn) throw new Error("A purchase return can't be edited. Cancel it and enter the return again.");
         await assertUnlocked(fromDate(before.date), "The original purchase date");
         await assertEditable(user, fromDate(before.date));
         await tx.voucherLine.deleteMany({ where: { voucherId: d.id } });
@@ -515,6 +517,7 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
       if (d.id) {
         const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { lines: true, payments: true } });
         if (before.type !== "SALE" || before.status !== "ACTIVE") throw new Error("This sale can't be edited.");
+        if (before.isReturn) throw new Error("A sales return can't be edited. Cancel it and enter the return again.");
         await assertUnlocked(fromDate(before.date), "The original sale date");
         await assertEditable(user, fromDate(before.date));
         await tx.voucherLine.deleteMany({ where: { voucherId: d.id } });
@@ -656,6 +659,7 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
       if (d.id) {
         const before = await tx.voucher.findUniqueOrThrow({ where: { id: d.id }, include: { valueLines: true, lines: true, payments: true } });
         if (before.type !== "SALE" || before.status !== "ACTIVE") throw new Error("This sale can't be edited.");
+        if (before.isReturn) throw new Error("A sales return can't be edited. Cancel it and enter the return again.");
         if (before.lines.length) throw new Error("This sale was entered item by item; edit it on the item-wise screen.");
         await assertUnlocked(fromDate(before.date), "The original sale date");
         await assertEditable(user, fromDate(before.date));
@@ -678,6 +682,177 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     return { error: msg(e) };
   }
   return { goto: `/sales/${id}?saved=1` };
+}
+
+// ---------- Sales returns and purchase returns ----------
+//
+// A return is saved as a SALE or PURCHASE with every quantity and amount negative (numbered SR- / PR-,
+// isReturn = true). Stock, the party's account, cash & bank, day totals and every report add entries
+// up, so a return nets off by itself:
+//   sales return:    goods come back into stock, sales and profit go down, the customer owes less;
+//                    money refunded is a negative receipt at the sale (cash / bank goes down)
+//   purchase return: goods go back out of stock at the price bought, we owe the supplier less;
+//                    money refunded by the supplier is a negative payment (cash / bank goes up)
+// A return made from a sale or purchase (returnOfId) takes its party, sale type and prices from it,
+// and can't return more than is left on it after earlier returns.
+
+const returnS = z.object({
+  clientKey: z.string().min(8).max(64).optional(),
+  kind: z.enum(["SALE", "PURCHASE"]),
+  returnOfId: optId.optional(),
+  date: dateS,
+  channel: z.enum(["RETAIL", "WHOLESALE"]).optional(),
+  partyId: optId.optional(),
+  note: optStr,
+  // item lines: quantity returned (positive) and the price per unit. Prices on a linked return come
+  // from the original lines and anything typed is ignored.
+  lines: z
+    .array(
+      z.object({
+        productId: idS,
+        qty: qtyS.positive("Quantity returned must be more than zero"),
+        rate: z.coerce.number().finite().nonnegative().optional().default(0),
+        // sales returns made without a sale: cost of the goods returned (optional, as on a sale)
+        cost: z.preprocess((v) => (v === "" || v === undefined ? null : v), amountS.nullable()).optional(),
+      }),
+    )
+    .default([]),
+  // sales returns from a sale entered by value: amount returned on each of its value lines
+  valueLines: z.array(z.object({ lineId: idS, amount: posAmountS })).default([]),
+  // money given back now (sales return) or received back now (purchase return); the rest is taken
+  // off the party's account
+  refund: amountS.default(0),
+  accountId: optId.optional(),
+});
+
+export async function saveReturn(_: FormState, fd: FormData): Promise<FormState> {
+  let id: number;
+  let sale = true;
+  try {
+    const user = await requireEditor();
+    const d = returnS.parse(parseJson(fd));
+    sale = d.kind === "SALE";
+    const what = sale ? "sales return" : "purchase return";
+    if (!d.lines.length && !d.valueLines.length) throw new Error("Add at least one item to return.");
+    if (!sale && d.valueLines.length) throw new Error("A purchase return lists items only.");
+    if (new Set(d.lines.map((l) => l.productId)).size !== d.lines.length) throw new Error("Each item can be listed only once on a return.");
+    await assertUnlocked(d.date, "The return date");
+    await ensureStock();
+
+    let partyId = d.partyId ?? null;
+    let channel: "RETAIL" | "WHOLESALE" | null = sale ? d.channel ?? "RETAIL" : null;
+    type ILine = { productId: number; groupId: number | null; qty: string; rate: string | null; amount: string; enteredCost: string | null };
+    type VLine = { groupId: number; ledgerId: number | null; narration: string; item: string | null; returnOfLineId: number; qty: string | null; unit: string | null; rate: string | null; sales: string; cost: string; costEntered: boolean };
+    let lines: ILine[] = [];
+    let valueLines: VLine[] = [];
+    let of: { id: number; number: string } | null = null;
+
+    if (d.returnOfId) {
+      const r = await returnableOf(db, d.returnOfId);
+      const o = r?.voucher;
+      if (!r || !o || o.type !== d.kind) throw new Error(`The ${sale ? "sale" : "purchase"} to return from was not found.`);
+      if (o.status !== "ACTIVE") throw new Error(`${o.number} is cancelled; nothing can be returned from it.`);
+      if (o.isReturn) throw new Error(`${o.number} is itself a return.`);
+      if (d.date < fromDate(o.date)) throw new Error(`The return date can't be before ${o.number}'s date (${fromDate(o.date)}).`);
+      of = { id: o.id, number: o.number };
+      partyId = o.partyId;
+      channel = sale ? o.channel ?? "RETAIL" : null;
+      const by = new Map(r.items.map((it) => [it.productId, it]));
+      const names = new Map((await db.product.findMany({ where: { id: { in: d.lines.map((l) => l.productId) } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+      lines = d.lines.map((l) => {
+        const it = by.get(l.productId);
+        const name = names.get(l.productId) ?? "An item";
+        if (!it) throw new Error(`${name} is not on ${o.number}.`);
+        const q = D(l.qty);
+        if (q.gt(it.leftQty)) throw new Error(it.leftQty.isZero() ? `${name} on ${o.number} has already been returned in full.` : `Only ${it.leftQty.toString()} of ${name} is left to return on ${o.number}.`);
+        // the price actually charged (after any invoice discount); the last of a line takes what is left, so no paisa is lost
+        const amount = q.eq(it.leftQty) ? money(it.leftAmount) : money(it.amount.times(q).div(it.qty));
+        const cost = it.cost == null ? null : money(it.cost.times(q).div(it.qty));
+        return { productId: l.productId, groupId: it.groupId, qty: q.neg().toString(), rate: money(amount.div(q)).toString(), amount: amount.neg().toString(), enteredCost: cost == null ? null : cost.neg().toString() };
+      });
+      const vby = new Map(r.values.map((x) => [x.line.id, x]));
+      valueLines = d.valueLines.map((v) => {
+        const x = vby.get(v.lineId);
+        if (!x) throw new Error(`That line is not on ${o.number}.`);
+        const amt = money(D(v.amount));
+        if (amt.gt(x.left)) throw new Error(`Only ${x.left.toFixed(2)} is left to return on "${x.line.item || x.line.narration}".`);
+        const share = D(x.line.sales).isZero() ? D(0) : amt.div(D(x.line.sales));
+        const qty = x.line.qty != null && x.line.rate != null && D(x.line.rate).gt(0) ? amt.div(D(x.line.rate)).toDecimalPlaces(3) : null;
+        return {
+          groupId: x.line.groupId,
+          ledgerId: x.line.ledgerId,
+          narration: x.line.narration,
+          item: x.line.item,
+          returnOfLineId: x.line.id,
+          qty: qty ? qty.neg().toString() : null,
+          unit: x.line.unit,
+          rate: qty ? x.line.rate!.toString() : null,
+          sales: amt.neg().toString(),
+          cost: money(D(x.line.cost).times(share)).neg().toString(),
+          costEntered: x.line.costEntered,
+        };
+      });
+    } else {
+      if (d.valueLines.length) throw new Error("Value lines can be returned only from their sale.");
+      const groupIds = await classify(db, d.lines);
+      lines = d.lines.map((l, i) => {
+        const amount = money(D(l.qty).times(D(l.rate)));
+        if (sale && l.cost != null && D(l.cost).lt(0)) throw new Error("Cost can't be below zero.");
+        return { productId: l.productId, groupId: groupIds[i], qty: D(l.qty).neg().toString(), rate: String(l.rate), amount: amount.neg().toString(), enteredCost: sale && l.cost != null ? money(D(l.cost)).neg().toString() : null };
+      });
+    }
+
+    const total = money([...lines.map((l) => D(l.amount)), ...valueLines.map((l) => D(l.sales))].reduce((a, x) => a.plus(x), D(0))).neg();
+    const refund = money(D(d.refund));
+    if (total.lte(0)) throw new Error("The return total must be more than zero.");
+    if (refund.gt(total)) throw new Error(`The refund (${refund.toFixed(2)}) can't be more than the return total (${total.toFixed(2)}).`);
+    if (refund.gt(0) && !d.accountId) throw new Error(sale ? "Choose where the refund is paid from (cash or bank)." : "Choose where the refund was received (cash or bank).");
+    if (refund.lt(total) && !partyId) throw new Error(`₹${total.minus(refund).toFixed(2)} is not refunded, so choose the party whose account it comes off. Without a party, refund it in full.`);
+    if (partyId) {
+      const p = await db.party.findUnique({ where: { id: partyId }, select: { id: true } });
+      if (!p) throw new Error("That party no longer exists.");
+    }
+
+    const data = {
+      type: d.kind as VoucherType,
+      isReturn: true,
+      returnOfId: of?.id ?? null,
+      channel,
+      date: toDate(d.date),
+      partyId,
+      // sales: refunds are on VoucherPayment; purchases: on the voucher's own account
+      accountId: !sale && refund.gt(0) ? d.accountId! : null,
+      amount: total.neg().toString(),
+      paidAmount: refund.neg().toString(),
+      discount: "0",
+      note: d.note ?? null,
+    };
+    const payments = sale && refund.gt(0) ? [{ accountId: d.accountId!, amount: refund.neg().toString() }] : [];
+
+    id = await db.$transaction(async (tx) => {
+      if (d.clientKey) {
+        const dup = await tx.voucher.findUnique({ where: { clientKey: d.clientKey } });
+        if (dup) return dup.id;
+      }
+      if (of) {
+        // a second return saved at the same moment must not take back more than was sold
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${7300000 + of.id})`;
+        const again = await returnableOf(tx, of.id);
+        for (const l of lines) {
+          const it = again?.items.find((x) => x.productId === l.productId);
+          if (!it || D(l.qty).neg().gt(it.leftQty)) throw new Error(`Some of these items were returned meanwhile on ${of.number}. Open it again.`);
+        }
+      }
+      const number = await nextNumber(tx, d.kind, true);
+      const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, lines: { create: lines }, valueLines: { create: valueLines }, payments: { create: payments } } });
+      if (lines.length) await refreshStock(tx, lines.map((l) => l.productId), d.date);
+      await audit(tx, user, "voucher", v.id, "create", `${number} ${what} ${total.toFixed(2)}${of ? ` against ${of.number}` : ""}`, undefined, { ...data, lines, valueLines, payments });
+      return v.id;
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { goto: `/${sale ? "sales" : "purchases"}/${id}?saved=1` };
 }
 
 // ---------- Narrations, sales ledgers, group stock counts (Settings / Stock) ----------
@@ -899,6 +1074,8 @@ export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormSta
     await db.$transaction(async (tx) => {
       const v = await tx.voucher.findUniqueOrThrow({ where: { id }, include: { lines: { select: { productId: true } } } });
       if (v.status === "CANCELLED") throw new Error("Already cancelled.");
+      const rets = await tx.voucher.findMany({ where: { returnOfId: id, status: "ACTIVE" }, select: { number: true } });
+      if (rets.length) throw new Error(`Goods were returned from this entry (${rets.map((r) => r.number).join(", ")}). Cancel ${rets.length === 1 ? "that return" : "those returns"} first.`);
       if (user.role !== "OWNER") throw new Error("Only the owner can cancel entries.");
       if (["SALE", "PURCHASE", "ADJUSTMENT", "OPENING_STOCK"].includes(v.type)) await assertUnlocked(fromDate(v.date), "This entry's date");
       await tx.voucher.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason, updatedById: user.id } });

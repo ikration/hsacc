@@ -49,7 +49,7 @@ export default async function Purchases({ searchParams }: { searchParams: Promis
                     href={`/purchases/${r.id}`}
                     off={r.status === "CANCELLED"}
                     title={r.party?.name ?? r.lines.map((l) => l.product.name).join(", ")}
-                    sub={`${fmtDate(r.date)} · ${r.number} · ${r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}`}
+                    sub={`${fmtDate(r.date)} · ${r.number}${r.isReturn ? " · Return" : ""} · ${r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}`}
                     amount={fmtMoney(r.amount)}
                     tone="purchase"
                     tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Due {fmtMoney(due)}</Tag> : undefined}
@@ -64,7 +64,7 @@ export default async function Purchases({ searchParams }: { searchParams: Promis
             return (
               <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
                 <td className="num">{fmtDate(r.date)}</td>
-                <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/purchases/${r.id}`}>{r.number}</Link></td>
+                <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/purchases/${r.id}`}>{r.number}</Link>{r.isReturn && <> <Tag tone="bad">Return</Tag></>}</td>
                 <td className="max-w-[280px] truncate">{r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`).join(", ")}</td>
                 <td>{r.party?.name ?? "–"}</td>
                 <td className="num text-right">{fmtMoney(r.amount)}</td>
