@@ -102,8 +102,8 @@ export function TodayList({ kind, active, editor, onClose }: { kind: TodayKind; 
                               <b className="lr-mid">
                                 {l.tag && (
                                   <>
-                                    <span className="tag-day">
-                                      <Icon name="calendar" size={13} stroke={2.2} /> {l.tag}
+                                    <span className={l.tag === "Return" ? "tag-ret" : "tag-day"}>
+                                      <Icon name={l.tag === "Return" ? "ret" : "calendar"} size={13} stroke={2.2} /> {l.tag}
                                     </span>{" "}
                                   </>
                                 )}

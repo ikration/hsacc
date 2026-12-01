@@ -21,10 +21,14 @@ const PREFIX: Record<VoucherType, string> = {
   OPENING_STOCK: "O",
 };
 
-export async function nextNumber(tx: Tx, type: VoucherType) {
-  const last = await tx.voucher.findFirst({ where: { type }, orderBy: { id: "desc" }, select: { number: true } });
+/** Sales returns are numbered SR-0001, purchase returns PR-0001, apart from the sales and purchases. */
+export const RETURN_PREFIX = { SALE: "SR", PURCHASE: "PR" } as const;
+
+export async function nextNumber(tx: Tx, type: VoucherType, isReturn = false) {
+  const prefix = isReturn && (type === "SALE" || type === "PURCHASE") ? RETURN_PREFIX[type] : PREFIX[type];
+  const last = await tx.voucher.findFirst({ where: { type, number: { startsWith: `${prefix}-` } }, orderBy: { id: "desc" }, select: { number: true } });
   const n = last ? parseInt(last.number.split("-")[1], 10) + 1 : 1;
-  return `${PREFIX[type]}-${String(n).padStart(4, "0")}`;
+  return `${prefix}-${String(n).padStart(4, "0")}`;
 }
 
 // ---------- Stock ----------
@@ -407,7 +411,24 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
       note: v.note ? ` · ${v.note}` : "",
     };
     const accts = [...new Set(v.payments.map((p) => p.account.name).concat(v.account && !v.payments.length ? [v.account.name] : []))].join(", ");
-    if (v.type === "SALE" || v.type === "PURCHASE") {
+    if ((v.type === "SALE" || v.type === "PURCHASE") && v.isReturn) {
+      // Returns are saved negative. A sales return is a credit (In: they owe us less) and money refunded
+      // to them a debit (Out); a purchase return is a debit and money the supplier refunded a credit.
+      const sale = v.type === "SALE";
+      const back = amount.neg(), refund = paid.neg();
+      const label = sale ? `Sales return${v.channel === "WHOLESALE" ? " (wholesale)" : ""}` : `Purchase return ${fmtBill(v.billNo)}`.trim();
+      rows.push({ ...base, kind: v.type as LedgerKind, text: label + base.note, out: sale ? ZERO : back, in: sale ? back : ZERO, against: null });
+      if (refund.gt(0))
+        rows.push({
+          ...base,
+          seq: v.id + 0.5,
+          kind: sale ? "PAYMENT" : "RECEIPT",
+          text: `Refund ${sale ? "paid" : "received"} against ${v.number}${accts ? ` · ${accts}` : ""}`,
+          out: sale ? refund : ZERO,
+          in: sale ? ZERO : refund,
+          against: v.number,
+        });
+    } else if (v.type === "SALE" || v.type === "PURCHASE") {
       const sale = v.type === "SALE";
       // The invoice / bill once, on its own line: a sale is a debit (Out), a purchase a credit (In)
       const label = sale ? `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale` : `Purchase ${fmtBill(v.billNo)}`.trim();
@@ -509,6 +530,7 @@ export async function accountBook(accountId: number, from: string, to: string, t
     if (v.type === "RECEIPT") [inAmt, text] = [amt, `Receipt from ${v.party?.name ?? "-"}`];
     else if (v.type === "PAYMENT") [outAmt, text] = [amt, `Payment to ${v.party?.name ?? "-"}`];
     else if (v.type === "EXPENSE") [outAmt, text] = [amt, `Expense: ${v.expenseCategory?.name ?? ""}`];
+    else if (v.type === "PURCHASE" && v.isReturn) [inAmt, text] = [D(v.paidAmount).neg(), `Purchase return refund${v.party ? " from " + v.party.name : ""} (${v.number})`];
     else if (v.type === "PURCHASE") [outAmt, text] = [D(v.paidAmount), `Purchase paid${v.party ? " to " + v.party.name : ""}`];
     else if (v.type === "TRANSFER") {
       if (v.accountId === accountId) [outAmt, text] = [amt, `Transfer to ${v.toAccount?.name}`];
@@ -524,7 +546,10 @@ export async function accountBook(accountId: number, from: string, to: string, t
   }
   for (const p of salePay) {
     const v = p.voucher;
-    rows.push({ date: fromDate(v.date), ref: v.number, href: `/sales/${v.id}`, text: `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale${v.party ? " · " + v.party.name : ""}${v.note ? " · " + v.note : ""}`, inAmt: D(p.amount), outAmt: ZERO });
+    const amt = D(p.amount);
+    // a negative payment is money refunded on a sales return
+    if (amt.lt(0)) rows.push({ date: fromDate(v.date), ref: v.number, href: `/sales/${v.id}`, text: `Refund on sales return${v.party ? " · " + v.party.name : ""}${v.note ? " · " + v.note : ""}`, inAmt: ZERO, outAmt: amt.neg() });
+    else rows.push({ date: fromDate(v.date), ref: v.number, href: `/sales/${v.id}`, text: `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale${v.party ? " · " + v.party.name : ""}${v.note ? " · " + v.note : ""}`, inAmt: amt, outAmt: ZERO });
   }
   for (const t of dayTot) {
     const d = fromDate(t.date);

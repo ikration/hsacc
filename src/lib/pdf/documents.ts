@@ -72,7 +72,7 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
 
   if (v.type === "SALE") {
     const wholesale = v.channel === "WHOLESALE";
-    const pdf = await start(profile, { title: "Sales Invoice", number: v.number, date, cancelled, subtitle: wholesale ? "Wholesale sale" : "Retail sale" });
+    const pdf = await start(profile, { title: v.isReturn ? "Sales Return (Credit Note)" : "Sales Invoice", number: v.number, date, cancelled, subtitle: (wholesale ? "Wholesale sale" : "Retail sale") + (v.isReturn ? " · goods returned; amounts are shown as minus" : "") });
     const received = v.payments.length ? v.payments.map((p) => `${accLabel(p.account)}: ${m(p.amount)}`) : [paid.gt(0) ? m(paid) : "Nothing received at the time of sale"];
     pdf.boxes([
       { title: "Bill to", lines: partyLines(v.party, "Walk-in customer") },
@@ -109,11 +109,11 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     pdf.paragraph("Payment received", received.join("\n"));
     if (v.note) pdf.paragraph("Notes", v.note);
     pdf.signatures(["Customer's signature", `For ${profile.shopName}`]);
-    return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "SalesInvoice", v.number) };
+    return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, v.isReturn ? "SalesReturn" : "SalesInvoice", v.number) };
   }
 
   if (v.type === "PURCHASE") {
-    const pdf = await start(profile, { title: "Purchase Invoice", number: v.number, date, cancelled });
+    const pdf = await start(profile, { title: v.isReturn ? "Purchase Return (Debit Note)" : "Purchase Invoice", number: v.number, date, cancelled, ...(v.isReturn ? { subtitle: "Goods returned to the supplier; amounts are shown as minus" } : {}) });
     pdf.boxes([
       { title: "Supplier", lines: partyLines(v.party, "No supplier recorded") },
       { title: "Purchase details", lines: [`Entry no. ${v.number}`, `Date: ${pdfDate(date)}`, v.billNo ? `Supplier bill no.: ${v.billNo}` : "", cancelled ? `Status: Cancelled${v.cancelReason ? " (" + v.cancelReason + ")" : ""}` : "Status: Active"] },
@@ -136,7 +136,7 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     pdf.summary(sum);
     pdf.paragraph("Amount in words", rupeesInWords(amount));
     if (v.note) pdf.paragraph("Notes", v.note);
-    return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "PurchaseInvoice", v.number) };
+    return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, v.isReturn ? "PurchaseReturn" : "PurchaseInvoice", v.number) };
   }
 
   if (v.type === "RECEIPT" || v.type === "PAYMENT" || v.type === "EXPENSE" || v.type === "TRANSFER") {

@@ -58,6 +58,14 @@ Purchases aren't complete enough to work out profit, so the cost is typed when t
 - Invoices and receipts (PDF and print) never show cost, profit or margin.
 - Data: `SaleValueLine.costEntered` and `VoucherLine.enteredCost` (migration `20261130150000_manual_sale_cost`, additive). Old value lines saved without a margin (cost = sales) are marked Cost pending; old item-wise sales are Cost pending (the stock average cost is still used for stock value, not for profit). Stock, cash, bank, party balances, receipts and payments are unchanged. Calculations: `src/lib/margin.ts` (copied to `mobile/src/margin.ts`), reports: `src/lib/sale-profit.ts`.
 
+## Sales returns and purchase returns
+
+- **App**: Sales → **Sales return**, Purchase → **Purchase return** (a return without a bill: party and items as on a new entry). Or open a sale / purchase and tap **Return items**: party, sale type, items and the prices actually charged (after any discount) are filled in with every item at its full quantity, so a full return is one tap on Save; − / + or typing change the quantity. Refund: **Full refund** (cash / bank, the method used last time) or **Adjust in account** (the default when the bill was on credit).
+- A return is saved as a SALE / PURCHASE with every quantity and amount negative (`Voucher.isReturn`, numbered **SR-0001** / **PR-0001**, `returnOfId` = the bill it came from; migration `20261201160000_returns`, additive). So stock, party balances, cash & bank, day totals, the daily report and every report net it off with no special cases. A refund is a negative payment at the sale / purchase.
+- Nothing more than is left on the bill can be returned (earlier returns are counted). A walk-in return must be refunded in full. Returns can't be edited: the owner cancels it and it is entered again. A bill with active returns can't be cancelled until its returns are.
+- Statements show a sales return as a credit line and its refund as a separate debit line (the other way round for purchases). Cash books show refunds on the side the money moved. App Home: Sales and Purchases are net of returns (shown under them); Money in / out count refunds on their own lines.
+- Portal: returns are tagged in the sales and purchase lists, their pages link to the bill (and the bill lists its returns), PDFs are "Sales Return (Credit Note)" / "Purchase Return (Debit Note)". Saving: `saveReturn` in `src/lib/actions.ts`, what is left: `src/lib/returns.ts`, app API: `/api/mobile/returns`.
+
 ## Daily report
 
 Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.

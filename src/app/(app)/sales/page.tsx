@@ -41,7 +41,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
   const [rows, count, sum, customers, groups, dayTotals, closings] = await Promise.all([
     db.voucher.findMany({
       where,
-      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, note: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 }, valueLines: { select: { narration: true, sales: true, group: { select: { name: true } } }, take: 4 } },
+      select: { id: true, number: true, date: true, channel: true, amount: true, paidAmount: true, status: true, isReturn: true, note: true, party: { select: { name: true } }, lines: { select: { qty: true, product: { select: { name: true } } }, take: 4 }, valueLines: { select: { narration: true, sales: true, group: { select: { name: true } } }, take: 4 } },
       orderBy: [{ date: "desc" }, { id: "desc" }],
       skip: (page - 1) * PAGE,
       take: PAGE,
@@ -130,7 +130,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                         href={`/sales/${r.id}`}
                         off={r.status === "CANCELLED"}
                         title={r.party?.name ?? (r.channel === "WHOLESALE" ? "Wholesale" : "Retail sales")}
-                        sub={`${fmtDate(r.date)} · ${r.number} · ${[...r.valueLines.map((l) => l.group.name), ...r.lines.map((l) => l.product.name)].join(", ")}`}
+                        sub={`${fmtDate(r.date)} · ${r.number}${r.isReturn ? " · Return" : ""} · ${[...r.valueLines.map((l) => l.group.name), ...r.lines.map((l) => l.product.name)].join(", ")}`}
                         amount={fmtMoney(r.amount)}
                         tone="sale"
                         tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : undefined}
@@ -145,7 +145,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                 return (
                   <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
                     <td className="num whitespace-nowrap">{fmtDate(r.date)}</td>
-                    <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/sales/${r.id}`}>{r.number}</Link></td>
+                    <td><Link className="font-medium text-navy underline-offset-2 hover:underline" href={`/sales/${r.id}`}>{r.number}</Link>{r.isReturn && <> <Tag tone="bad">Return</Tag></>}</td>
                     <td>{r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}{dayEndKind(r.note) ? <span className="ml-1 rounded bg-tint px-1.5 py-0.5 text-[11px] font-semibold text-navy">Day total</span> : null}</td>
                     <td>{r.party?.name ?? (dayEndKind(r.note) === "WHOLESALE" ? "All parties" : "Walk-in")}</td>
                     <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>

@@ -3,6 +3,7 @@ import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, t
 import { dateText, money, moneyShort, qtyText } from "./format";
 import { hasDraft, repeatable, startRepeat, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
+import { ReturnForm } from "./ReturnForm";
 import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
 import { PdfActions } from "./pdf";
 import { Empty, Pager, PullScroll, Sheet, Spinner, StatusChip, useDebounced, usePages, useUi } from "./ui";
@@ -14,7 +15,9 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
   const sale = mode === "sale";
   const editor = canEdit(me);
   const path = sale ? "/sales" : "/purchases";
-  const [view, setView] = useState<"list" | "form" | "dayend" | "wdayend">("list");
+  const [view, setView] = useState<"list" | "form" | "dayend" | "wdayend" | "return">("list");
+  // the sale / purchase a return is made from (null: a return without one)
+  const [retOf, setRetOf] = useState<number | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
@@ -86,6 +89,19 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
     setFormKey((k) => k + 1);
     setView("form");
   };
+  const openReturn = (of: number | null) => {
+    setRetOf(of);
+    setOpenId(null);
+    setFormKey((k) => k + 1);
+    setView("return");
+  };
+  const returned = (saved: Saved | null) => {
+    setView("list");
+    if (!saved) return;
+    load();
+    const back = -saved.paid;
+    ui.toast(`Return ${saved.number} saved · ${money(-saved.amount)}${back > 0.001 ? ` · ${money(back)} refunded` : " · adjusted in account"}`, "ok");
+  };
 
   if (view === "wdayend")
     return (
@@ -99,6 +115,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
         }}
       />
     );
+  if (view === "return") return <ReturnForm key={formKey} mode={mode} me={me} active={active} of={retOf} onDone={returned} />;
   if (view === "form") return <VoucherForm key={formKey} mode={mode} me={me} active={active} onDone={done} />;
   if (view === "dayend")
     return (
@@ -127,6 +144,11 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
             <button type="button" className="btn primary big block" onClick={openForm}>
               {!draft && <Icon name="plus" size={22} stroke={2.2} />}
               {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
+            </button>
+          )}
+          {editor && (
+            <button type="button" className="btn ghost big block" style={{ marginTop: 10 }} onClick={() => openReturn(null)}>
+              <Icon name="ret" size={21} /> {sale ? "Sales return" : "Purchase return"}
             </button>
           )}
           {sale && editor && (
@@ -162,7 +184,14 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
             <li key={r.id}>
               <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
                 <div className="lr-top">
-                  {sale && dayEndKind(r.note) ? (
+                  {r.isReturn ? (
+                    <b className="lr-mid">
+                      <span className="tag-ret">
+                        <Icon name="ret" size={13} stroke={2.2} /> Return
+                      </span>{" "}
+                      {r.party ?? (sale ? "Walk-in customer" : "No party")}
+                    </b>
+                  ) : sale && dayEndKind(r.note) ? (
                     <b className="lr-mid">
                       <span className="tag-day">
                         <Icon name="calendar" size={13} stroke={2.2} /> Day total
@@ -172,11 +201,12 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
                   ) : (
                     <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No party")}</b>
                   )}
-                  <b className={sale ? "t-sale" : "t-purchase"}>{money(r.amount)}</b>
+                  <b className={r.isReturn ? "t-out" : sale ? "t-sale" : "t-purchase"}>{r.isReturn ? `− ${money(-r.amount)}` : money(r.amount)}</b>
                 </div>
                 <div className="lr-bot">
                   <span>
                     {r.number} · {dateText(r.date)}
+                    {r.returnOf ? ` · from ${r.returnOf}` : ""}
                     {sale && r.channel ? ` · ${r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}` : ""}
                     {!sale && r.billNo ? ` · Bill ${r.billNo}` : ""}
                   </span>
@@ -188,12 +218,12 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
         </ul>
         <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
       </PullScroll>
-      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} />
+      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} />
     </div>
   );
 }
 
-export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void }) {
+export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onReturn, onOpen }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void; onReturn?: (d: Detail) => void; onOpen?: (id: number) => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -203,7 +233,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { pat
     api<Detail>(`${path}/${id}`).then(setD, (e) => setErr(e.message));
   }, [path, id]);
   return (
-    <Sheet open={!!id} title={d ? `${sale ? "Invoice" : "Purchase"} ${d.number}` : sale ? "Invoice" : "Purchase"} onClose={onClose}>
+    <Sheet open={!!id} title={d ? `${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}` : sale ? "Invoice" : "Purchase"} onClose={onClose}>
       {err && <div className="error-box">{err}</div>}
       {!d && !err && <Spinner />}
       {d && (
@@ -231,6 +261,27 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { pat
                 {d.cost != null ? `${d.lines[0]?.group ? " · " : ""}Cost ${moneyShort(d.cost)}` : ""}
                 {d.dayEndNotes ? ` · ${d.dayEndNotes}` : ""}
               </div>
+            </div>
+          )}
+          {d.isReturn && (
+            <div className="ret-from">
+              <Icon name="ret" size={18} stroke={2.2} />
+              <span>
+                {sale ? "Goods returned by the customer" : "Goods returned to the supplier"}
+                {d.returnOf ? (
+                  <>
+                    {" "}from{" "}
+                    {onOpen ? (
+                      <button type="button" className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => onOpen(d.returnOf!.id)}>
+                        {d.returnOf.number}
+                      </button>
+                    ) : (
+                      <b>{d.returnOf.number}</b>
+                    )}{" "}
+                    of {dateText(d.returnOf.date)}
+                  </>
+                ) : null}
+              </span>
             </div>
           )}
           {!d.dayEnd && (
@@ -286,12 +337,12 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { pat
                     {l.name}
                     <small>
                       {l.group}
-                      {sale && l.cost === null ? " · cost pending" : ""}
+                      {sale && l.cost === null && !d.isReturn ? " · cost pending" : ""}
                     </small>
                   </td>
-                  <td>{l.qty != null ? `${qtyText(l.qty)} ${l.unit}` : ""}</td>
+                  <td>{l.qty != null ? `${qtyText(Math.abs(l.qty))} ${l.unit}` : ""}</td>
                   <td>{l.rate != null ? money(l.rate) : ""}</td>
-                  <td>{money(l.amount)}</td>
+                  <td>{money(Math.abs(l.amount))}</td>
                 </tr>
               ))}
             </tbody>
@@ -311,29 +362,36 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { pat
               </div>
             )}
             <div className="grand">
-              <span>Total</span>
-              <b>{money(d.amount)}</b>
+              <span>{d.isReturn ? "Return total" : "Total"}</span>
+              <b>{money(Math.abs(d.amount))}</b>
             </div>
             <div>
-              <span>{sale ? "Received" : "Paid"}</span>
-              <b>{money(d.paid)}</b>
+              <span>{d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}</span>
+              <b>{money(Math.abs(d.paid))}</b>
             </div>
             {d.payments.map((p, i) => (
               <div key={i} className="sub">
                 <span>{p.account}</span>
-                <span>{money(p.amount)}</span>
+                <span>{money(Math.abs(p.amount))}</span>
               </div>
             ))}
-            <div className={"grand " + (d.outstanding > 0.001 ? "bad" : "")}>
-              <span>{d.dayEndKind === "WHOLESALE" ? "Not received with it" : "Outstanding"}</span>
-              <b>{money(d.outstanding)}</b>
-            </div>
+            {d.isReturn ? (
+              <div className="grand">
+                <span>{sale ? "Taken off what they owe" : "Taken off what we owe"}</span>
+                <b>{money(Math.abs(d.outstanding))}</b>
+              </div>
+            ) : (
+              <div className={"grand " + (d.outstanding > 0.001 ? "bad" : "")}>
+                <span>{d.dayEndKind === "WHOLESALE" ? "Not received with it" : "Outstanding"}</span>
+                <b>{money(d.outstanding)}</b>
+              </div>
+            )}
             <div className="kv">
               <span>Status</span>
               <StatusChip status={d.status} />
             </div>
           </div>
-          {sale && !d.dayEnd && (d.profit != null || d.costPending) && (
+          {sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) && (
             <div className="profit-strip">
               <div className={d.costPending ? "pending" : ""}>
                 <small>Cost</small>
@@ -349,17 +407,42 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat }: { pat
               </div>
             </div>
           )}
-          {sale && !d.dayEnd && d.costPending && (
+          {sale && !d.dayEnd && !d.isReturn && d.costPending && (
             <p className="hint" style={{ marginTop: 8 }}>
               Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
             </p>
+          )}
+          {!!d.returns?.length && (
+            <div className="ret-list">
+              {d.returns.map((r) => (
+                <div key={r.id} className={r.cancelled ? "off" : ""}>
+                  <span>
+                    <Icon name="ret" size={14} stroke={2.2} />{" "}
+                    {onOpen ? (
+                      <button type="button" className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => onOpen(r.id)}>
+                        Return {r.number}
+                      </button>
+                    ) : (
+                      `Return ${r.number}`
+                    )}{" "}
+                    · {dateText(r.date)}
+                  </span>
+                  <b className="t-out">− {money(-r.amount)}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          {onReturn && d.canReturn && (
+            <button type="button" className="btn ghost big block" style={{ marginTop: 12 }} onClick={() => onReturn(d)}>
+              <Icon name="ret" size={20} /> {d.returns?.some((r) => !r.cancelled) ? "Return more items" : "Return items"}
+            </button>
           )}
           {onRepeat && repeatable(d) && (
             <button type="button" className="btn primary big block" style={{ marginTop: 12 }} onClick={() => onRepeat(d)}>
               <Icon name="refresh" size={20} /> {sale ? "Repeat this sale" : "Repeat this purchase"}
             </button>
           )}
-          <PdfActions q={{ doc: "voucher", id: d.id }} title={`${sale ? "Invoice" : "Purchase"} ${d.number}`} />
+          <PdfActions q={{ doc: "voucher", id: d.id }} title={`${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}`} />
           <p className="hint">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
         </div>
       )}

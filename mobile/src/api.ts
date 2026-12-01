@@ -77,7 +77,8 @@ export type Me = { user: User; shopName: string; currency: string; today: string
 export type Item = { id: number; name: string; code: string | null; unit: string; groupId: number; group: string; stock: number; lastRate: number };
 /** balance: net (+ they owe us, - we owe them). receive / pay: To receive and To pay, kept apart (a party can be both). */
 export type Party = { id: number; name: string; phone: string | null; town: string | null; balance: number; receive?: number; pay?: number; type?: "CUSTOMER" | "SUPPLIER" | "BOTH" };
-export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null };
+/** isReturn: a sales / purchase return (portals from 1.0.15): amount and paid are negative. */
+export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null; isReturn?: boolean; returnOf?: string | null };
 export type Detail = {
   id: number;
   number: string;
@@ -106,6 +107,12 @@ export type Detail = {
   /** productId / groupId / stock: item lines from portals with Repeat (1.0.14); missing on value lines */
   lines: { name: string; unit: string; group: string; qty: number | null; rate: number | null; amount: number; cost?: number | null; productId?: number; groupId?: number | null; stock?: number }[];
   payments: { account: string; amount: number }[];
+  /** portals from 1.0.15. A return: amounts and quantities are negative, returnOf is the entry it came from. */
+  isReturn?: boolean;
+  returnOf?: { id: number; number: string; date: string } | null;
+  /** on a sale / purchase: its returns, and whether anything is left to return */
+  returns?: { id: number; number: string; date: string; amount: number; refund: number; cancelled: boolean }[];
+  canReturn?: boolean;
 };
 export type Saved = { id: number; number: string; amount: number; paid: number };
 /** Remarks the portal saves on a day-end retail total; a wholesale one starts with WHOLESALE_DAY_END_NOTE. */

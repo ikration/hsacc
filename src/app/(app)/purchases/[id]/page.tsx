@@ -10,7 +10,7 @@ import { fmtMoney, fmtQty, D } from "@/lib/num";
 import { fmtDateLong, fromDate } from "@/lib/dates";
 
 export default async function PurchaseDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
-  const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { party: true, account: true, lines: { include: { product: true } } } });
+  const v = await db.voucher.findUnique({ where: { id: Number((await params).id) }, include: { party: true, account: true, lines: { include: { product: true } }, returnOf: { select: { id: true, number: true } }, returns: { orderBy: { id: "asc" }, select: { id: true, number: true, amount: true, status: true } } } });
   if (!v || v.type !== "PURCHASE") notFound();
   const user = await getUser();
   const due = D(v.amount).minus(D(v.paidAmount));
@@ -18,11 +18,13 @@ export default async function PurchaseDetail({ params, searchParams }: { params:
     <>
       {(await searchParams).saved && <Notice>Saved {v.number}. Stock{v.partyId ? ", supplier balance" : ""} and cash are updated.</Notice>}
       <PageHead
-        title={`Purchase ${v.number}`}
+        title={`${v.isReturn ? "Purchase return" : "Purchase"} ${v.number}`}
         sub={fmtDateLong(fromDate(v.date))}
-        actions={(<><ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />{v.status === "ACTIVE" && <><LinkButton href="/purchases/new" kind="brand">+ Another</LinkButton><LinkButton href={`/purchases/${v.id}/edit`}>Edit</LinkButton>{user?.role === "OWNER" && <CancelForm id={v.id} />}</>}</>)}
+        actions={(<><ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />{v.status === "ACTIVE" && <>{!v.isReturn && <><LinkButton href="/purchases/new" kind="brand">+ Another</LinkButton><LinkButton href={`/purchases/${v.id}/edit`}>Edit</LinkButton></>}{user?.role === "OWNER" && <CancelForm id={v.id} />}</>}</>)}
       />
       {v.status === "CANCELLED" && <Notice tone="bad">Cancelled: {v.cancelReason}</Notice>}
+      {v.isReturn && <Notice tone="info">Goods returned to the supplier{v.returnOf ? <> from <Link className="font-semibold text-navy" href={`/purchases/${v.returnOf.id}`}>{v.returnOf.number}</Link></> : ""}. Amounts are minus: they went out of stock and off what we owe; a refund is a minus amount paid. To change it, cancel it and enter the return again in the app.</Notice>}
+      {v.returns.length > 0 && <Notice tone="info">Returns from this purchase: {v.returns.map((r, i) => <span key={r.id}>{i ? ", " : ""}<Link className={`font-semibold text-navy ${r.status !== "ACTIVE" ? "line-through" : ""}`} href={`/purchases/${r.id}`}>{r.number}</Link> ({fmtMoney(r.amount)})</span>)}.</Notice>}
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <Card><div className="text-[13px] text-mute">Supplier</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : "–"}</div></Card>
         <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
