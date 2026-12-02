@@ -105,7 +105,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
         {/* ---------- desktop side menu ---------- */}
         <aside className="no-print sticky top-0 hidden h-screen flex-col overflow-y-auto border-r border-line bg-white px-3 py-4 md:flex">
           <Link prefetch={false} href="/" className="mb-5 block px-2">
-            <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-auto w-[150px]" priority />
+            <Image src="/hs-logo.png" alt={shopName} width={634} height={308} className="h-auto w-[150px]" priority />
           </Link>
           <nav className="space-y-4">
             {MENU.map((g, i) => (
@@ -148,7 +148,7 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
               </button>
             )}
             <Link prefetch={false} href="/" aria-label="Home">
-              <Image src="/logo.png" alt={shopName} width={848} height={321} className="h-7 w-auto" priority />
+              <Image src="/hs-logo.png" alt={shopName} width={634} height={308} className="h-7 w-auto" priority />
             </Link>
           </div>
           {!entry && !viewer && (

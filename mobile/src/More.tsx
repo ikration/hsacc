@@ -3,7 +3,7 @@ import { canEdit, ROLE_TEXT, type Me } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
 import { Icon, type IconName } from "./icons";
-import { useUi } from "./ui";
+import { Fold, useUi } from "./ui";
 import { PartyList } from "./Parties";
 import { Reports } from "./Reports";
 
@@ -65,7 +65,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
           </div>
         </div>
 
-        <div className="cap">Entries</div>
+        <div className="cap">Entries &amp; accounts</div>
         <ul className="menu">
           <li>
             <button type="button" onClick={() => go("receipt")}>
@@ -78,6 +78,14 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
             <button type="button" onClick={() => go("payment")}>
               <Icon name="payments" />
               <span className="grow">Payments</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => setParties(true)}>
+              <Icon name="customers" />
+              <span className="grow">Parties</span>
+              <small className="menu-sub">To receive · To pay · Statements</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>
@@ -95,30 +103,20 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
           </li>
         </ul>
 
-        <div className="cap">Accounts</div>
-        <ul className="menu">
-          <li>
-            <button type="button" onClick={() => setParties(true)}>
-              <Icon name="customers" />
-              <span className="grow">Parties</span>
-              <small className="menu-sub">To receive · To pay · Statements</small>
-              <Icon name="chevron" size={16} />
-            </button>
-          </li>
-        </ul>
-
-        <div className="cap">Open portal</div>
-        <ul className="menu">
-          {PORTAL.map((p) => (
-            <li key={p.path}>
-              <a href={API_URL + p.path}>
-                <Icon name={p.icon} />
-                <span className="grow">{p.label}</span>
-                <Icon name="external" size={16} />
-              </a>
-            </li>
-          ))}
-        </ul>
+        {/* pages that open in the web portal: folded, the names are on the header */}
+        <Fold id="more-portal" title="Web portal" tone="bg-brand" icon={<Icon name="external" />} summary={`${PORTAL.length} pages`}>
+          <ul className="menu flat">
+            {PORTAL.map((p) => (
+              <li key={p.path}>
+                <a href={API_URL + p.path}>
+                  <Icon name={p.icon} />
+                  <span className="grow">{p.label}</span>
+                  <Icon name="external" size={16} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Fold>
 
         <div className="cap">Account</div>
         <ul className="menu">

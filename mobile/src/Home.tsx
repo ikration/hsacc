@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, type Me, type Party } from "./api";
 import { dateText, money } from "./format";
 import { Icon, type IconName } from "./icons";
-import { PullScroll, Spinner } from "./ui";
+import { Fold, PullScroll, Spinner } from "./ui";
 import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
 
@@ -93,7 +93,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
     <div className="screen">
       <PullScroll onRefresh={load}>
         <div className="home-head">
-          <img src="logo.png" alt="Husaini Shop" />
+          <img src="hs-logo.png" alt="Husaini Shop" />
           <span className="grow" />
           <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={load}>
             <Icon name="refresh" size={21} />
@@ -138,28 +138,31 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
         {!s && !err && <Spinner />}
         {s && (
           <>
-            <div className="cap">Today</div>
-            <div className="panel figs">
-              <Fig onClick={() => setToday("sales")} label="Sales" value={money(s.sales.total)} tone="t-sale" sub={(s.returns?.sales ?? 0) > 0 ? `Less returns ${money(s.returns!.sales)}` : s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
-              <Fig onClick={() => setToday("purchases")} label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={(s.returns?.purchases ?? 0) > 0 ? `Less returns ${money(s.returns!.purchases)}` : `Expenses ${money(s.expenses)}`} />
-              <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={(s.returns?.refundsIn ?? 0) > 0 ? `Receipts ${money(s.receipts)} · refunds ${money(s.returns!.refundsIn)}` : `Receipts ${money(s.receipts)}`} />
-              <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub={(s.returns?.refundsOut ?? 0) > 0 ? `Incl. refunds ${money(s.returns!.refundsOut)}` : "Payments + expenses"} />
-            </div>
+            {/* Today stays open; the rest opens with a tap and shows its key figure on the closed header */}
+            <Fold id="home-today" defaultOpen title="Today" tone="bg-sale" icon={<Icon name="calendar" />} summary={`Sales ${money(s.sales.total)}`}>
+              <div className="figs">
+                <Fig onClick={() => setToday("sales")} label="Sales" value={money(s.sales.total)} tone="t-sale" sub={(s.returns?.sales ?? 0) > 0 ? `Less returns ${money(s.returns!.sales)}` : s.sales.costedSales === 0 && s.sales.total > 0 ? "Cost pending" : `Profit ${money(s.sales.profit)}${(s.sales.pendingSales ?? 0) > 0 ? " · part pending" : ""}`} />
+                <Fig onClick={() => setToday("purchases")} label="Purchases" value={money(s.purchases)} tone="t-purchase" sub={(s.returns?.purchases ?? 0) > 0 ? `Less returns ${money(s.returns!.purchases)}` : `Expenses ${money(s.expenses)}`} />
+                <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={(s.returns?.refundsIn ?? 0) > 0 ? `Receipts ${money(s.receipts)} · refunds ${money(s.returns!.refundsIn)}` : `Receipts ${money(s.receipts)}`} />
+                <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub={(s.returns?.refundsOut ?? 0) > 0 ? `Incl. refunds ${money(s.returns!.refundsOut)}` : "Payments + expenses"} />
+              </div>
+            </Fold>
 
-            <div className="cap">Right now</div>
-            <div className="panel figs">
-              <Fig label="Cash in hand" value={money(s.cash)} />
-              <Fig label="In bank / UPI" value={money(s.bank)} />
-              <Fig onClick={() => setOwed("receivable")} label="To receive" value={money(s.toReceive)} tone="t-in" />
-              <Fig onClick={() => setOwed("payable")} label="To pay" value={money(s.toPay)} tone="t-out" />
-              <Fig wide label="Stock value (at cost)" value={money(s.stockValue)} />
-            </div>
+            <Fold id="home-balances" title="Balances" tone="bg-in" icon={<Icon name="bank" />} summary={`Cash ${short(s.cash)} · Bank ${short(s.bank)}`}>
+              <div className="figs">
+                <Fig label="Cash in hand" value={money(s.cash)} />
+                <Fig label="In bank / UPI" value={money(s.bank)} />
+                <Fig onClick={() => setOwed("receivable")} label="To receive" value={money(s.toReceive)} tone="t-in" />
+                <Fig onClick={() => setOwed("payable")} label="To pay" value={money(s.toPay)} tone="t-out" />
+                <Fig wide label="Stock value (at cost)" value={money(s.stockValue)} />
+              </div>
+            </Fold>
 
-            <div className="cap">
-              <span>Sales, last 7 days</span>
-              <span>{money(s.week.reduce((a, w) => a + w.sales, 0))}</span>
-            </div>
-            <div className="panel">
+            <Fold id="home-week" title="Last 7 days" tone="bg-purchase" icon={<Icon name="sales" />} summary={`Sales ${short(s.week.reduce((a, w) => a + w.sales, 0))}`}>
+              <div className="cap" style={{ margin: "12px 14px 0" }}>
+                <span>Sales, last 7 days</span>
+                <span>{money(s.week.reduce((a, w) => a + w.sales, 0))}</span>
+              </div>
               <div className="week">
                 {s.week.map((w, i) => {
                   // older portals send only the day total: show it as one retail-coloured bar
@@ -190,34 +193,31 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                   Wholesale {short(s.week.reduce((a, w) => a + (w.wholesale ?? 0), 0))}
                 </span>
               </div>
-            </div>
+            </Fold>
 
             {s.recent.length > 0 && (
-              <>
-                <div className="cap">Latest entries</div>
-                <div className="panel">
-                  {s.recent.map((r) => {
-                    const k = KIND[r.type] ?? KIND.SALE;
-                    return (
-                      <div key={r.id} className={"rrow" + (r.cancelled ? " off" : "")}>
-                        <span className={"rdot " + k.c}>
-                          <Icon name={k.icon} />
-                        </span>
-                        <div>
-                          <b>{r.party ?? r.label}</b>
-                          <small>
-                            {r.party ? `${r.label} · ` : ""}
-                            {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}
-                          </small>
-                        </div>
-                        <span className="amt">{r.amount < 0 ? `− ${money(-r.amount)}` : money(r.amount)}</span>
+              <Fold id="home-recent" title="Latest entries" tone="bg-brand" icon={<Icon name="history" />} summary={`${s.recent.length} ${s.recent.length === 1 ? "entry" : "entries"}`}>
+                {s.recent.map((r) => {
+                  const k = KIND[r.type] ?? KIND.SALE;
+                  return (
+                    <div key={r.id} className={"rrow" + (r.cancelled ? " off" : "")}>
+                      <span className={"rdot " + k.c}>
+                        <Icon name={k.icon} />
+                      </span>
+                      <div>
+                        <b>{r.party ?? r.label}</b>
+                        <small>
+                          {r.party ? `${r.label} · ` : ""}
+                          {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}
+                        </small>
                       </div>
-                    );
-                  })}
-                </div>
-              </>
+                      <span className="amt">{r.amount < 0 ? `− ${money(-r.amount)}` : money(r.amount)}</span>
+                    </div>
+                  );
+                })}
+              </Fold>
             )}
-            <div className="foot-note">Tap a figure to see the entries behind it. Reports, inventory and edits are in More.</div>
+            <div className="foot-note">Tap a section to open it, and a figure to see the entries behind it. Reports, inventory and edits are in More.</div>
           </>
         )}
       </PullScroll>

@@ -5,7 +5,7 @@ import { api, type LedgerKind, type Party, type Statement } from "./api";
 import { dateText, drCr, money, netWords, receivePayText, todayLocal } from "./format";
 import { PERIODS, PERIOD_LABELS, periodRange, periodText, type PeriodPreset } from "./period";
 import { Icon } from "./icons";
-import { Empty, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
+import { Empty, Fold, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -96,7 +96,7 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
           )}
           <div className="pad top">
             <input className="input search" type="search" placeholder="Search party name, mobile or town" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
-            <div className="chips">
+            <div className="chips scroll-x">
               {SHOW.map(([k, l]) => (
                 <button key={k} type="button" className={"chip-btn" + (show === k ? " on" : "")} onClick={() => setShow(k)}>
                   {l}
@@ -283,45 +283,47 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
               </div>
               {onMoney && (
                 <div className="pad dayend-pair" style={{ marginTop: 10 }}>
-                  <button type="button" className="btn big block" onClick={() => money4("RECEIPT")}>
+                  <button type="button" className="btn ghost big block tone-in" onClick={() => money4("RECEIPT")}>
                     <Icon name="arrowIn" size={20} /> Receive money
                   </button>
-                  <button type="button" className="btn big block" onClick={() => money4("PAYMENT")}>
+                  <button type="button" className="btn ghost big block tone-out" onClick={() => money4("PAYMENT")}>
                     <Icon name="arrowOut" size={20} /> Pay money
                   </button>
                 </div>
               )}
 
-              <div className="cap">Statement period</div>
-              <div className="pad period">
-                <div className="chips" role="group" aria-label="Period">
-                  {PERIODS.map((p) => (
-                    <button key={p} type="button" className={"chip-btn" + (preset === p ? " on" : "")} aria-pressed={preset === p} onClick={() => pick(p)}>
-                      {PERIOD_LABELS[p]}
-                    </button>
-                  ))}
-                </div>
-                {preset === "custom" && (
-                  <div className="form-card" style={{ marginBottom: 0 }}>
-                    <div className="period-dates">
-                      <label className="field">
-                        <span>From date</span>
-                        <input className="input" type="date" value={cFrom} max={cTo || undefined} onChange={(e) => setCFrom(e.target.value)} />
-                      </label>
-                      <label className="field">
-                        <span>To date</span>
-                        <input className="input" type="date" value={cTo} min={cFrom || undefined} onChange={(e) => setCTo(e.target.value)} />
-                      </label>
-                    </div>
-                    <button type="button" className="btn primary block" style={{ margin: "12px 0" }} onClick={applyCustom}>
-                      Apply filter
-                    </button>
+              {/* the period is chosen in a fold: its header shows the period in use */}
+              <Fold title="Statement period" tone="bg-brand" icon={<Icon name="calendar" />} summary={PERIOD_LABELS[preset]}>
+                <div className="pad-in period">
+                  <div className="chips" role="group" aria-label="Period">
+                    {PERIODS.map((p) => (
+                      <button key={p} type="button" className={"chip-btn" + (preset === p ? " on" : "")} aria-pressed={preset === p} onClick={() => pick(p)}>
+                        {PERIOD_LABELS[p]}
+                      </button>
+                    ))}
                   </div>
-                )}
-                <div className="period-note" aria-live="polite">
-                  Period: {ptext}
-                  {loading ? " · loading…" : ""}
+                  {preset === "custom" && (
+                    <div className="form-card" style={{ marginBottom: 0 }}>
+                      <div className="period-dates">
+                        <label className="field">
+                          <span>From date</span>
+                          <input className="input" type="date" value={cFrom} max={cTo || undefined} onChange={(e) => setCFrom(e.target.value)} />
+                        </label>
+                        <label className="field">
+                          <span>To date</span>
+                          <input className="input" type="date" value={cTo} min={cFrom || undefined} onChange={(e) => setCTo(e.target.value)} />
+                        </label>
+                      </div>
+                      <button type="button" className="btn primary block" style={{ margin: "12px 0" }} onClick={applyCustom}>
+                        Apply filter
+                      </button>
+                    </div>
+                  )}
                 </div>
+              </Fold>
+              <div className="period-note" aria-live="polite" style={{ margin: "8px 16px 0" }}>
+                Period: {ptext}
+                {loading ? " · loading…" : ""}
               </div>
 
               <div className="panel figs" style={{ marginTop: 10 }}>
@@ -344,10 +346,10 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
               </div>
 
               <div className="pad" style={{ marginTop: 10 }}>
-                <PdfActions q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
+                <PdfActions compact q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
               </div>
               <div className="pad top">
-                <div className="chips" role="group" aria-label="Type">
+                <div className="chips scroll-x" role="group" aria-label="Type">
                   {KINDS.map(([k, l]) => (
                     <button key={k} type="button" className={"chip-btn" + (kind === k ? " on" : "")} aria-pressed={kind === k} onClick={() => setKind(k)}>
                       {l}
@@ -355,15 +357,17 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
                   ))}
                 </div>
               </div>
-              <div className="legend pad">
-                <span>
-                  <b className="t-out">Out · Dr</b> goods sold to them or money paid to them
-                </span>
-                <span>
-                  <b className="t-in">In · Cr</b> money received from them or goods bought from them
-                </span>
-                <span>Balance Dr = they owe us (to receive) · Cr = we owe them (to pay)</span>
-              </div>
+              <Fold id="party-drcr-key" title="What Out · Dr and In · Cr mean" tone="bg-brand" icon={<Icon name="note" />}>
+                <div className="legend pad-in">
+                  <span>
+                    <b className="t-out">Out · Dr</b> goods sold to them or money paid to them
+                  </span>
+                  <span>
+                    <b className="t-in">In · Cr</b> money received from them or goods bought from them
+                  </span>
+                  <span>Balance Dr = they owe us (to receive) · Cr = we owe them (to pay)</span>
+                </div>
+              </Fold>
               <div className="cap">
                 <span>Entries</span>
                 <span>Newest first</span>

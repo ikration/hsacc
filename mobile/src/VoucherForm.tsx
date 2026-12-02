@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Detail, type Me, type Party, type Saved } from "./api";
-import { cleanNum, money, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
+import { cleanNum, money, moneyShort, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
 import { ItemSheet, type Line } from "./ItemSheet";
 import { PartyPicker } from "./PartyPicker";
 import { AccountChips } from "./AccountChips";
-import { NumInput, useBack, useUi } from "./ui";
+import { Fold, NumInput, useBack, useUi } from "./ui";
 import { Icon } from "./icons";
 import { CostTag, ProfitSummary } from "./CostMargin";
 import { costInputFrom, lineCost, saleTotals } from "./margin";
@@ -195,7 +195,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
           {sale ? (
             <div className="field">
               <span>Sale type</span>
-              <div className="seg">
+              <div className="seg fit">
                 {(["RETAIL", "WHOLESALE"] as const).map((c) => (
                   <button type="button" key={c} className={d.channel === c ? "on" : ""} onClick={() => set({ channel: c })}>
                     {c === "RETAIL" ? "Retail" : "Wholesale"}
@@ -310,8 +310,21 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             <b>{money(outstanding)}</b>
           </div>
         </div>
-        {totals && <ProfitSummary t={totals} />}
-        <div className="form-card" style={{ marginTop: 16 }}>
+        {totals && totals.totalSales > 0 && (
+          <Fold id="sale-form-profit" title="Profit" tone="bg-in" icon={<Icon name="sales" />} summary={totals.costedLines ? `${moneyShort(totals.profit)}${totals.marginPct != null ? ` · ${totals.marginPct}%` : ""}${totals.complete ? "" : " · part pending"}` : "Cost pending"}>
+            <ProfitSummary t={totals} />
+          </Fold>
+        )}
+        {/* optional details: one tap away, their values show on the closed header */}
+        <Fold
+          id={"form-extra-" + mode}
+          title={sale ? "Mobile & remarks" : "Remarks"}
+          tone="bg-brand"
+          icon={<Icon name="note" />}
+          summary={[sale ? d.mobile.trim() : "", d.note.trim()].filter(Boolean).join(" · ") || "Optional"}
+          open={/mobile|remark/i.test(error)}
+        >
+        <div className="pad-in">
         {sale && (
           <label className="field">
             <span>Customer mobile (optional)</span>
@@ -322,8 +335,9 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
           <span>Remarks (optional)</span>
           <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
         </label>
-
         </div>
+        </Fold>
+        <div style={{ height: 14 }} />
         {error && (
           <div className="error-box" role="alert">
             {error}

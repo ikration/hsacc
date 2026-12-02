@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Husaini Shop",
   description: "Shop accounts and stock",
-  icons: { icon: "/logo.png" },
+  applicationName: "Husaini Shop",
   manifest: "/manifest.webmanifest",
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#09467d" };

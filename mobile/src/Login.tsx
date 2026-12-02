@@ -30,7 +30,10 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
 
   return (
     <div className="login">
-      <img className="login-logo" src="logo.png" alt="Husaini Shop" />
+      <div className="login-brand">
+        <img className="login-logo" src="hs-logo.png" alt="Husaini Shop" />
+        <p>Shop accounts, sales and stock</p>
+      </div>
       <form className="login-card" onSubmit={submit} noValidate>
         <h1>Log in</h1>
         <label className="field">
