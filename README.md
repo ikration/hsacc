@@ -26,6 +26,8 @@ Built with Next.js 15 (App Router, TypeScript), PostgreSQL + Prisma, server-side
 - One design system across the portal and the app: one brand colour (navy, from the logo); blue for sales, purple for purchases, green for money in, orange for money out; light surfaces with hairline dividers; simple line icons (`src/components/icons.tsx`).
 - Phone: a bottom bar with Home, Sales, Purchase, Payments and More, and a New button at the top for any entry. Desktop: a side menu grouped into Daily entries, Accounts, Business and Owner.
 - Entry forms add and edit items in a popup (`src/components/sheet.tsx`), list them as clean rows, and keep the total and Save at the bottom of the screen.
+- Branding: the browser tab, bookmarks and home-screen icon use the HS mark (`src/app/favicon.ico`, `src/app/icon.png`, `src/app/apple-icon.png`, `public/icons/`). Screens use `hs-logo.png`, the logo cropped on a transparent background, so it sits on any background without a white box. `logo.png` (white background) is kept for PDFs and printing.
+- App screens show the main figures and actions first; the rest is in sections that open with a tap (`Fold` in `mobile/src/ui.tsx`). A closed section shows its key figure on its header, and the app remembers which sections were left open. Home: Today (open), Balances, Last 7 days, Latest entries. Sales / Purchase: New sale first, then day-end totals and returns in one row. Payments: date, reference and purpose in one section (date is today unless changed); this month's PDF in its own section. Sale details: payment split and cost / profit in one section. Party statement: period choice and the Dr / Cr key in sections. More: the web portal pages in one section.
 
 ## Sales
 

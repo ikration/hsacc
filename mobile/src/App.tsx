@@ -114,7 +114,7 @@ export default function App() {
   if (state === "boot")
     return (
       <div className="boot">
-        <img src="logo.png" alt="Husaini Shop" />
+        <img src="hs-logo.png" alt="Husaini Shop" />
         <Spinner />
       </div>
     );
@@ -122,7 +122,7 @@ export default function App() {
   if (state === "offline" || !me)
     return (
       <div className="boot">
-        <img src="logo.png" alt="Husaini Shop" />
+        <img src="hs-logo.png" alt="Husaini Shop" />
         <div className="error-box">{offlineMsg || "Could not connect."}</div>
         <button type="button" className="btn primary big" onClick={start}>
           Try again

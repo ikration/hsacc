@@ -276,3 +276,49 @@ export function Pager({ pg, more, loadMore, loading }: { pg: { page: number; pag
     </nav>
   );
 }
+
+// ---------- Fold: a section that opens and closes (secondary details stay one tap away) ----------
+const foldKey = (id: string) => "hs_fold_" + id;
+function readFold(id: string, fallback: boolean) {
+  try {
+    const v = localStorage.getItem(foldKey(id));
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
+  }
+}
+/**
+ * A titled card whose body opens with a tap. `summary` is shown on the closed header so the key figure
+ * is still visible. With `id`, the open/closed choice is remembered on this phone.
+ * `plain`: a header row inside another card or form, without its own card.
+ */
+export function Fold({ id, title, summary, icon, tone = "", defaultOpen = false, plain = false, open: forced, children }: { id?: string; title: ReactNode; summary?: ReactNode; icon?: ReactNode; tone?: string; defaultOpen?: boolean; plain?: boolean; open?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(() => (id ? readFold(id, defaultOpen) : defaultOpen));
+  // something inside needs attention (e.g. an error on a hidden field): open it
+  useEffect(() => {
+    if (forced) setOpen(true);
+  }, [forced]);
+  const toggle = () => {
+    const v = !open;
+    setOpen(v);
+    if (id)
+      try {
+        localStorage.setItem(foldKey(id), v ? "1" : "0");
+      } catch {
+        /* private storage off: it just isn't remembered */
+      }
+  };
+  return (
+    <div className={"fold" + (plain ? " plain" : "") + (open ? " open" : "")}>
+      <button type="button" className="fold-head" aria-expanded={open} onClick={toggle}>
+        {icon && <span className={"fold-i " + tone}>{icon}</span>}
+        <span className="fold-t">{title}</span>
+        {summary != null && summary !== "" && <span className="fold-s">{summary}</span>}
+        <span className="fold-c">
+          <Icon name="chevron" size={16} />
+        </span>
+      </button>
+      {open && <div className="fold-body">{children}</div>}
+    </div>
+  );
+}

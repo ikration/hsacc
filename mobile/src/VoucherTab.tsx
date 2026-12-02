@@ -6,7 +6,7 @@ import { DayEndForm } from "./DayEndForm";
 import { ReturnForm } from "./ReturnForm";
 import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
 import { PdfActions } from "./pdf";
-import { Empty, Pager, PullScroll, Sheet, Spinner, StatusChip, useDebounced, usePages, useUi } from "./ui";
+import { Empty, Fold, Pager, PullScroll, Sheet, Spinner, StatusChip, useDebounced, usePages, useUi } from "./ui";
 import { Icon } from "./icons";
 
 /** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
@@ -146,20 +146,33 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
               {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
             </button>
           )}
+          {/* the less frequent entries: one compact row under the main button */}
           {editor && (
-            <button type="button" className="btn ghost big block" style={{ marginTop: 10 }} onClick={() => openReturn(null)}>
-              <Icon name="ret" size={21} /> {sale ? "Sales return" : "Purchase return"}
-            </button>
-          )}
-          {sale && editor && (
-            <div className="dayend-pair">
-              <button type="button" className="btn big block dayend" onClick={() => setView("dayend")}>
-                <Icon name="calendar" size={21} /> Retail day-end
-                <small>Day's counter sales</small>
-              </button>
-              <button type="button" className="btn big block dayend" onClick={() => setView("wdayend")}>
-                <Icon name="calendar" size={21} /> Wholesale day-end
-                <small>Day's wholesale sales</small>
+            <div className={"sub-actions" + (sale ? "" : " two")}>
+              {sale && (
+                <button type="button" className="sub-action" onClick={() => setView("dayend")}>
+                  <span className="dot bg-sale">
+                    <Icon name="calendar" size={18} />
+                  </span>
+                  <b>Retail day‑end</b>
+                  <small>Counter total</small>
+                </button>
+              )}
+              {sale && (
+                <button type="button" className="sub-action" onClick={() => setView("wdayend")}>
+                  <span className="dot bg-sale">
+                    <Icon name="calendar" size={18} />
+                  </span>
+                  <b>Wholesale day‑end</b>
+                  <small>All parties</small>
+                </button>
+              )}
+              <button type="button" className="sub-action" onClick={() => openReturn(null)}>
+                <span className="dot bg-out">
+                  <Icon name="ret" size={18} />
+                </span>
+                <b>{sale ? "Sales return" : "Purchase return"}</b>
+                <small>{sale ? "From customer" : "Goods back to supplier"}</small>
               </button>
             </div>
           )}
@@ -369,12 +382,6 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
               <span>{d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}</span>
               <b>{money(Math.abs(d.paid))}</b>
             </div>
-            {d.payments.map((p, i) => (
-              <div key={i} className="sub">
-                <span>{p.account}</span>
-                <span>{money(Math.abs(p.amount))}</span>
-              </div>
-            ))}
             {d.isReturn ? (
               <div className="grand">
                 <span>{sale ? "Taken off what they owe" : "Taken off what we owe"}</span>
@@ -391,26 +398,46 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
               <StatusChip status={d.status} />
             </div>
           </div>
-          {sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) && (
-            <div className="profit-strip">
-              <div className={d.costPending ? "pending" : ""}>
-                <small>Cost</small>
-                <b>{d.cost != null ? moneyShort(d.cost) : "Pending"}</b>
+          {(d.payments.length > 0 || (sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending))) && (
+            <Fold
+              plain
+              id="sale-detail-more"
+              title={d.payments.length > 0 && sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) ? "Payment split & profit" : d.payments.length > 0 ? "Payment split" : "Cost & profit"}
+              summary={sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) ? (d.profit != null ? `Profit ${moneyShort(d.profit)}` : "Cost pending") : d.payments.length === 1 ? d.payments[0].account : `${d.payments.length} accounts`}
+            >
+              {d.payments.length > 0 && (
+                <div className="summary" style={{ marginTop: 0 }}>
+                  {d.payments.map((p, i) => (
+                    <div key={i} className="sub">
+                      <span>{p.account}</span>
+                      <span>{money(Math.abs(p.amount))}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            {sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) && (
+              <div className="profit-strip">
+                <div className={d.costPending ? "pending" : ""}>
+                  <small>Cost</small>
+                  <b>{d.cost != null ? moneyShort(d.cost) : "Pending"}</b>
+                </div>
+                <div>
+                  <small>Profit</small>
+                  <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.profit != null ? moneyShort(d.profit) : "—"}</b>
+                </div>
+                <div>
+                  <small>Margin</small>
+                  <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
+                </div>
               </div>
-              <div>
-                <small>Profit</small>
-                <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.profit != null ? moneyShort(d.profit) : "—"}</b>
-              </div>
-              <div>
-                <small>Margin</small>
-                <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
-              </div>
-            </div>
-          )}
-          {sale && !d.dayEnd && !d.isReturn && d.costPending && (
-            <p className="hint" style={{ marginTop: 8 }}>
-              Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
-            </p>
+            )}
+            {sale && !d.dayEnd && !d.isReturn && d.costPending && (
+              <p className="hint" style={{ marginTop: 8 }}>
+                Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
+              </p>
+            )}
+              <div style={{ height: 12 }} />
+            </Fold>
           )}
           {!!d.returns?.length && (
             <div className="ret-list">
@@ -442,7 +469,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
               <Icon name="refresh" size={20} /> {sale ? "Repeat this sale" : "Repeat this purchase"}
             </button>
           )}
-          <PdfActions q={{ doc: "voucher", id: d.id }} title={`${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}`} />
+          <PdfActions compact q={{ doc: "voucher", id: d.id }} title={`${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}`} />
           <p className="hint">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
         </div>
       )}

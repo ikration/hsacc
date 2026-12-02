@@ -4,7 +4,7 @@ import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal } fro
 import { AccountChips } from "./AccountChips";
 import { lastAccount, rememberAccount } from "./remember";
 import { PartyPicker } from "./PartyPicker";
-import { Empty, Pager, PullScroll, Sheet, Spinner, StatusChip, usePages, useUi } from "./ui";
+import { Empty, Fold, Pager, PullScroll, Sheet, Spinner, StatusChip, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 import { Icon } from "./icons";
 
@@ -188,20 +188,23 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
             <span>{rec ? "Received in" : "Paid from"}</span>
             <AccountChips accounts={me.accounts} value={accountId} onChange={setAccountId} />
           </div>
-          <div className="row2">
+          {/* date (today unless changed), reference and purpose: one tap away */}
+          <Fold plain id={"money-extra-" + kind} title="Date, reference & purpose" summary={[date === todayLocal() ? "Today" : dateText(date), reference.trim(), note.trim()].filter(Boolean).join(" · ")} open={/date/i.test(error)}>
+            <div className="row2">
+              <label className="field">
+                <span>Date</span>
+                <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>Reference</span>
+                <input className="input" placeholder="UPI / cheque" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
+              </label>
+            </div>
             <label className="field">
-              <span>Date</span>
-              <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <span>Purpose (optional)</span>
+              <input className="input" placeholder={rec ? "e.g. Old balance" : "e.g. Advance, Khaad bill"} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
-            <label className="field">
-              <span>Reference</span>
-              <input className="input" placeholder="UPI / cheque" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
-            </label>
-          </div>
-          <label className="field">
-            <span>Purpose (optional)</span>
-            <input className="input" placeholder={rec ? "e.g. Old balance" : "e.g. Advance, Khaad bill"} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
+          </Fold>
         </div>
         {error && (
           <div className="error-box" role="alert">
@@ -216,10 +219,13 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
       <div className="section-head pad">
         <h2>Recent {rec ? "receipts" : "payments"}</h2>
       </div>
-      <div className="pad">
-        <PdfActions compact q={{ doc: "money", dir: rec ? "in" : "out", from: todayLocal().slice(0, 8) + "01", to: todayLocal() }} title={`${rec ? "Receipts" : "Payments"} this month`} />
-        <div className="hint" style={{ marginTop: 4 }}>PDF of this month&apos;s {rec ? "receipts" : "payments"}. Tap an entry for its voucher PDF.</div>
-      </div>
+      <Fold id={"money-pdf-" + kind} title="This month's PDF" tone={rec ? "bg-in" : "bg-out"} icon={<Icon name="reports" />}>
+        <div className="pad-in">
+          <PdfActions compact q={{ doc: "money", dir: rec ? "in" : "out", from: todayLocal().slice(0, 8) + "01", to: todayLocal() }} title={`${rec ? "Receipts" : "Payments"} this month`} />
+          <div className="hint" style={{ marginTop: 6 }}>PDF of this month&apos;s {rec ? "receipts" : "payments"}. Tap an entry for its voucher PDF.</div>
+        </div>
+      </Fold>
+      <div style={{ height: 10 }} />
       {listErr && (
         <div className="pad">
           <div className="error-box">

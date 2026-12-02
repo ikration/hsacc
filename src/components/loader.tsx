@@ -12,7 +12,7 @@ export function BrandLoader({ full = false, skeleton = false }: { full?: boolean
     <div role="status" aria-live="polite" className={full ? "flex min-h-dvh flex-col items-center justify-center bg-bg px-6" : "py-6"}>
       <div className="flex flex-col items-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="Husaini Shop" width={180} height={68} className="hs-pulse h-auto w-[180px]" />
+        <img src="/hs-logo.png" alt="Husaini Shop" width={180} height={87} className="hs-pulse h-auto w-[180px]" />
         <div className="mt-4 h-1 w-28 overflow-hidden rounded-full bg-line">
           <div className="hs-bar h-full w-1/3 rounded-full bg-brand" />
         </div>
