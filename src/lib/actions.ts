@@ -1276,3 +1276,47 @@ export async function saveShopLogo(_: FormState, fd: FormData): Promise<FormStat
   }
   return { ok: "Logo saved. New PDFs will use it." };
 }
+
+/**
+ * Settings → Payment details on sales invoices: bank details and the payment QR, each shown or
+ * hidden on its own. Values are saved exactly as typed (only surrounding spaces are removed).
+ */
+export async function savePaymentDetails(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const { PAYMENT_FIELDS, BANK_SHOW_KEY, PAYQR_SHOW_KEY, PAYQR_KEY, LOGO_MAX_BYTES, imageType } = await import("./pdf/profile");
+    if (fd.get("op") === "reset-qr") {
+      await db.$transaction(async (tx) => {
+        await tx.setting.deleteMany({ where: { key: PAYQR_KEY } });
+        await audit(tx, user, "settings", 0, "edit", "Payment QR set back to the shop's PhonePe QR");
+      });
+      return { ok: "Payment QR set back to the shop's PhonePe QR." };
+    }
+    const values: Record<string, string> = {};
+    for (const [k, f] of Object.entries(PAYMENT_FIELDS)) {
+      const v = String(fd.get(k) ?? "").trim();
+      if (v.length > f.max) throw new Error(`${f.label}: keep it under ${f.max} characters.`);
+      values[k] = v;
+    }
+    values[BANK_SHOW_KEY] = fd.get("bankShow") === "on" ? "1" : "0";
+    values[PAYQR_SHOW_KEY] = fd.get("qrShow") === "on" ? "1" : "0";
+    const file = fd.get("qr");
+    let kb = 0;
+    if (file instanceof File && file.size > 0) {
+      if (file.size > LOGO_MAX_BYTES) throw new Error("The QR image must be 1 MB or smaller.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const type = imageType(bytes);
+      if (!type) throw new Error("The QR image must be a PNG or JPG.");
+      values[PAYQR_KEY] = `data:image/${type === "png" ? "png" : "jpeg"};base64,${Buffer.from(bytes).toString("base64")}`;
+      kb = Math.round(file.size / 1024);
+    }
+    await db.$transaction(async (tx) => {
+      for (const [key, value] of Object.entries(values)) await tx.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+      const logged = Object.fromEntries(Object.entries(values).filter(([k]) => k !== PAYQR_KEY));
+      await audit(tx, user, "settings", 0, "edit", `Payment details updated${kb ? ` (new QR image, ${kb} KB)` : ""}`, undefined, logged);
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { ok: "Payment details saved. New sales invoice PDFs will use them." };
+}

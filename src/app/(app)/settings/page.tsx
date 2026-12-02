@@ -5,14 +5,14 @@ import { getUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { PageHead, Card } from "@/components/ui";
 import { ShopForm, AccountForm, CategoryForm, UserForm } from "@/components/settings-forms";
-import { ShopProfileForm, ShopLogoForm } from "@/components/shop-profile-form";
-import { getProfileText, getLogoDataUrl } from "@/lib/pdf/profile";
+import { ShopProfileForm, ShopLogoForm, PaymentDetailsForm } from "@/components/shop-profile-form";
+import { getProfileText, getLogoDataUrl, getPaymentSettings } from "@/lib/pdf/profile";
 import { D } from "@/lib/num";
 
 export default async function Settings() {
   const me = await getUser();
   if (me?.role !== "OWNER") redirect("/");
-  const [s, accounts, cats, users, profile, logo] = await Promise.all([getSettings(), db.account.findMany({ orderBy: { id: "asc" } }), db.expenseCategory.findMany({ orderBy: { name: "asc" } }), db.user.findMany({ orderBy: { id: "asc" } }), getProfileText(), getLogoDataUrl()]);
+  const [s, accounts, cats, users, profile, logo, pay] = await Promise.all([getSettings(), db.account.findMany({ orderBy: { id: "asc" } }), db.expenseCategory.findMany({ orderBy: { name: "asc" } }), db.user.findMany({ orderBy: { id: "asc" } }), getProfileText(), getLogoDataUrl(), getPaymentSettings()]);
   return (
     <>
       <PageHead title="Settings" />
@@ -23,6 +23,11 @@ export default async function Settings() {
           <ShopProfileForm p={profile} />
           <h3 className="mt-5 mb-2 font-semibold">Shop logo</h3>
           <ShopLogoForm logo={logo} />
+        </Card>
+        <Card>
+          <h2 className="mb-1 font-semibold">Payment Details (bank details &amp; payment QR)</h2>
+          <p className="mb-3 text-sm text-mute">Printed in a &ldquo;Payment details&rdquo; section near the bottom of every sales invoice PDF. Switch the bank details and the QR on or off separately.</p>
+          <PaymentDetailsForm p={{ bankHolder: pay.bankHolder, bankAccount: pay.bankAccount, bankName: pay.bankName, bankIfsc: pay.bankIfsc, payQrName: pay.payQrName, bankShow: pay.bankShow, qrShow: pay.qrShow, customQr: !!pay.qrImage }} />
         </Card>
         <Card><h2 className="mb-3 font-semibold">Shop</h2><ShopForm s={s} /></Card>
         <Card>

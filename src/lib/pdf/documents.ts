@@ -107,6 +107,8 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     pdf.summary(sum);
     pdf.paragraph("Amount in words", rupeesInWords(amount));
     pdf.paragraph("Payment received", received.join("\n"));
+    // bank details and payment QR from Settings (customer-facing sales invoices, not credit notes)
+    if (!v.isReturn) await pdf.paymentDetails();
     if (v.note) pdf.paragraph("Notes", v.note);
     pdf.signatures(["Customer's signature", `For ${profile.shopName}`]);
     return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, v.isReturn ? "SalesReturn" : "SalesInvoice", v.number) };

@@ -428,6 +428,85 @@ export class BrandedPdf {
   }
 
   /**
+   * "Payment details" section for sales invoices: bank details and the payment QR from Settings,
+   * side by side when the page is wide enough, one under the other otherwise. Kept whole on one
+   * page (moves to the next page rather than running into the footer). Draws nothing when both
+   * are switched off.
+   */
+  async paymentDetails() {
+    const { bank, qr } = this.profile.payment;
+    let img: PDFImage | null = null;
+    if (qr) {
+      try {
+        img = qr.type === "png" ? await this.doc.embedPng(qr.bytes) : await this.doc.embedJpg(qr.bytes);
+      } catch {
+        img = null; // a damaged upload must never stop the PDF
+      }
+    }
+    if (!bank && !img) return;
+
+    const pad = 10, gap = 14, titleH = 20, subH = 16;
+    // QR: about 36 mm square, never stretched (scaled to fit, aspect kept)
+    const qrBox = 102;
+    const qrW = 170;
+    const sideBySide = !!bank && !!img && this.cw - 2 * pad - gap - qrW >= 220;
+
+    // bank details: label / value rows; values wrap and are printed exactly as saved
+    const bankRows = bank ? ([["Account holder name", bank.holder], ["Account number", bank.account], ["Bank name", bank.bank], ["IFSC code", bank.ifsc]] as const).filter(([, v]) => v.trim()) : [];
+    const bankW = sideBySide ? this.cw - 2 * pad - gap - qrW : this.cw - 2 * pad;
+    const labelW = 118;
+    const bankLines = bankRows.map(([k, v]) => ({ k, lines: wrapText(this.b, v.trim(), 9.5, bankW - labelW) }));
+    const bankH = bank ? subH + bankLines.reduce((a, r) => a + r.lines.length * 12 + 4, 0) : 0;
+
+    let qrH = 0, iw = 0, ih = 0;
+    const name = qr && img ? wrapText(this.b, qr.name.trim(), 8.5, qrW - 8).slice(0, 2) : [];
+    if (img) {
+      const s = Math.min(qrBox / img.width, qrBox / img.height);
+      iw = img.width * s;
+      ih = img.height * s;
+      qrH = subH + ih + 6 + name.length * 10.5 + 11;
+    }
+    const bodyH = sideBySide ? Math.max(bankH, qrH) : bankH + (bank && img ? 10 : 0) + qrH;
+    const h = titleH + pad + bodyH + pad;
+    this.ensure(h + 6);
+    const top = this.y, x0 = MARGIN;
+
+    this.page.drawRectangle({ x: x0, y: top - h, width: this.cw, height: h, borderColor: LINE, borderWidth: 0.8 });
+    this.page.drawRectangle({ x: x0, y: top - titleH, width: this.cw, height: titleH, color: TINT });
+    this.text("PAYMENT DETAILS", x0 + pad, top - 13.5, 8.5, { bold: true, color: NAVY });
+
+    const bodyTop = top - titleH - pad;
+    const sub = (s: string, x: number, y: number, w: number, center = false) => {
+      this.text(s, x, y - 9, 8, { bold: true, color: NAVY, center: center ? x + w / 2 : undefined });
+      this.page.drawLine({ start: { x, y: y - 13 }, end: { x: x + w, y: y - 13 }, thickness: 0.5, color: LINE });
+    };
+
+    if (bank) {
+      const bx = x0 + pad;
+      sub("Bank details", bx, bodyTop, bankW);
+      let y = bodyTop - subH;
+      for (const r of bankLines) {
+        this.text(r.k, bx, y - 10, 8.5, { color: MUTE });
+        r.lines.forEach((line, i) => this.text(line, bx + labelW, y - 10 - i * 12, 9.5, { bold: true }));
+        y -= r.lines.length * 12 + 4;
+      }
+    }
+    if (img) {
+      const qx = sideBySide ? x0 + this.cw - pad - qrW : x0 + pad;
+      const qw = sideBySide ? qrW : this.cw - 2 * pad;
+      const qTop = sideBySide || !bank ? bodyTop : bodyTop - bankH - 10;
+      if (sideBySide) this.page.drawLine({ start: { x: qx - gap / 2, y: bodyTop }, end: { x: qx - gap / 2, y: bodyTop - bodyH }, thickness: 0.5, color: LINE });
+      sub("Scan to Pay", qx, qTop, qw, true);
+      const cx = qx + qw / 2;
+      const iy = qTop - subH - ih;
+      this.page.drawImage(img, { x: cx - iw / 2, y: iy, width: iw, height: ih });
+      name.forEach((line, i) => this.text(line, 0, iy - 11 - i * 10.5, 8.5, { bold: true, center: cx }));
+      this.text("Scan to Pay with any UPI app", 0, iy - 11 - name.length * 10.5, 7.5, { color: MUTE, center: cx });
+    }
+    this.y = top - h - 12;
+  }
+
+  /**
    * Simple grouped bar chart (e.g. retail vs wholesale per month), oldest group on the left.
    * Values are plain numbers; labels go under each group, a legend on top.
    */
