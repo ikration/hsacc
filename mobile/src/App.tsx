@@ -156,7 +156,9 @@ export default function App() {
               if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
               setTab(t.id);
             }}>
-            <Icon name={t.icon} size={24} stroke={tab === t.id ? 2.2 : 1.8} />
+            <span className="nav-i">
+              <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
+            </span>
             <span>{t.label}</span>
           </button>
         ))}

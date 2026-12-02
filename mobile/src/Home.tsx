@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, type Me, type Party } from "./api";
-import { dateText, money } from "./format";
+import { dateText, money, nice } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Fold, PullScroll, Spinner } from "./ui";
 import { TodayList, type TodayKind } from "./TodayList";
@@ -205,7 +205,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                         <Icon name={k.icon} />
                       </span>
                       <div>
-                        <b>{r.party ?? r.label}</b>
+                        <b>{nice(r.party) || r.label}</b>
                         <small>
                           {r.party ? `${r.label} · ` : ""}
                           {r.number} · {dateText(r.date).replace(/ \d{4}$/, "")}

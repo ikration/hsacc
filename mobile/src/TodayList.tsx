@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { dateText, money } from "./format";
+import { dateText, money, nice } from "./format";
 import { Icon } from "./icons";
 import { Empty, Pager, PullScroll, Spinner, useBack, usePages } from "./ui";
 import { DetailSheet } from "./VoucherTab";
@@ -107,7 +107,7 @@ export function TodayList({ kind, active, editor, onClose }: { kind: TodayKind; 
                                     </span>{" "}
                                   </>
                                 )}
-                                {l.title}
+                                {nice(l.title)}
                               </b>
                               <b className={TONE[kind]}>{money(l.amount)}</b>
                             </div>

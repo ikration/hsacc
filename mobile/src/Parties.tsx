@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { api, type LedgerKind, type Party, type Statement } from "./api";
-import { dateText, drCr, money, netWords, receivePayText, todayLocal } from "./format";
+import { dateText, drCr, money, netWords, receivePayText, todayLocal, nice } from "./format";
 import { PERIODS, PERIOD_LABELS, periodRange, periodText, type PeriodPreset } from "./period";
 import { Icon } from "./icons";
 import { Empty, Fold, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
@@ -122,7 +122,7 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
               <li key={p.id}>
                 <button type="button" className="list-row" onClick={() => setOpen(p)}>
                   <div className="lr-top">
-                    <b>{p.name}</b>
+                    <b>{nice(p.name)}</b>
                     <b className={tone(p.balance)}>{Math.abs(p.balance) < 0.005 ? "" : money(Math.abs(p.balance))}</b>
                   </div>
                   <div className="lr-bot">
@@ -247,7 +247,7 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
           <button type="button" className="icon-btn" aria-label="Back" onClick={onClose}>
             <Icon name="back" size={24} />
           </button>
-          <h1 className="ellipsis">{party.name}</h1>
+          <h1 className="ellipsis">{nice(party.name)}</h1>
           <button type="button" className="icon-btn" aria-label="Share statement PDF" disabled={!s || sharing} onClick={sharePdf}>
             <Icon name="share" size={21} />
           </button>
