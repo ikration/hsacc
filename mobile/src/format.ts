@@ -65,3 +65,7 @@ export function receivePayText(p: { balance: number; receive?: number; pay?: num
   if (r >= 0.005 && y >= 0.005) return `Receive ${money(r)} · Pay ${money(y)}`;
   return r >= 0.005 ? `To receive ${money(r)}` : `To pay ${money(y)}`;
 }
+
+/** A name typed in CAPITALS reads as shouting in a list: show it as "Murtaza Bhai Loha Wala". Only how it looks; the saved name is unchanged. */
+export const nice = (s: string | null | undefined) =>
+  s && s.length > 3 && s === s.toUpperCase() && /[A-Z]{2}/.test(s) ? s.toLowerCase().replace(/(^|[\s(./&-])([a-z])/g, (_, a: string, c: string) => a + c.toUpperCase()) : s ?? "";

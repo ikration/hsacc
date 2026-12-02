@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, type Me, type Party, type Row, type Saved } from "./api";
-import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal } from "./format";
+import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal, nice } from "./format";
 import { AccountChips } from "./AccountChips";
 import { lastAccount, rememberAccount } from "./remember";
 import { PartyPicker } from "./PartyPicker";
@@ -243,8 +243,8 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
         {pg.rows.map((r) => (
           <li key={r.id} className="list-row" role="button" tabIndex={0} onClick={() => setOpenRow(r)}>
             <div className="lr-top">
-              <b>{r.party}</b>
-              <b className={rec ? "t-in" : "t-out"}>{money(r.amount)}</b>
+              <b className="lr-mid">{nice(r.party)}</b>
+              <b>{money(r.amount)}</b>
             </div>
             <div className="lr-bot">
               <span>
@@ -261,7 +261,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
       <Sheet open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
         {openRow && (
           <div className="detail">
-            <div className="kv"><span>Party</span><b>{openRow.party}</b></div>
+            <div className="kv"><span>Party</span><b>{nice(openRow.party)}</b></div>
             <div className="kv"><span>Date</span><b>{dateText(openRow.date)}</b></div>
             <div className="kv"><span>Amount</span><b>{money(openRow.amount)}</b></div>
             {openRow.account && <div className="kv"><span>{rec ? "Received in" : "Paid from"}</span><b>{openRow.account}</b></div>}

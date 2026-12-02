@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Party } from "./api";
-import { receivePayText } from "./format";
+import { receivePayText, nice } from "./format";
 import { Empty, Sheet, Spinner, useDebounced } from "./ui";
 import { AddRow, nameKey, partyFromRec, QuickAddSheet, type QuickRec } from "./quick";
 import { recentParties, rememberParty } from "./remember";
@@ -57,7 +57,7 @@ export function PartyPicker({ kind, value, onChange, none, label }: { kind: Kind
   const recentIds = new Set(recent.map((p) => p.id));
   const row = (p: Party) => (
     <button type="button" key={p.id} className={"pick-row" + (value?.id === p.id ? " sel" : "")} onClick={() => (rows?.some((x) => x.id === p.id) ? pick(p) : pickFresh(p))}>
-      <b>{p.name}</b>
+      <b>{nice(p.name)}</b>
       <small>
         {[p.town, p.phone].filter(Boolean).join(" · ")}
         {(p.town || p.phone) && " · "}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, type Saved } from "./api";
-import { dateText, money, moneyShort, qtyText } from "./format";
+import { dateText, money, moneyShort, qtyText, nice } from "./format";
 import { hasDraft, repeatable, startRepeat, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
 import { ReturnForm } from "./ReturnForm";
@@ -140,39 +140,21 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
       </header>
       <PullScroll onRefresh={load}>
         <div className="pad top">
+          {/* the less frequent entries: small chips in one row, like a chat app's filter row */}
           {editor && (
-            <button type="button" className="btn primary big block" onClick={openForm}>
-              {!draft && <Icon name="plus" size={22} stroke={2.2} />}
-              {draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}
-            </button>
-          )}
-          {/* the less frequent entries: one compact row under the main button */}
-          {editor && (
-            <div className={"sub-actions" + (sale ? "" : " two")}>
+            <div className="quick-chips">
               {sale && (
-                <button type="button" className="sub-action" onClick={() => setView("dayend")}>
-                  <span className="dot bg-sale">
-                    <Icon name="calendar" size={18} />
-                  </span>
-                  <b>Retail day‑end</b>
-                  <small>Counter total</small>
+                <button type="button" className="qchip" onClick={() => setView("dayend")}>
+                  <Icon name="calendar" size={16} /> Retail day‑end
                 </button>
               )}
               {sale && (
-                <button type="button" className="sub-action" onClick={() => setView("wdayend")}>
-                  <span className="dot bg-sale">
-                    <Icon name="calendar" size={18} />
-                  </span>
-                  <b>Wholesale day‑end</b>
-                  <small>All parties</small>
+                <button type="button" className="qchip" onClick={() => setView("wdayend")}>
+                  <Icon name="calendar" size={16} /> Wholesale day‑end
                 </button>
               )}
-              <button type="button" className="sub-action" onClick={() => openReturn(null)}>
-                <span className="dot bg-out">
-                  <Icon name="ret" size={18} />
-                </span>
-                <b>{sale ? "Sales return" : "Purchase return"}</b>
-                <small>{sale ? "From customer" : "Goods back to supplier"}</small>
+              <button type="button" className="qchip" onClick={() => openReturn(null)}>
+                <Icon name="ret" size={16} /> {sale ? "Sales return" : "Purchase return"}
               </button>
             </div>
           )}
@@ -202,7 +184,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
                       <span className="tag-ret">
                         <Icon name="ret" size={13} stroke={2.2} /> Return
                       </span>{" "}
-                      {r.party ?? (sale ? "Walk-in customer" : "No party")}
+                      {nice(r.party) || (sale ? "Walk-in customer" : "No party")}
                     </b>
                   ) : sale && dayEndKind(r.note) ? (
                     <b className="lr-mid">
@@ -212,7 +194,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
                       {dayEndKind(r.note) === "WHOLESALE" ? "Wholesale, all parties" : "Retail counter sales"}
                     </b>
                   ) : (
-                    <b className="lr-mid">{r.party ?? (sale ? "Walk-in customer" : "No party")}</b>
+                    <b className="lr-mid">{nice(r.party) || (sale ? "Walk-in customer" : "No party")}</b>
                   )}
                   <b className={r.isReturn ? "t-out" : sale ? "t-sale" : "t-purchase"}>{r.isReturn ? `− ${money(-r.amount)}` : money(r.amount)}</b>
                 </div>
@@ -230,7 +212,15 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
           ))}
         </ul>
         <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
+        {editor && <div className="fab-space" />}
       </PullScroll>
+      {/* the main action floats at the bottom right, always in the same place */}
+      {editor && (
+        <button type="button" className={"fab" + (draft ? " draft" : "")} onClick={openForm}>
+          <Icon name={draft ? "edit" : "plus"} size={22} stroke={2.2} />
+          <span>{draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}</span>
+        </button>
+      )}
       <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} />
     </div>
   );
@@ -306,7 +296,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
           {!d.dayEnd && (
             <div className="kv">
               <span>Party</span>
-              <b>{d.party?.name ?? (sale ? "Walk-in customer" : "No party")}</b>
+              <b>{nice(d.party?.name) || (sale ? "Walk-in customer" : "No party")}</b>
             </div>
           )}
           {d.party?.phone && (
