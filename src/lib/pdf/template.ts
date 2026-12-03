@@ -7,6 +7,9 @@ import { PDFDocument, rgb, degrees, type PDFFont, type PDFImage, type PDFPage, t
 import fontkit from "@pdf-lib/fontkit";
 import type { ShopProfile } from "./profile";
 import { TZ } from "../dates";
+import { DISCLAIMER } from "./disclaimer";
+
+export { DISCLAIMER };
 
 export const NAVY = rgb(9 / 255, 70 / 255, 125 / 255);
 export const ORANGE = rgb(214 / 255, 122 / 255, 40 / 255);
@@ -134,26 +137,36 @@ export function footerNoteLines(font: PDFFont, profile: ShopProfile, width: numb
   return profile.shopFooter.trim() ? wrapText(font, profile.shopFooter.trim(), 7.4, width).slice(0, 3) : [];
 }
 
-/** Footer on one page: shop note, generated time, and "Page x of y" when there is more than one page. */
+const DISCLAIMER_SIZE = 6.8;
+/** Height the disclaimer line adds under the rest of the footer. */
+const DISCLAIMER_H = 10;
+
+/**
+ * Footer on one page: shop note, generated time, "Page x of y" when there is more than one page,
+ * and the disclaimer line centred underneath everything.
+ */
 export function drawFooter(page: PDFPage, fonts: Fonts, profile: ShopProfile, n: number, total: number, stamp: string) {
   const { width: W } = page.getSize();
   const note = footerNoteLines(fonts.f, profile, W - 2 * MARGIN);
-  let y = MARGIN + 12 + note.length * 9.2;
+  const base = MARGIN + DISCLAIMER_H;
+  const dw = fonts.f.widthOfTextAtSize(DISCLAIMER, DISCLAIMER_SIZE);
+  page.drawText(DISCLAIMER, { x: (W - dw) / 2, y: MARGIN, size: DISCLAIMER_SIZE, font: fonts.f, color: MUTE });
+  let y = base + 12 + note.length * 9.2;
   page.drawLine({ start: { x: MARGIN, y: y + 2 }, end: { x: W - MARGIN, y: y + 2 }, thickness: 0.6, color: LINE });
   y -= 8;
   for (const line of note) {
     page.drawText(line, { x: MARGIN, y, size: 7.4, font: fonts.f, color: MUTE });
     y -= 9.2;
   }
-  page.drawText(`${profile.shopName} · Generated ${stamp} · Amounts in INR (₹)`, { x: MARGIN, y: MARGIN, size: 7.4, font: fonts.f, color: MUTE });
+  page.drawText(`${profile.shopName} · Generated ${stamp} · Amounts in INR (₹)`, { x: MARGIN, y: base, size: 7.4, font: fonts.f, color: MUTE });
   if (total > 1) {
     const s = `Page ${n} of ${total}`;
-    page.drawText(s, { x: W - MARGIN - fonts.b.widthOfTextAtSize(s, 8), y: MARGIN, size: 8, font: fonts.b, color: MUTE });
+    page.drawText(s, { x: W - MARGIN - fonts.b.widthOfTextAtSize(s, 8), y: base, size: 8, font: fonts.b, color: MUTE });
   }
 }
 
 export function footerHeight(font: PDFFont, profile: ShopProfile, width: number) {
-  return 12 + footerNoteLines(font, profile, width).length * 9.2 + 14;
+  return 12 + footerNoteLines(font, profile, width).length * 9.2 + 14 + DISCLAIMER_H;
 }
 
 export async function embedLogo(doc: PDFDocument, profile: ShopProfile): Promise<PDFImage | null> {
