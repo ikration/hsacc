@@ -201,6 +201,10 @@ describe("mobile API", () => {
     ]);
     const q = await call(Sales.GET, get("/sales?q=royal"));
     expect(q.body.rows.map((x: { number: string }) => x.number)).toEqual(["S-0001"]);
+    // the app's compact summary: today's total, invoices and what is unpaid on them (first page only)
+    expect(r.body.today).toEqual({ date: today, total: 1501 + 150, count: 2, pending: 901 });
+    expect(typeof r.body.rows[0].at).toBe("string");
+    expect(q.body.today).toBeUndefined();
   });
 
   it("customer receipt and supplier payment move balances and cash/bank", async () => {

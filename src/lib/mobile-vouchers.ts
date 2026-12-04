@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { VoucherType } from "@prisma/client";
 import { db } from "./db";
 import { D, money } from "./num";
-import { fromDate, todayStr } from "./dates";
+import { fromDate, toDate, todayStr } from "./dates";
 import { ensureStock, positionsAt } from "./stock";
 import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn } from "./actions";
 import { returnableOf } from "./returns";
@@ -38,15 +38,19 @@ export async function listVouchers(type: VoucherType, url: string) {
           }
         : {}),
     },
-    select: { id: true, number: true, date: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, isReturn: true, returnOf: { select: { number: true } }, party: { select: { name: true } }, account: { select: { name: true } } },
+    select: { id: true, number: true, date: true, createdAt: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, isReturn: true, returnOf: { select: { number: true } }, party: { select: { name: true } }, account: { select: { name: true } } },
     orderBy: { id: "desc" },
     take: PAGE,
   });
   return {
+    // first page only: today's figures for the app's compact summary (read-only; nothing is changed)
+    ...(!before && !q ? { today: await todayFigures(type) } : {}),
     rows: rows.map((v) => ({
       id: v.id,
       number: v.number,
       date: fromDate(v.date),
+      // when it was entered (shown as the time in the app's lists)
+      at: v.createdAt.toISOString(),
       party: v.party?.name ?? null,
       amount: num(v.amount),
       paid: type === "SALE" || type === "PURCHASE" ? num(v.paidAmount) : num(v.amount),
@@ -61,6 +65,27 @@ export async function listVouchers(type: VoucherType, url: string) {
     })),
     more: rows.length === PAGE,
   };
+}
+
+/**
+ * Today's entries of one type, for the summary at the top of the app's Sales / Purchase / Payments lists:
+ * total (net of returns, which are saved negative), how many entries (returns not counted) and what is
+ * still unpaid on today's sales / purchases. Cancelled entries are left out.
+ */
+async function todayFigures(type: VoucherType) {
+  const today = toDate(todayStr());
+  const rows = await db.voucher.findMany({ where: { type, date: today, status: "ACTIVE" }, select: { amount: true, paidAmount: true, isReturn: true } });
+  const bill = type === "SALE" || type === "PURCHASE";
+  let total = D(0);
+  let pending = D(0);
+  let count = 0;
+  for (const r of rows) {
+    total = total.plus(D(r.amount));
+    if (r.isReturn) continue;
+    count++;
+    if (bill && D(r.amount).gt(D(r.paidAmount))) pending = pending.plus(D(r.amount).minus(D(r.paidAmount)));
+  }
+  return { date: todayStr(), total: num(total), count, pending: num(pending) };
 }
 
 /** One sale or purchase with its lines, for the invoice view. */
@@ -102,6 +127,7 @@ export async function voucherDetail(type: VoucherType, id: number) {
     id: v.id,
     number: v.number,
     date: fromDate(v.date),
+    at: v.createdAt.toISOString(),
     channel: v.channel,
     party: v.party,
     billNo: v.billNo,

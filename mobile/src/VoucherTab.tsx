@@ -1,31 +1,68 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, type Saved } from "./api";
-import { dateText, money, moneyShort, qtyText, nice } from "./format";
+import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, type Saved, type TodayFigures } from "./api";
+import { dateText, initials, money, moneyShort, nice, qtyText, timeText, whenText } from "./format";
 import { hasDraft, repeatable, startRepeat, VoucherForm } from "./VoucherForm";
 import { DayEndForm } from "./DayEndForm";
 import { ReturnForm } from "./ReturnForm";
 import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
 import { PdfActions } from "./pdf";
-import { Empty, Fold, Pager, PullScroll, Sheet, Spinner, StatusChip, useDebounced, usePages, useUi } from "./ui";
+import { Empty, Kv, Page, Pager, PullScroll, Section, Sheet, Spinner, StatusChip, TxRow, useBack, useDebounced, usePages, useUi } from "./ui";
 import { Icon } from "./icons";
 
-/** Sales or Purchase tab: recent entries with search, and the New Sale / New Purchase form. */
+/** How many of the latest entries the main screen shows; the rest are one tap away under "View all". */
+const RECENT = 8;
+
+/** Avatar of an entry in a list: initials of the party, or an icon for returns, day totals and walk-in sales. */
+export function rowAvatar(r: { party: string | null; isReturn?: boolean; note?: string | null }, sale: boolean) {
+  if (r.isReturn) return <span className="av ret"><Icon name="ret" size={18} stroke={2} /></span>;
+  if (sale && dayEndKind(r.note)) return <span className="av day"><Icon name="calendar" size={18} stroke={2} /></span>;
+  if (!r.party) return <span className="av"><Icon name="user" size={18} stroke={2} /></span>;
+  return <span className="av">{initials(nice(r.party))}</span>;
+}
+
+/** The list row of a sale / purchase: name, number, date / time, total and payment status. Nothing more. */
+function EntryRow({ r, sale, onOpen }: { r: Row; sale: boolean; onOpen: (id: number) => void }) {
+  const day = sale ? dayEndKind(r.note) : null;
+  const name = r.isReturn ? nice(r.party) || (sale ? "Walk-in customer" : "No party") : day ? (day === "WHOLESALE" ? "Wholesale day total" : "Retail day total") : nice(r.party) || (sale ? "Walk-in customer" : "No party");
+  return (
+    <li>
+      <TxRow
+        name={name}
+        avatar={rowAvatar(r, sale)}
+        tag={r.isReturn ? <span className="tx-tag">Return</span> : undefined}
+        meta={
+          <>
+            {r.number} · {whenText(r.date, r.at)}
+          </>
+        }
+        amount={<span className={r.isReturn ? "t-out" : ""}>{r.isReturn ? `− ${money(-r.amount)}` : money(r.amount)}</span>}
+        status={<StatusChip status={r.status} />}
+        off={r.status === "Cancelled"}
+        onClick={() => onOpen(r.id)}
+      />
+    </li>
+  );
+}
+
+/** Sales or Purchase tab: today's figures, the latest entries, View all, and one New Sale / New Purchase button. */
 export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me: Me; active: boolean }) {
   const ui = useUi();
   const sale = mode === "sale";
   const editor = canEdit(me);
   const path = sale ? "/sales" : "/purchases";
-  const [view, setView] = useState<"list" | "form" | "dayend" | "wdayend" | "return">("list");
+  const [view, setView] = useState<"list" | "all" | "form" | "dayend" | "wdayend" | "return">("list");
   // the sale / purchase a return is made from (null: a return without one)
   const [retOf, setRetOf] = useState<number | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [q, setQ] = useState("");
   const dq = useDebounced(q.trim(), 300);
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [today, setToday] = useState<TodayFigures | null>(null);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false);
   const [draft, setDraft] = useState(() => hasDraft(mode));
   const seq = useRef(0);
   const loaded = useRef(false);
@@ -34,10 +71,11 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
     const n = ++seq.current;
     setErr("");
     try {
-      const r = await api<{ rows: Row[]; more: boolean }>(`${path}?q=${encodeURIComponent(dq)}`);
+      const r = await api<{ rows: Row[]; more: boolean; today?: TodayFigures }>(`${path}?q=${encodeURIComponent(dq)}`);
       if (n !== seq.current) return;
       setRows(r.rows);
       setMore(r.more);
+      if (!dq) setToday(r.today ?? null);
     } catch (e) {
       if (n === seq.current) setErr((e as Error).message);
     }
@@ -102,6 +140,11 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
     const back = -saved.paid;
     ui.toast(`Return ${saved.number} saved · ${money(-saved.amount)}${back > 0.001 ? ` · ${money(back)} refunded` : " · adjusted in account"}`, "ok");
   };
+  const closeAll = () => {
+    setQ("");
+    setView("list");
+  };
+  useBack(active && view === "all" && !openId, closeAll);
 
   if (view === "wdayend")
     return (
@@ -130,88 +173,106 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
       />
     );
 
+  const detail = <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} />;
+  const errBox = err && (
+    <div className="pad">
+      <div className="error-box">
+        {err}{" "}
+        <button type="button" className="link" onClick={load}>
+          Try again
+        </button>
+      </div>
+    </div>
+  );
+
+  // ---------- View all: the complete history with search, 10 a page ----------
+  if (view === "all")
+    return (
+      <div className="screen">
+        <header className="bar">
+          <button type="button" className="icon-btn" aria-label="Back" onClick={closeAll}>
+            <Icon name="back" size={24} />
+          </button>
+          <h1>{sale ? "All sales" : "All purchases"}</h1>
+        </header>
+        <PullScroll onRefresh={load}>
+          <div className="pad top">
+            <input className="input search" type="search" autoFocus placeholder={sale ? "Search invoice, party, remarks" : "Search purchase, party, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+          </div>
+          {errBox}
+          {!rows && !err && <Spinner />}
+          {rows && rows.length === 0 && <Empty title={dq ? "Nothing found" : sale ? "No sales yet" : "No purchases yet"} text={dq ? "Try another name or number." : undefined} />}
+          <div ref={pg.top} />
+          <ul className="list tx-list">
+            {pg.rows.map((r) => (
+              <EntryRow key={r.id} r={r} sale={sale} onOpen={setOpenId} />
+            ))}
+          </ul>
+          <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
+        </PullScroll>
+        {detail}
+      </div>
+    );
+
+  // today's figures: from the server, or (older portal) from the entries loaded
+  const fig: TodayFigures | null =
+    today ??
+    (rows
+      ? rows
+          .filter((r) => r.date === me.today && r.status !== "Cancelled")
+          .reduce((a, r) => ({ ...a, total: a.total + r.amount, count: a.count + (r.isReturn ? 0 : 1), pending: a.pending + (r.isReturn ? 0 : Math.max(0, r.amount - r.paid)) }), { date: me.today, total: 0, count: 0, pending: 0 })
+      : null);
+  const recent = (rows ?? []).slice(0, RECENT);
+  const noun = sale ? (fig?.count === 1 ? "invoice" : "invoices") : fig?.count === 1 ? "bill" : "bills";
+
   return (
     <div className="screen">
       <header className="bar">
         <h1>{sale ? "Sales" : "Purchases"}</h1>
-        <button type="button" className="icon-btn" aria-label="Refresh" onClick={() => { setRows(null); load(); }}>
-          <Icon name="refresh" size={21} />
+        <button type="button" className="icon-btn" aria-label={sale ? "Search sales" : "Search purchases"} onClick={() => setView("all")}>
+          <Icon name="search" size={21} />
+        </button>
+        <button type="button" className="icon-btn" aria-label="More options" onClick={() => setMenu(true)}>
+          <Icon name="dots" size={21} />
         </button>
       </header>
       <PullScroll onRefresh={load}>
-        <div className="pad top">
-          {/* the less frequent entries: small chips in one row, like a chat app's filter row */}
-          {editor && (
-            <div className="quick-chips">
-              {sale && (
-                <button type="button" className="qchip" onClick={() => setView("dayend")}>
-                  <Icon name="calendar" size={16} /> Retail day‑end
-                </button>
-              )}
-              {sale && (
-                <button type="button" className="qchip" onClick={() => setView("wdayend")}>
-                  <Icon name="calendar" size={16} /> Wholesale day‑end
-                </button>
-              )}
-              <button type="button" className="qchip" onClick={() => openReturn(null)}>
-                <Icon name="ret" size={16} /> {sale ? "Sales return" : "Purchase return"}
-              </button>
-            </div>
-          )}
-          {!editor && <div className="hint">View-only login: you can open entries and download their PDFs.</div>}
-          <input className="input search" type="search" placeholder={sale ? "Search invoice, party" : "Search purchase, party, bill"} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
-        </div>
-        {err && (
-          <div className="pad">
-            <div className="error-box">
-              {err}{" "}
-              <button type="button" className="link" onClick={load}>
-                Try again
-              </button>
-            </div>
+        {/* today at a glance: one figure, two small numbers */}
+        <div className="glance">
+          <div className="gl-l">{sale ? "Today's sales" : "Today's purchases"}</div>
+          <div className="gl-v">{fig ? money(fig.total) : "—"}</div>
+          <div className="gl-s">
+            <span>
+              <b>{fig?.count ?? 0}</b> {noun}
+            </span>
+            <span className="sep" />
+            <span className={fig && fig.pending > 0.001 ? "due" : ""}>
+              <b>{fig ? moneyShort(fig.pending) : "—"}</b> {sale ? "pending" : "to pay"}
+            </span>
           </div>
-        )}
+        </div>
+        {!editor && <div className="pad"><div className="hint">View-only login: you can open entries and download their PDFs.</div></div>}
+        <div className="cap">
+          <span>Recent</span>
+          {rows && rows.length > 0 && (
+            <button type="button" className="link small" onClick={() => setView("all")}>
+              View all
+            </button>
+          )}
+        </div>
+        {errBox}
         {!rows && !err && <Spinner />}
-        {rows && rows.length === 0 && <Empty title={dq ? "Nothing found" : sale ? "No sales yet" : "No purchases yet"} text={dq ? "Try another name or number." : `Tap “${sale ? "New sale" : "New purchase"}” to add the first one.`} />}
-        <div ref={pg.top} />
-        <ul className="list">
-          {pg.rows.map((r) => (
-            <li key={r.id}>
-              <button type="button" className="list-row" onClick={() => setOpenId(r.id)}>
-                <div className="lr-top">
-                  {r.isReturn ? (
-                    <b className="lr-mid">
-                      <span className="tag-ret">
-                        <Icon name="ret" size={13} stroke={2.2} /> Return
-                      </span>{" "}
-                      {nice(r.party) || (sale ? "Walk-in customer" : "No party")}
-                    </b>
-                  ) : sale && dayEndKind(r.note) ? (
-                    <b className="lr-mid">
-                      <span className="tag-day">
-                        <Icon name="calendar" size={13} stroke={2.2} /> Day total
-                      </span>{" "}
-                      {dayEndKind(r.note) === "WHOLESALE" ? "Wholesale, all parties" : "Retail counter sales"}
-                    </b>
-                  ) : (
-                    <b className="lr-mid">{nice(r.party) || (sale ? "Walk-in customer" : "No party")}</b>
-                  )}
-                  <b className={r.isReturn ? "t-out" : sale ? "t-sale" : "t-purchase"}>{r.isReturn ? `− ${money(-r.amount)}` : money(r.amount)}</b>
-                </div>
-                <div className="lr-bot">
-                  <span>
-                    {r.number} · {dateText(r.date)}
-                    {r.returnOf ? ` · from ${r.returnOf}` : ""}
-                    {sale && r.channel ? ` · ${r.channel === "WHOLESALE" ? "Wholesale" : "Retail"}` : ""}
-                    {!sale && r.billNo ? ` · Bill ${r.billNo}` : ""}
-                  </span>
-                  <StatusChip status={r.status} />
-                </div>
-              </button>
-            </li>
+        {rows && rows.length === 0 && <Empty title={sale ? "No sales yet" : "No purchases yet"} text={editor ? `Tap “${sale ? "New sale" : "New purchase"}” to add the first one.` : undefined} />}
+        <ul className="list tx-list">
+          {recent.map((r) => (
+            <EntryRow key={r.id} r={r} sale={sale} onOpen={setOpenId} />
           ))}
         </ul>
-        <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
+        {rows && (rows.length > RECENT || more) && (
+          <button type="button" className="view-all" onClick={() => setView("all")}>
+            {sale ? "View all sales" : "View all purchases"} <Icon name="chevron" size={16} />
+          </button>
+        )}
         {editor && <div className="fab-space" />}
       </PullScroll>
       {/* the main action floats at the bottom right, always in the same place */}
@@ -221,11 +282,48 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
           <span>{draft ? (sale ? "Continue unsaved sale" : "Continue unsaved purchase") : sale ? "New sale" : "New purchase"}</span>
         </button>
       )}
-      <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} />
+      {/* the less frequent entries and actions, one tap away */}
+      <Sheet open={menu} title={sale ? "Sales options" : "Purchase options"} onClose={() => setMenu(false)}>
+        <ul className="menu flat opt-menu">
+          {editor && sale && (
+            <li>
+              <button type="button" onClick={() => (setMenu(false), setView("dayend"))}>
+                <Icon name="calendar" /> <span className="grow">Retail day‑end total</span>
+              </button>
+            </li>
+          )}
+          {editor && sale && (
+            <li>
+              <button type="button" onClick={() => (setMenu(false), setView("wdayend"))}>
+                <Icon name="calendar" /> <span className="grow">Wholesale day‑end total</span>
+              </button>
+            </li>
+          )}
+          {editor && (
+            <li>
+              <button type="button" onClick={() => (setMenu(false), openReturn(null))}>
+                <Icon name="ret" /> <span className="grow">{sale ? "Sales return" : "Purchase return"}</span>
+              </button>
+            </li>
+          )}
+          <li>
+            <button type="button" onClick={() => (setMenu(false), setView("all"))}>
+              <Icon name="history" /> <span className="grow">{sale ? "All sales" : "All purchases"}</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={() => (setMenu(false), setRows(null), load())}>
+              <Icon name="refresh" /> <span className="grow">Refresh</span>
+            </button>
+          </li>
+        </ul>
+      </Sheet>
+      {detail}
     </div>
   );
 }
 
+/** A sale or purchase (or its return) on its own page, in sections: the list shows only the essentials. */
 export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onReturn, onOpen }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void; onReturn?: (d: Detail) => void; onOpen?: (id: number) => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
@@ -235,214 +333,137 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
     setErr("");
     api<Detail>(`${path}/${id}`).then(setD, (e) => setErr(e.message));
   }, [path, id]);
+  const kind = d?.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase";
+  const partyName = d ? nice(d.party?.name) || (sale ? "Walk-in customer" : "No party") : "";
+  const showProfit = !!d && sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending);
+  const time = d ? timeText(d.at) : "";
   return (
-    <Sheet open={!!id} title={d ? `${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}` : sale ? "Invoice" : "Purchase"} onClose={onClose}>
-      {err && <div className="error-box">{err}</div>}
+    <Page open={!!id} title={d ? `${kind} ${d.number}` : kind} onClose={onClose}>
+      {err && <div className="pad top"><div className="error-box">{err}</div></div>}
       {!d && !err && <Spinner />}
       {d && (
         <div className="detail">
-          {d.dayEnd && (
-            <div className="dayend-card">
-              <div className="de-top">
-                <span>
-                  <Icon name="calendar" size={16} stroke={2.2} /> {d.dayEndKind === "WHOLESALE" ? "Wholesale day-end total" : "Retail day-end total"}
-                </span>
-                <b>{dateText(d.date)}</b>
-              </div>
-              <div className="de-figs">
-                <div>
-                  <small>Day's sales</small>
-                  <b>{moneyShort(d.amount)}</b>
-                </div>
-                <div className="m">
-                  <small>Margin{d.marginPct != null ? ` · ${d.marginPct}%` : ""}</small>
-                  <b>{d.profit != null ? moneyShort(d.profit) : d.costPending ? "Cost pending" : "Needs portal update"}</b>
-                </div>
-              </div>
-              <div className="de-group">
-                {d.lines[0]?.group ? `Group ${d.lines[0].group}` : ""}
-                {d.cost != null ? `${d.lines[0]?.group ? " · " : ""}Cost ${moneyShort(d.cost)}` : ""}
-                {d.dayEndNotes ? ` · ${d.dayEndNotes}` : ""}
-              </div>
-            </div>
-          )}
-          {d.isReturn && (
-            <div className="ret-from">
-              <Icon name="ret" size={18} stroke={2.2} />
+          {/* 1. at a glance */}
+          <div className="hero">
+            <div className="hero-n">{d.dayEnd ? (d.dayEndKind === "WHOLESALE" ? "Wholesale day-end total" : "Retail day-end total") : partyName}</div>
+            <div className={"hero-v" + (d.isReturn ? " t-out" : "")}>{d.isReturn ? `− ${money(Math.abs(d.amount))}` : money(d.amount)}</div>
+            <div className="hero-s">
+              <StatusChip status={d.status} />
               <span>
-                {sale ? "Goods returned by the customer" : "Goods returned to the supplier"}
-                {d.returnOf ? (
-                  <>
-                    {" "}from{" "}
-                    {onOpen ? (
-                      <button type="button" className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => onOpen(d.returnOf!.id)}>
-                        {d.returnOf.number}
-                      </button>
-                    ) : (
-                      <b>{d.returnOf.number}</b>
-                    )}{" "}
-                    of {dateText(d.returnOf.date)}
-                  </>
-                ) : null}
+                {" · "}
+                {dateText(d.date)}
+                {sale && d.channel && !d.dayEnd ? ` · ${d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}` : ""}
               </span>
             </div>
-          )}
-          {!d.dayEnd && (
-            <div className="kv">
-              <span>Date</span>
-              <b>{dateText(d.date)}</b>
-            </div>
-          )}
-          {!d.dayEnd && (
-            <div className="kv">
-              <span>Party</span>
-              <b>{nice(d.party?.name) || (sale ? "Walk-in customer" : "No party")}</b>
-            </div>
-          )}
-          {d.party?.phone && (
-            <div className="kv">
-              <span>Mobile</span>
-              <b>{d.party.phone}</b>
-            </div>
-          )}
-          {sale && d.channel && !d.dayEnd && (
-            <div className="kv">
-              <span>Sale type</span>
-              <b>{d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</b>
-            </div>
-          )}
-          {d.billNo && (
-            <div className="kv">
-              <span>Supplier invoice</span>
-              <b>{d.billNo}</b>
-            </div>
-          )}
-          {d.note && !d.dayEnd && (
-            <div className="kv">
-              <span>Remarks</span>
-              <b>{d.note}</b>
-            </div>
-          )}
-          {!d.dayEnd && (
-          <table className="items">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Qty</th>
-                <th>Price</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.lines.map((l, i) => (
-                <tr key={i}>
-                  <td>
-                    {l.name}
-                    <small>
-                      {l.group}
-                      {sale && l.cost === null && !d.isReturn ? " · cost pending" : ""}
-                    </small>
-                  </td>
-                  <td>{l.qty != null ? `${qtyText(Math.abs(l.qty))} ${l.unit}` : ""}</td>
-                  <td>{l.rate != null ? money(l.rate) : ""}</td>
-                  <td>{money(Math.abs(l.amount))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          )}
-          <div className="summary">
-            {(d.discount > 0 || (d.freight ?? 0) > 0) && (
-              <div>
-                <span>Subtotal</span>
-                <b>{money(d.subtotal)}</b>
-              </div>
-            )}
-            {d.discount > 0 && (
-              <div>
-                <span>Discount</span>
-                <b>− {money(d.discount)}</b>
-              </div>
-            )}
-            {(d.freight ?? 0) > 0 && (
-              <div>
-                <span>Freight / transport</span>
-                <b>{money(d.freight ?? 0)}</b>
-              </div>
-            )}
-            <div className="grand">
-              <span>{d.isReturn ? "Return total" : "Total"}</span>
-              <b>{money(Math.abs(d.amount))}</b>
-            </div>
-            <div>
-              <span>{d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}</span>
-              <b>{money(Math.abs(d.paid))}</b>
-            </div>
-            {d.isReturn ? (
-              <div className="grand">
-                <span>{sale ? "Taken off what they owe" : "Taken off what we owe"}</span>
-                <b>{money(Math.abs(d.outstanding))}</b>
-              </div>
-            ) : (
-              <div className={"grand " + (d.outstanding > 0.001 ? "bad" : "")}>
-                <span>{d.dayEndKind === "WHOLESALE" ? "Not received with it" : "Outstanding"}</span>
-                <b>{money(d.outstanding)}</b>
-              </div>
-            )}
-            <div className="kv">
-              <span>Status</span>
-              <StatusChip status={d.status} />
-            </div>
           </div>
-          {(d.payments.length > 0 || (sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending))) && (
-            <Fold
-              plain
-              id="sale-detail-more"
-              title={d.payments.length > 0 && sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) ? "Payment split & profit" : d.payments.length > 0 ? "Payment split" : "Cost & profit"}
-              summary={sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) ? (d.profit != null ? `Profit ${moneyShort(d.profit)}` : "Cost pending") : d.payments.length === 1 ? d.payments[0].account : `${d.payments.length} accounts`}
-            >
-              {d.payments.length > 0 && (
-                <div className="summary" style={{ marginTop: 0 }}>
-                  {d.payments.map((p, i) => (
-                    <div key={i} className="sub">
-                      <span>{p.account}</span>
-                      <span>{money(Math.abs(p.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            {sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending) && (
-              <div className="profit-strip">
-                <div className={d.costPending ? "pending" : ""}>
-                  <small>Cost</small>
-                  <b>{d.cost != null ? moneyShort(d.cost) : "Pending"}</b>
-                </div>
-                <div>
-                  <small>Profit</small>
-                  <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.profit != null ? moneyShort(d.profit) : "—"}</b>
-                </div>
-                <div>
-                  <small>Margin</small>
-                  <b className={d.profit != null && d.profit < 0 ? "neg" : ""}>{d.marginPct != null ? `${d.marginPct}%` : "—"}</b>
-                </div>
+
+          {d.isReturn && (
+            <div className="pad">
+              <div className="ret-from">
+                <Icon name="ret" size={18} stroke={2.2} />
+                <span>
+                  {sale ? "Goods returned by the customer" : "Goods returned to the supplier"}
+                  {d.returnOf ? (
+                    <>
+                      {" "}from{" "}
+                      {onOpen ? (
+                        <button type="button" className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => onOpen(d.returnOf!.id)}>
+                          {d.returnOf.number}
+                        </button>
+                      ) : (
+                        <b>{d.returnOf.number}</b>
+                      )}{" "}
+                      of {dateText(d.returnOf.date)}
+                    </>
+                  ) : null}
+                </span>
               </div>
-            )}
-            {sale && !d.dayEnd && !d.isReturn && d.costPending && (
-              <p className="hint" style={{ marginTop: 8 }}>
-                Cost pending on {money(d.pendingSales ?? 0)}{d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
-              </p>
-            )}
-              <div style={{ height: 12 }} />
-            </Fold>
+            </div>
           )}
-          {!!d.returns?.length && (
-            <div className="ret-list">
-              {d.returns.map((r) => (
-                <div key={r.id} className={r.cancelled ? "off" : ""}>
+
+          {/* 2. transaction information */}
+          <Section title={d.isReturn ? "Return" : sale ? "Invoice" : "Purchase"}>
+            <Kv k="Number">{d.number}</Kv>
+            <Kv k="Date">{dateText(d.date)}</Kv>
+            {time && <Kv k="Entered at">{time}</Kv>}
+            {sale && d.channel && !d.dayEnd && <Kv k="Sale type">{d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</Kv>}
+            {d.billNo && <Kv k="Supplier invoice">{d.billNo}</Kv>}
+          </Section>
+
+          {/* 3. customer / supplier */}
+          {!d.dayEnd && (
+            <Section title={sale ? "Customer" : "Supplier"}>
+              <Kv k="Name">{partyName}</Kv>
+              {d.party?.phone && <Kv k="Mobile">{d.party.phone}</Kv>}
+            </Section>
+          )}
+
+          {/* day-end totals: the day's figures in place of items */}
+          {d.dayEnd && (
+            <Section title="Day total">
+              <Kv k="Day's sales">{moneyShort(d.amount)}</Kv>
+              <Kv k={`Margin${d.marginPct != null ? ` · ${d.marginPct}%` : ""}`}>{d.profit != null ? moneyShort(d.profit) : d.costPending ? "Cost pending" : "Needs portal update"}</Kv>
+              {d.lines[0]?.group && <Kv k="Group">{d.lines[0].group}</Kv>}
+              {d.cost != null && <Kv k="Cost">{moneyShort(d.cost)}</Kv>}
+            </Section>
+          )}
+
+          {/* 4. products and quantities */}
+          {!d.dayEnd && (
+            <Section title={`Items · ${d.lines.length}`}>
+              <ul className="item-rows">
+                {d.lines.map((l, i) => (
+                  <li key={i}>
+                    <div className="ir-1">
+                      <b>{l.name}</b>
+                      <b className="ir-a">{money(Math.abs(l.amount))}</b>
+                    </div>
+                    <div className="ir-2">
+                      {l.qty != null ? `${qtyText(Math.abs(l.qty))} ${l.unit}` : ""}
+                      {l.rate != null ? ` × ${money(l.rate)}` : ""}
+                      {l.group ? `${l.qty != null || l.rate != null ? " · " : ""}${l.group}` : ""}
+                      {sale && l.cost === null && !d.isReturn ? <span className="warn-t"> · cost pending</span> : ""}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
+          {/* 5. payment breakdown */}
+          <Section title="Payment">
+            {(d.discount > 0 || (d.freight ?? 0) > 0) && <Kv k="Subtotal">{money(d.subtotal)}</Kv>}
+            {d.discount > 0 && <Kv k="Discount">− {money(d.discount)}</Kv>}
+            {(d.freight ?? 0) > 0 && <Kv k="Freight / transport">{money(d.freight ?? 0)}</Kv>}
+            <Kv k={d.isReturn ? "Return total" : "Total"} strong>
+              {money(Math.abs(d.amount))}
+            </Kv>
+            <Kv k={d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}>{money(Math.abs(d.paid))}</Kv>
+            {d.isReturn ? (
+              <Kv k={sale ? "Taken off what they owe" : "Taken off what we owe"} strong>
+                {money(Math.abs(d.outstanding))}
+              </Kv>
+            ) : (
+              <Kv k={d.dayEndKind === "WHOLESALE" ? "Not received with it" : "Outstanding"} strong tone={d.outstanding > 0.001 ? "bad" : undefined}>
+                {money(d.outstanding)}
+              </Kv>
+            )}
+          </Section>
+
+          {/* 6. payment history: how it was paid, and returns made from it */}
+          {(d.payments.length > 0 || !!d.returns?.length) && (
+            <Section title="Payment history">
+              {d.payments.map((p, i) => (
+                <Kv key={i} k={<><Icon name={d.isReturn ? "arrowOut" : "arrowIn"} size={15} stroke={2} /> {p.account}</>}>
+                  {money(Math.abs(p.amount))}
+                </Kv>
+              ))}
+              {d.returns?.map((r) => (
+                <div key={r.id} className={"kv2" + (r.cancelled ? " off" : "")}>
                   <span>
-                    <Icon name="ret" size={14} stroke={2.2} />{" "}
+                    <Icon name="ret" size={15} stroke={2} />{" "}
                     {onOpen ? (
-                      <button type="button" className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => onOpen(r.id)}>
+                      <button type="button" className="link inline" onClick={() => onOpen(r.id)}>
                         Return {r.number}
                       </button>
                     ) : (
@@ -453,22 +474,58 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
                   <b className="t-out">− {money(-r.amount)}</b>
                 </div>
               ))}
+            </Section>
+          )}
+
+          {/* sales: cost, profit and margin */}
+          {showProfit && (
+            <Section title="Profit">
+              <Kv k="Cost">{d.cost != null ? moneyShort(d.cost) : "Pending"}</Kv>
+              <Kv k="Profit" tone={d.profit != null && d.profit < 0 ? "bad" : d.profit != null ? "good" : undefined}>
+                {d.profit != null ? moneyShort(d.profit) : "—"}
+              </Kv>
+              <Kv k="Margin">{d.marginPct != null ? `${d.marginPct}%` : "—"}</Kv>
+              {d.costPending && (
+                <p className="hint sec-note">
+                  Cost pending on {money(d.pendingSales ?? 0)}
+                  {d.profit != null ? ": profit is for the items with cost only" : ""}. Add the cost by editing the sale in the web portal.
+                </p>
+              )}
+            </Section>
+          )}
+
+          {/* 7. notes */}
+          {((d.note && !d.dayEnd) || d.dayEndNotes) && (
+            <Section title="Notes">
+              <p className="note-text">{d.dayEnd ? d.dayEndNotes : d.note}</p>
+            </Section>
+          )}
+
+          {/* 8. invoice PDF (with the shop's payment details and QR, as set in the portal) */}
+          <Section title={sale && !d.isReturn ? "Invoice PDF" : "PDF"}>
+            <div className="sec-pad">
+              <PdfActions compact q={{ doc: "voucher", id: d.id }} title={`${kind} ${d.number}`} />
+            </div>
+          </Section>
+
+          {/* 9. actions */}
+          {((onRepeat && repeatable(d)) || (onReturn && d.canReturn)) && (
+            <div className="pad act-col">
+              {onRepeat && repeatable(d) && (
+                <button type="button" className="btn primary big block" onClick={() => onRepeat(d)}>
+                  <Icon name="refresh" size={20} /> {sale ? "Repeat this sale" : "Repeat this purchase"}
+                </button>
+              )}
+              {onReturn && d.canReturn && (
+                <button type="button" className="btn ghost big block" onClick={() => onReturn(d)}>
+                  <Icon name="ret" size={20} /> {d.returns?.some((r) => !r.cancelled) ? "Return more items" : "Return items"}
+                </button>
+              )}
             </div>
           )}
-          {onReturn && d.canReturn && (
-            <button type="button" className="btn ghost big block" style={{ marginTop: 12 }} onClick={() => onReturn(d)}>
-              <Icon name="ret" size={20} /> {d.returns?.some((r) => !r.cancelled) ? "Return more items" : "Return items"}
-            </button>
-          )}
-          {onRepeat && repeatable(d) && (
-            <button type="button" className="btn primary big block" style={{ marginTop: 12 }} onClick={() => onRepeat(d)}>
-              <Icon name="refresh" size={20} /> {sale ? "Repeat this sale" : "Repeat this purchase"}
-            </button>
-          )}
-          <PdfActions compact q={{ doc: "voucher", id: d.id }} title={`${d.isReturn ? (sale ? "Sales return" : "Purchase return") : sale ? "Invoice" : "Purchase"} ${d.number}`} />
-          <p className="hint">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
+          <p className="hint center pad">{editor ? "To edit or cancel this entry, use the web portal." : "View-only login: entries can't be changed."}</p>
         </div>
       )}
-    </Sheet>
+    </Page>
   );
 }

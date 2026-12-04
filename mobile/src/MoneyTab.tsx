@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, canEdit, type Me, type Party, type Row, type Saved } from "./api";
-import { cleanNum, dateText, money, netWords, newKey, parseNum, todayLocal, nice } from "./format";
+import { cleanNum, dateText, initials, money, netWords, newKey, parseNum, timeText, todayLocal, nice, whenText } from "./format";
 import { AccountChips } from "./AccountChips";
 import { lastAccount, rememberAccount } from "./remember";
 import { PartyPicker } from "./PartyPicker";
-import { Empty, Fold, Pager, PullScroll, Sheet, Spinner, StatusChip, usePages, useUi } from "./ui";
+import { Empty, Fold, Kv, Page, Pager, PullScroll, Section, Spinner, StatusChip, TxRow, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 import { Icon } from "./icons";
 
@@ -239,37 +239,59 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
       {!rows && !listErr && <Spinner />}
       {rows && rows.length === 0 && <Empty title={rec ? "No receipts yet" : "No payments yet"} />}
       <div ref={pg.top} />
-      <ul className="list">
+      <ul className="list tx-list">
         {pg.rows.map((r) => (
-          <li key={r.id} className="list-row" role="button" tabIndex={0} onClick={() => setOpenRow(r)}>
-            <div className="lr-top">
-              <b className="lr-mid">{nice(r.party)}</b>
-              <b>{money(r.amount)}</b>
-            </div>
-            <div className="lr-bot">
-              <span>
-                {r.number} · {dateText(r.date)}
-                {r.account ? ` · ${r.account}` : ""}
-                {r.note ? ` · ${r.note}` : ""}
-              </span>
-              {r.status === "Cancelled" && <StatusChip status={r.status} />}
-            </div>
+          <li key={r.id}>
+            <TxRow
+              name={nice(r.party)}
+              avatar={<span className="av">{initials(nice(r.party))}</span>}
+              meta={
+                <>
+                  {r.number} · {whenText(r.date, r.at)}
+                  {r.account ? ` · ${r.account}` : ""}
+                </>
+              }
+              amount={<span className={rec ? "t-in" : "t-out"}>{money(r.amount)}</span>}
+              status={r.status === "Cancelled" ? <StatusChip status={r.status} /> : undefined}
+              off={r.status === "Cancelled"}
+              onClick={() => setOpenRow(r)}
+            />
           </li>
         ))}
       </ul>
       <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
-      <Sheet open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
+      <Page open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
         {openRow && (
           <div className="detail">
-            <div className="kv"><span>Party</span><b>{nice(openRow.party)}</b></div>
-            <div className="kv"><span>Date</span><b>{dateText(openRow.date)}</b></div>
-            <div className="kv"><span>Amount</span><b>{money(openRow.amount)}</b></div>
-            {openRow.account && <div className="kv"><span>{rec ? "Received in" : "Paid from"}</span><b>{openRow.account}</b></div>}
-            {openRow.note && <div className="kv"><span>Note</span><b>{openRow.note}</b></div>}
-            <PdfActions q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />
+            <div className="hero">
+              <div className="hero-n">{nice(openRow.party)}</div>
+              <div className={"hero-v " + (rec ? "t-in" : "t-out")}>{money(openRow.amount)}</div>
+              <div className="hero-s">
+                {openRow.status === "Cancelled" ? <StatusChip status={openRow.status} /> : <span>{rec ? "Received" : "Paid"}</span>}
+                <span> · {dateText(openRow.date)}</span>
+              </div>
+            </div>
+            <Section title={rec ? "Receipt" : "Payment"}>
+              <Kv k="Number">{openRow.number}</Kv>
+              <Kv k="Date">{dateText(openRow.date)}</Kv>
+              {timeText(openRow.at) && <Kv k="Entered at">{timeText(openRow.at)}</Kv>}
+              <Kv k={rec ? "Received from" : "Paid to"}>{nice(openRow.party)}</Kv>
+              <Kv k="Amount" strong>{money(openRow.amount)}</Kv>
+              {openRow.account && <Kv k={rec ? "Received in" : "Paid from"}>{openRow.account}</Kv>}
+            </Section>
+            {openRow.note && (
+              <Section title="Notes">
+                <p className="note-text">{openRow.note}</p>
+              </Section>
+            )}
+            <Section title="PDF">
+              <div className="sec-pad">
+                <PdfActions compact q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />
+              </div>
+            </Section>
           </div>
         )}
-      </Sheet>
+      </Page>
     </>
   );
 }

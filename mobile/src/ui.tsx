@@ -128,9 +128,90 @@ export const Empty = ({ title, text }: { title: string; text?: string }) => (
   </div>
 );
 
+/** Payment status in the words used across the app: Paid / Pending / Partial (the server says Unpaid / Part paid). */
+const STATUS_LABEL: Record<string, string> = { Unpaid: "Pending", "Part paid": "Partial" };
+export const statusLabel = (status: string) => STATUS_LABEL[status] ?? status;
 export function StatusChip({ status }: { status: string }) {
   const cls = status === "Paid" || status === "Saved" || status === "Refunded" || status === "On account" ? "good" : status === "Part paid" || status === "Part refunded" ? "warn" : status === "Cancelled" ? "muted" : "bad";
-  return <span className={"chip " + cls}>{status}</span>;
+  return <span className={"chip " + cls}>{statusLabel(status)}</span>;
+}
+
+// ---------- Full-screen page (entry details): opens over everything, Back closes it ----------
+export function Page({ open, title, sub, onClose, children, footer, actions }: { open: boolean; title: string; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; actions?: ReactNode }) {
+  useBack(open, onClose);
+  if (!open) return null;
+  return createPortal(
+    <div className="page" role="dialog" aria-label={title}>
+      <header className="bar">
+        <button type="button" className="icon-btn" aria-label="Back" onClick={onClose}>
+          <Icon name="back" size={24} />
+        </button>
+        <div className="bar-t">
+          <h1>{title}</h1>
+          {sub && <small>{sub}</small>}
+        </div>
+        {actions}
+      </header>
+      <div className="scroll page-body">{children}</div>
+      {footer && <div className="save-bar">{footer}</div>}
+    </div>,
+    document.body,
+  );
+}
+
+/** A titled group of rows on a page: a quiet caption, then the rows, no box around them. */
+export function Section({ title, aside, children, className }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={"sec" + (className ? " " + className : "")}>
+      {title != null && (
+        <div className="sec-h">
+          <span>{title}</span>
+          {aside}
+        </div>
+      )}
+      <div className="sec-b">{children}</div>
+    </section>
+  );
+}
+
+/** One label / value line in a Section. */
+export const Kv = ({ k, children, strong, tone }: { k: ReactNode; children: ReactNode; strong?: boolean; tone?: "bad" | "good" }) => (
+  <div className={"kv2" + (strong ? " strong" : "") + (tone ? " " + tone : "")}>
+    <span>{k}</span>
+    <b>{children}</b>
+  </div>
+);
+
+/**
+ * One entry in a list, like a chat list: a round avatar, the name and amount on the first line, the
+ * number, date / time and status on the second. Everything else is on the entry's own page.
+ */
+export function TxRow({ name, avatar, tag, meta, amount, status, onClick, off }: { name: string; avatar: ReactNode; tag?: ReactNode; meta: ReactNode; amount: ReactNode; status?: ReactNode; onClick?: () => void; off?: boolean }) {
+  const body = (
+    <>
+      <span className="tx-av">{avatar}</span>
+      <span className="tx-m">
+        <span className="tx-1">
+          <span className="tx-n">
+            {tag}
+            {name}
+          </span>
+          <span className="tx-a">{amount}</span>
+        </span>
+        <span className="tx-2">
+          <span className="tx-meta">{meta}</span>
+          {status}
+        </span>
+      </span>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className={"tx" + (off ? " off" : "")} onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className={"tx" + (off ? " off" : "")}>{body}</div>
+  );
 }
 
 /** Number box that opens the phone's number keyboard. */

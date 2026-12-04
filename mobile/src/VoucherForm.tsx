@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Detail, type Me, type Party, type Saved } from "./api";
-import { cleanNum, money, moneyShort, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
+import { dateText, money, moneyShort, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
 import { ItemSheet, type Line } from "./ItemSheet";
 import { PartyPicker } from "./PartyPicker";
 import { AccountChips } from "./AccountChips";
@@ -185,6 +185,10 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     }
   };
 
+  // how much is paid now: the whole total, nothing (on credit), or a typed part
+  const paySel: "full" | "part" | "none" = paidMode === "full" ? "full" : paidMode === "none" ? "none" : "part";
+  const moreSummary = [d.date === todayLocal() ? "Today" : dateText(d.date), sale ? d.mobile.trim() : d.billNo.trim() ? `Bill ${d.billNo.trim()}` : "", d.note.trim()].filter(Boolean).join(" · ");
+
   return (
     <div className="screen form-screen">
       <header className="bar">
@@ -193,34 +197,12 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
         </button>
         <h1>{sale ? "New sale" : "New purchase"}</h1>
       </header>
-      <div className="scroll pad">
-        <div className="form-card">
-        <div className="row2">
-          <label className="field">
-            <span>{sale ? "Date" : "Purchase date"}</span>
-            <input className="input" type="date" value={d.date} max="2099-12-31" onChange={(e) => set({ date: e.target.value })} />
-          </label>
-          {sale ? (
-            <div className="field">
-              <span>Sale type</span>
-              <div className="seg fit">
-                {(["RETAIL", "WHOLESALE"] as const).map((c) => (
-                  <button type="button" key={c} className={d.channel === c ? "on" : ""} onClick={() => set({ channel: c })}>
-                    {c === "RETAIL" ? "Retail" : "Wholesale"}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <label className="field">
-              <span>Supplier invoice no.</span>
-              <input className="input" value={d.billNo} placeholder="Optional" maxLength={60} onChange={(e) => set({ billNo: e.target.value })} />
-            </label>
-          )}
-        </div>
-
-        <div className="field">
-          <span>Party</span>
+      <div className="scroll">
+        {/* 1. customer / supplier (and the sale type, remembered for each customer) */}
+        <section className="fsec">
+          <div className="fsec-h">
+            <span className="step">1</span> {sale ? "Customer" : "Supplier"}
+          </div>
           <PartyPicker
             kind={sale ? "CUSTOMER" : "SUPPLIER"}
             label="Party"
@@ -232,138 +214,166 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             }}
             none={sale ? { label: "Walk-in customer", hint: "No account. Must be paid in full." } : { label: "No party (cash purchase)", hint: "Must be paid in full." }}
           />
-        </div>
-        </div>
+          {sale && (
+            <div className="seg slim" role="radiogroup" aria-label="Sale type">
+              {(["RETAIL", "WHOLESALE"] as const).map((c) => (
+                <button type="button" role="radio" aria-checked={d.channel === c} key={c} className={d.channel === c ? "on" : ""} onClick={() => set({ channel: c })}>
+                  {c === "RETAIL" ? "Retail" : "Wholesale"}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
 
-        <div className="section-head">
-          <h2>Items {d.lines.length > 0 && <span className="count">{d.lines.length}</span>}</h2>
-        </div>
-        {d.lines.length === 0 && <div className="empty small">No items yet. Tap “Add item” below.</div>}
-        <ul className="lines">
-          {d.lines.map((l) => (
-            <li key={l.key} className="line">
-              <button type="button" className="line-main" onClick={() => setSheet({ edit: l })} aria-label={`Edit ${l.name}`}>
-                <b>{l.name}</b>
-                <small>
-                  {l.group} · {qtyText(l.qty)} {l.unit} × {money(l.rate)}
-                </small>
-                {sale && <CostTag sales={round2(l.qty * l.rate)} cost={costOf(l)} />}
-              </button>
-              <div className="line-amt">{money(round2(l.qty * l.rate))}</div>
-              <button type="button" className="icon-btn del" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l)}>
-                <Icon name="trash" size={19} />
-              </button>
-            </li>
-          ))}
-        </ul>
-        <button type="button" className="btn add big block" onClick={() => setSheet({ edit: null })}>
-          <Icon name="plus" size={22} stroke={2.2} /> Add item
-        </button>
+        {/* 2 + 3. items: search to add, then the list with quantities */}
+        <section className="fsec">
+          <div className="fsec-h">
+            <span className="step">2</span> Items {d.lines.length > 0 && <span className="count">{d.lines.length}</span>}
+          </div>
+          <button type="button" className="add-row" onClick={() => setSheet({ edit: null })}>
+            <Icon name="search" size={19} /> <span>Search and add item</span> <Icon name="plus" size={20} stroke={2.2} />
+          </button>
+          <ul className="lines">
+            {d.lines.map((l) => (
+              <li key={l.key} className="line">
+                <button type="button" className="line-main" onClick={() => setSheet({ edit: l })} aria-label={`Edit ${l.name}`}>
+                  <b>{l.name}</b>
+                  <small>
+                    {qtyText(l.qty)} {l.unit} × {money(l.rate)}
+                    {l.group ? ` · ${l.group}` : ""}
+                  </small>
+                  {sale && <CostTag sales={round2(l.qty * l.rate)} cost={costOf(l)} />}
+                </button>
+                <div className="line-amt">{money(round2(l.qty * l.rate))}</div>
+                <button type="button" className="icon-btn del" aria-label={`Remove ${l.name}`} onClick={() => removeLine(l)}>
+                  <Icon name="close" size={18} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {d.lines.length === 0 && <div className="hint fsec-empty">No items yet.</div>}
+        </section>
 
-        <div className="summary">
-          <div>
-            <span>Subtotal</span>
-            <b>{money(subtotal)}</b>
+        {/* 4. payment, compact */}
+        <section className="fsec">
+          <div className="fsec-h">
+            <span className="step">3</span> Payment
           </div>
-          {sale && (showDiscount || discount > 0) && (
-            <div>
-              <span>Discount</span>
-              <span className="sum-input">
-                <NumInput label="Discount" value={d.discount} onChange={(v) => set({ discount: v })} />
-              </span>
-            </div>
-          )}
-          {sale && !showDiscount && !(discount > 0) && (
-            <div>
-              <button type="button" className="link" style={{ paddingLeft: 0 }} onClick={() => setShowDiscount(true)}>
-                + Add discount
-              </button>
-            </div>
-          )}
-          {(showFreight || freight > 0) && (
-            <div>
-              <span>Freight / transport</span>
-              <span className="sum-input">
-                <NumInput label="Freight" value={d.freight ?? ""} onChange={(v) => set({ freight: v })} />
-              </span>
-            </div>
-          )}
-          {!showFreight && !(freight > 0) && (
-            <div>
-              <button type="button" className="link" style={{ paddingLeft: 0 }} onClick={() => setShowFreight(true)}>
-                + Add freight / transport
-              </button>
-            </div>
-          )}
-          <div className="grand">
-            <span>{sale ? "Invoice total" : "Purchase total"}</span>
-            <b>{money(total)}</b>
-          </div>
-          <div>
-            <span>{sale ? "Amount received" : "Amount paid"}</span>
-            <span className="sum-input">
-              <NumInput label={sale ? "Amount received" : "Amount paid"} value={paidMode === "full" ? (total > 0 ? cleanNum(total.toFixed(2)) : "") : paidMode === "none" ? "" : d.paid} onChange={(v) => set({ paid: v, paidMode: "part" })} />
-            </span>
-          </div>
-          <div className="quick" role="radiogroup" aria-label={sale ? "Amount received" : "Amount paid"}>
-            {(() => {
-              const full = paidMode === "full" || (total > 0 && Math.abs(paidN - total) < 0.005);
-              const none = !full && paidN === 0;
-              return (
-                <>
-                  {!full && !none && <span className="part-tag">Part {sale ? "received" : "paid"}</span>}
-                  <button type="button" role="radio" aria-checked={full} className={"btn small choice" + (full ? " on" : "")} onClick={() => set({ paidMode: "full", paid: "" })}>
-                    {full && <Icon name="check" size={16} stroke={2.6} />} Full amount
+          <div className="pay">
+            {(discount > 0 || freight > 0 || showDiscount || showFreight) && (
+              <div className="pay-row">
+                <span>Subtotal</span>
+                <b>{money(subtotal)}</b>
+              </div>
+            )}
+            {sale && (showDiscount || discount > 0) && (
+              <div className="pay-row">
+                <span>Discount</span>
+                <span className="sum-input">
+                  <NumInput label="Discount" value={d.discount} onChange={(v) => set({ discount: v })} />
+                </span>
+              </div>
+            )}
+            {(showFreight || freight > 0) && (
+              <div className="pay-row">
+                <span>Freight / transport</span>
+                <span className="sum-input">
+                  <NumInput label="Freight" value={d.freight ?? ""} onChange={(v) => set({ freight: v })} />
+                </span>
+              </div>
+            )}
+            {((sale && !showDiscount && !(discount > 0)) || (!showFreight && !(freight > 0))) && (
+              <div className="pay-links">
+                {sale && !showDiscount && !(discount > 0) && (
+                  <button type="button" className="link small" onClick={() => setShowDiscount(true)}>
+                    + Discount
                   </button>
-                  <button type="button" role="radio" aria-checked={none} className={"btn small choice" + (none ? " on" : "")} onClick={() => set({ paidMode: "none", paid: "" })}>
-                    {none && <Icon name="check" size={16} stroke={2.6} />} {sale ? "On credit" : "Nothing paid"}
+                )}
+                {!showFreight && !(freight > 0) && (
+                  <button type="button" className="link small" onClick={() => setShowFreight(true)}>
+                    + Freight / transport
                   </button>
-                </>
-              );
-            })()}
+                )}
+              </div>
+            )}
+            <div className="pay-row total">
+              <span>{sale ? "Invoice total" : "Purchase total"}</span>
+              <b>{money(total)}</b>
+            </div>
+            <div className="pay-row col">
+              <span>{sale ? "Received now" : "Paid now"}</span>
+              <div className="seg slim" role="radiogroup" aria-label={sale ? "Amount received" : "Amount paid"}>
+                <button type="button" role="radio" aria-checked={paySel === "full"} className={paySel === "full" ? "on" : ""} onClick={() => set({ paidMode: "full", paid: "" })}>
+                  Full
+                </button>
+                <button type="button" role="radio" aria-checked={paySel === "part"} className={paySel === "part" ? "on" : ""} onClick={() => set({ paidMode: "part", paid: paySel === "part" ? d.paid : "" })}>
+                  Part
+                </button>
+                <button type="button" role="radio" aria-checked={paySel === "none"} className={paySel === "none" ? "on" : ""} onClick={() => set({ paidMode: "none", paid: "" })}>
+                  {sale ? "Credit" : "Not paid"}
+                </button>
+              </div>
+            </div>
+            {paySel === "part" && (
+              <div className="pay-row">
+                <span>{sale ? "Amount received" : "Amount paid"}</span>
+                <span className="sum-input">
+                  <NumInput label={sale ? "Amount received" : "Amount paid"} value={d.paid} autoFocus={!d.paid} onChange={(v) => set({ paid: v, paidMode: "part" })} />
+                </span>
+              </div>
+            )}
+            {paidN > 0 && (
+              <div className="pay-row col">
+                <span>{sale ? "Received in" : "Paid from"}</span>
+                <AccountChips accounts={me.accounts} value={d.accountId} onChange={(id) => set({ accountId: id })} />
+              </div>
+            )}
+            {outstanding > 0.001 && (
+              <div className="pay-row due">
+                <span>{sale ? "Balance due" : "Balance payable"}</span>
+                <b>{money(outstanding)}</b>
+              </div>
+            )}
           </div>
-          {paidN > 0 && (
-          <div className="field">
-            <span>Payment method</span>
-            <AccountChips accounts={me.accounts} value={d.accountId} onChange={(id) => set({ accountId: id })} />
-          </div>
+        </section>
+
+        {/* secondary: profit, and the optional details. Their values show on the closed header */}
+        <div className="fsec more">
+          {totals && totals.totalSales > 0 && (
+            <Fold plain id="sale-form-profit" title="Profit" summary={totals.costedLines ? `${moneyShort(totals.profit)}${totals.marginPct != null ? ` · ${totals.marginPct}%` : ""}${totals.complete ? "" : " · part pending"}` : "Cost pending"}>
+              <ProfitSummary t={totals} />
+            </Fold>
           )}
-          <div className={"grand " + (outstanding > 0.001 ? "bad" : "")}>
-            <span>{sale ? "Outstanding balance" : "Outstanding payable"}</span>
-            <b>{money(outstanding)}</b>
-          </div>
-        </div>
-        {totals && totals.totalSales > 0 && (
-          <Fold id="sale-form-profit" title="Profit" tone="bg-in" icon={<Icon name="sales" />} summary={totals.costedLines ? `${moneyShort(totals.profit)}${totals.marginPct != null ? ` · ${totals.marginPct}%` : ""}${totals.complete ? "" : " · part pending"}` : "Cost pending"}>
-            <ProfitSummary t={totals} />
+          <Fold plain id={"form-more-" + mode} title="More details" summary={moreSummary} open={/date|mobile|remark/i.test(error)}>
+            <div className="pad-in">
+              <label className="field">
+                <span>{sale ? "Date" : "Purchase date"}</span>
+                <input className="input" type="date" value={d.date} max="2099-12-31" onChange={(e) => set({ date: e.target.value })} />
+              </label>
+              {!sale && (
+                <label className="field">
+                  <span>Supplier invoice no. (optional)</span>
+                  <input className="input" value={d.billNo} placeholder="Optional" maxLength={60} onChange={(e) => set({ billNo: e.target.value })} />
+                </label>
+              )}
+              {sale && (
+                <label className="field">
+                  <span>Customer mobile (optional)</span>
+                  <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
+                </label>
+              )}
+              <label className="field">
+                <span>Remarks (optional)</span>
+                <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
+              </label>
+            </div>
           </Fold>
-        )}
-        {/* optional details: one tap away, their values show on the closed header */}
-        <Fold
-          id={"form-extra-" + mode}
-          title={sale ? "Mobile & remarks" : "Remarks"}
-          tone="bg-brand"
-          icon={<Icon name="note" />}
-          summary={[sale ? d.mobile.trim() : "", d.note.trim()].filter(Boolean).join(" · ") || "Optional"}
-          open={/mobile|remark/i.test(error)}
-        >
-        <div className="pad-in">
-        {sale && (
-          <label className="field">
-            <span>Customer mobile (optional)</span>
-            <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
-          </label>
-        )}
-        <label className="field">
-          <span>Remarks (optional)</span>
-          <input className="input" placeholder="Optional" maxLength={300} value={d.note} onChange={(e) => set({ note: e.target.value })} />
-        </label>
         </div>
-        </Fold>
-        <div style={{ height: 14 }} />
         {error && (
-          <div className="error-box" role="alert">
-            {error}
+          <div className="pad">
+            <div className="error-box" role="alert">
+              {error}
+            </div>
           </div>
         )}
       </div>

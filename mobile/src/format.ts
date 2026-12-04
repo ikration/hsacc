@@ -69,3 +69,31 @@ export function receivePayText(p: { balance: number; receive?: number; pay?: num
 /** A name typed in CAPITALS reads as shouting in a list: show it as "Murtaza Bhai Loha Wala". Only how it looks; the saved name is unchanged. */
 export const nice = (s: string | null | undefined) =>
   s && s.length > 3 && s === s.toUpperCase() && /[A-Z]{2}/.test(s) ? s.toLowerCase().replace(/(^|[\s(./&-])([a-z])/g, (_, a: string, c: string) => a + c.toUpperCase()) : s ?? "";
+
+/** "3:45 pm" from an ISO time, in the phone's time zone. */
+export function timeText(iso: string | null | undefined) {
+  if (!iso) return "";
+  const t = new Date(iso);
+  return isNaN(t.getTime()) ? "" : t.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s?([ap])\.?m\.?/i, " $1m").toLowerCase();
+}
+const ymd = (t: Date) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+/**
+ * Short date (and time) for a list row, like a chat list: "3:45 pm" today, "Yesterday, 3:45 pm", "2 Dec, 3:45 pm",
+ * "2 Dec 2025" in another year. The time is shown only when the entry was made on its own date (not back-dated).
+ */
+export function whenText(date: string, at?: string | null) {
+  const today = todayLocal();
+  const y = new Date();
+  y.setDate(y.getDate() - 1);
+  const t = at ? new Date(at) : null;
+  const time = t && !isNaN(t.getTime()) && ymd(t) === date ? timeText(at) : "";
+  const [yy, mm, dd] = date.split("-").map(Number);
+  const day = date === today ? "Today" : date === ymd(y) ? "Yesterday" : new Date(yy, mm - 1, dd).toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(String(yy) !== today.slice(0, 4) ? { year: "numeric" } : {}) });
+  if (date === today && time) return time;
+  return time ? `${day}, ${time}` : day;
+}
+/** Up to two initials for a name's round avatar ("Pradeep Bhai Jhole" → "PB"). */
+export function initials(name: string) {
+  const w = name.replace(/[^A-Za-z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] ?? "") + (w[1]?.[0] ?? "")).toUpperCase() || "•";
+}
