@@ -201,7 +201,7 @@ async function savedByKey(clientKey: string) {
  * Runs the portal's save. If the same entry was already saved (a double tap or a retry after a lost
  * reply reaching the server at the same moment), that one is returned instead of an error.
  */
-async function saveOnce(clientKey: string, run: () => Promise<void>) {
+export async function saveOnce(clientKey: string, run: () => Promise<void>) {
   try {
     await run();
   } catch (e) {
