@@ -20,6 +20,8 @@ type Draft = {
   note: string;
   lines: Line[];
   discount: string;
+  /** freight / transportation on the bill (sales and purchases); older drafts have none */
+  freight?: string;
   paid: string;
   // full: the whole total is received/paid (the default, so a cash sale needs no tap); none; part: the typed amount
   paidMode?: "full" | "none" | "part";
@@ -37,6 +39,7 @@ const blank = (me: Me, mode: string): Draft => ({
   note: "",
   lines: [],
   discount: "",
+  freight: "",
   paid: "",
   paidMode: mode === "sale" ? "full" : "none",
   // the payment method used last time for this kind of entry
@@ -93,6 +96,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
   const [sheet, setSheet] = useState<{ edit: Line | null } | null>(() => (d.lines.length ? null : { edit: null }));
   const [saving, setSaving] = useState(false);
   const [showDiscount, setShowDiscount] = useState(false);
+  const [showFreight, setShowFreight] = useState(false);
   const busy = useRef(false); // blocks a second tap before the screen updates
   const [error, setError] = useState("");
   const set = (p: Partial<Draft>) => {
@@ -112,14 +116,17 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
 
   const subtotal = useMemo(() => round2(d.lines.reduce((a, l) => a + round2(l.qty * l.rate), 0)), [d.lines]);
   const discount = sale ? parseNum(d.discount) || 0 : 0;
-  const total = round2(subtotal - discount);
+  const freight = parseNum(d.freight ?? "") || 0;
+  // freight is added to the bill, not to the goods: profit stays on the items
+  const goods = round2(subtotal - discount);
+  const total = round2(goods + freight);
   // drafts from older versions have no paidMode: they keep the typed amount
   const paidMode = d.paidMode ?? "part";
   const paidN = paidMode === "full" ? Math.max(0, total) : paidMode === "none" ? 0 : parseNum(d.paid) || 0;
   const outstanding = round2(total - paidN);
   // Cost & Margin (optional): cost of each item from what was typed; null = Cost pending, never zero
   const costOf = (l: Line) => (l.ci ? lineCost(round2(l.qty * l.rate), l.qty, l.ci) : null);
-  const share = subtotal > 0 ? total / subtotal : 1;
+  const share = subtotal > 0 ? goods / subtotal : 1;
   const totals = sale ? saleTotals(d.lines.map((l) => ({ sales: round2(round2(l.qty * l.rate) * share), cost: costOf(l) }))) : null;
 
   const cancel = async () => {
@@ -147,6 +154,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     if (!d.date) problem = "Choose the date.";
     else if (!d.lines.length) problem = "Add at least one item.";
     else if (discount < 0 || discount > subtotal) problem = "Discount can't be more than the subtotal.";
+    else if (freight < 0) problem = "Freight can't be below zero.";
     else if (paidN > total + 0.001) problem = `${sale ? "Amount received" : "Amount paid"} can't be more than the total.`;
     else if (paidN > 0 && !d.accountId) problem = "Choose the payment method.";
     else if (sale && d.lines.some((l) => (costOf(l) ?? 0) < 0)) problem = "An item's cost is below zero. Check its margin.";
@@ -160,8 +168,8 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
     setError("");
     try {
       const body = sale
-        ? { clientKey: d.clientKey, date: d.date, channel: d.channel, partyId: d.party?.id ?? null, mobile: d.mobile.trim() || null, note: d.note.trim() || null, discount, received: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, cost: costOf(l) })) }
-        : { clientKey: d.clientKey, date: d.date, partyId: d.party?.id ?? null, billNo: d.billNo.trim() || null, note: d.note.trim() || null, paid: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) };
+        ? { clientKey: d.clientKey, date: d.date, channel: d.channel, partyId: d.party?.id ?? null, mobile: d.mobile.trim() || null, note: d.note.trim() || null, discount, freight, received: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, cost: costOf(l) })) }
+        : { clientKey: d.clientKey, date: d.date, partyId: d.party?.id ?? null, billNo: d.billNo.trim() || null, note: d.note.trim() || null, freight, paid: paidN, accountId: paidN > 0 ? d.accountId : null, lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate })) };
       const saved = await api<Saved>(sale ? "/sales" : "/purchases", { method: "POST", body, timeoutMs: 45000 });
       localStorage.removeItem(draftKey(mode));
       if (paidN > 0) rememberAccount(sale ? "sale" : "purchase", d.accountId);
@@ -269,6 +277,21 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
             <div>
               <button type="button" className="link" style={{ paddingLeft: 0 }} onClick={() => setShowDiscount(true)}>
                 + Add discount
+              </button>
+            </div>
+          )}
+          {(showFreight || freight > 0) && (
+            <div>
+              <span>Freight / transport</span>
+              <span className="sum-input">
+                <NumInput label="Freight" value={d.freight ?? ""} onChange={(v) => set({ freight: v })} />
+              </span>
+            </div>
+          )}
+          {!showFreight && !(freight > 0) && (
+            <div>
+              <button type="button" className="link" style={{ paddingLeft: 0 }} onClick={() => setShowFreight(true)}>
+                + Add freight / transport
               </button>
             </div>
           )}

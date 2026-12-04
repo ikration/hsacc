@@ -101,7 +101,9 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     const balance = amount.minus(paid);
     const sum: SummaryRow[] = [{ label: "Subtotal", value: m(subtotal) }];
     if (!discount.isZero()) sum.push({ label: "Discount", value: "−" + m(discount) });
-    const roundOff = amount.minus(subtotal.minus(discount));
+    const freight = D(v.freight);
+    if (!freight.isZero()) sum.push({ label: "Freight / transport", value: m(freight) });
+    const roundOff = amount.minus(subtotal.minus(discount).plus(freight));
     if (!roundOff.isZero()) sum.push({ label: "Adjustment", value: m(roundOff) });
     sum.push({ label: "Grand total", value: m(amount), strong: true }, { label: "Paid", value: m(paid), tone: "good" }, { label: "Balance due", value: m(balance.gt(0) ? balance : ZERO), strong: true, tone: balance.gt(0) ? "bad" : undefined });
     pdf.summary(sum);
@@ -110,7 +112,7 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     // bank details and payment QR from Settings (customer-facing sales invoices, not credit notes)
     if (!v.isReturn) await pdf.paymentDetails();
     if (v.note) pdf.paragraph("Notes", v.note);
-    pdf.signatures(["Customer's signature", `For ${profile.shopName}`]);
+    await pdf.signatures(["Customer's signature", `For ${profile.shopName}`], { signed: true });
     return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, v.isReturn ? "SalesReturn" : "SalesInvoice", v.number) };
   }
 
@@ -132,7 +134,9 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     );
     const balance = amount.minus(paid);
     const sum: SummaryRow[] = [{ label: "Subtotal", value: m(subtotal) }];
-    const diff = amount.minus(subtotal);
+    const freight = D(v.freight);
+    if (!freight.isZero()) sum.push({ label: "Freight / transport", value: m(freight) });
+    const diff = amount.minus(subtotal).minus(freight);
     if (!diff.isZero()) sum.push({ label: "Adjustment", value: m(diff) });
     sum.push({ label: "Grand total", value: m(amount), strong: true }, { label: `Paid${v.account ? " (" + v.account.name + ")" : ""}`, value: m(paid), tone: "good" }, { label: "Balance due", value: m(balance.gt(0) ? balance : ZERO), strong: true, tone: balance.gt(0) ? "bad" : undefined });
     pdf.summary(sum);
@@ -163,7 +167,7 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
       const b = (await partyBalances(undefined, { ids: [v.partyId] }))[0];
       if (b) pdf.paragraph("Account balance now", `To receive ${m(b.receive)} · To pay ${m(b.pay)} · ${netWords(b.balance, m)}`);
     }
-    pdf.signatures(v.type === "RECEIPT" ? ["Paid by", `Received by, for ${profile.shopName}`] : v.type === "PAYMENT" ? ["Receiver's signature", `For ${profile.shopName}`] : ["Prepared by", "Authorised signatory"]);
+    await pdf.signatures(v.type === "RECEIPT" ? ["Paid by", `Received by, for ${profile.shopName}`] : v.type === "PAYMENT" ? ["Receiver's signature", `For ${profile.shopName}`] : ["Prepared by", "Authorised signatory"], { signed: v.type === "RECEIPT" });
     return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, T[1], v.number) };
   }
 

@@ -61,6 +61,16 @@ Purchases aren't complete enough to work out profit, so the cost is typed when t
 - Invoices and receipts (PDF and print) never show cost, profit or margin.
 - Data: `SaleValueLine.costEntered` and `VoucherLine.enteredCost` (migration `20261130150000_manual_sale_cost`, additive). Old value lines saved without a margin (cost = sales) are marked Cost pending; old item-wise sales are Cost pending (the stock average cost is still used for stock value, not for profit). Stock, cash, bank, party balances, receipts and payments are unchanged. Calculations: `src/lib/margin.ts` (copied to `mobile/src/margin.ts`), reports: `src/lib/sale-profit.ts`.
 
+## Freight / transportation
+
+- Sales (item-wise, retail / wholesale by value, and the app's invoice) and purchases (portal and app) have **+ Add freight / transport** under the items, next to the discount. The freight is added to the bill total: the party's balance, money received / paid, the invoice PDF ("Freight / transport" line above the grand total) and the statement ("Wholesale sale (incl. freight 250.00)") all include it.
+- It is not added to the line amounts, so stock value, sales of goods, cost, profit and margin stay on the goods alone. Sales summaries show it apart (`salesSummary().freight`) so cash / bank / credit still add up.
+- Data: `Voucher.freight` (migration `20261204100000_freight`, additive, 0 for older entries).
+
+## Signature on invoices
+
+- Sales invoice PDFs (and receipt vouchers) print the shop's signature above "For Husaini Shop" by default. The image is `public/signature.png` (transparent background); replace that file to change it.
+
 ## Sales returns and purchase returns
 
 - **App**: Sales → **Sales return**, Purchase → **Purchase return** (a return without a bill: party and items as on a new entry). Or open a sale / purchase and tap **Return items**: party, sale type, items and the prices actually charged (after any discount) are filled in with every item at its full quantity, so a full return is one tap on Save; − / + or typing change the quantity. Refund: **Full refund** (cash / bank, the method used last time) or **Adjust in account** (the default when the bill was on credit).

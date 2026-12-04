@@ -89,6 +89,8 @@ export type Detail = {
   note: string | null;
   status: string;
   discount: number;
+  /** freight / transportation on the bill (older portals don't send it) */
+  freight?: number;
   subtotal: number;
   amount: number;
   paid: number;

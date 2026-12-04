@@ -245,6 +245,9 @@ model Voucher {
   // Sales only: retail or wholesale, and the invoice discount (already taken off the line amounts)
   channel           Channel?
   discount          Decimal          @default(0) @db.Decimal(14, 2)
+  // Sales and purchases: freight / transportation charged on the bill, added to the total (amount)
+  // but not to the line amounts, so stock, cost and profit stay on the goods alone
+  freight           Decimal          @default(0) @db.Decimal(14, 2)
   payments          VoucherPayment[]
   billNo            String?
   note              String?

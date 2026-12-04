@@ -577,13 +577,32 @@ export class BrandedPdf {
     this.y -= 8;
   }
 
-  /** Signature lines at the bottom of a voucher. */
-  signatures(labels: string[]) {
-    this.ensure(60);
-    this.y -= 34;
+  /**
+   * Signature lines at the bottom of a voucher. With `signed`, the shop's signature (Shop Profile)
+   * is printed above the last line, the shop's side.
+   */
+  async signatures(labels: string[], opts: { signed?: boolean } = {}) {
+    let sig: PDFImage | null = null;
+    if (opts.signed && this.profile.signature) {
+      try {
+        const s = this.profile.signature;
+        sig = s.type === "png" ? await this.doc.embedPng(s.bytes) : await this.doc.embedJpg(s.bytes);
+      } catch {
+        sig = null; // a damaged image must never stop the PDF
+      }
+    }
+    const sigH = 54;
+    this.ensure(sig ? 60 + sigH - 26 : 60);
+    this.y -= sig ? 34 + sigH - 26 : 34;
     const w = 150;
     labels.forEach((l, i) => {
       const x = i === 0 ? MARGIN : this.W - MARGIN - w;
+      if (sig && i === labels.length - 1) {
+        // fitted into a box above the line, never stretched
+        const s = Math.min((w - 20) / sig.width, sigH / sig.height);
+        const iw = sig.width * s, ih = sig.height * s;
+        this.page.drawImage(sig, { x: x + (w - iw) / 2, y: this.y + 2, width: iw, height: ih });
+      }
       this.page.drawLine({ start: { x, y: this.y }, end: { x: x + w, y: this.y }, thickness: 0.7, color: MUTE });
       this.text(l, 0, this.y - 11, 8, { color: MUTE, center: x + w / 2 });
     });

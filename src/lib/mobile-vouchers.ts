@@ -108,7 +108,9 @@ export async function voucherDetail(type: VoucherType, id: number) {
     note: v.note,
     status: payStatus(v.status, amount, paid),
     discount: num(v.discount),
-    subtotal: num(amount.plus(D(v.discount))),
+    // freight / transportation on the bill: part of amount, not of the goods (subtotal)
+    freight: num(v.freight),
+    subtotal: num(amount.plus(D(v.discount)).minus(D(v.freight))),
     amount: num(amount),
     paid: num(paid),
     outstanding: num(amount.minus(paid)),
@@ -201,6 +203,7 @@ const saleS = z.object({
   mobile: optText(20),
   note: optText(),
   discount: amountS.default(0),
+  freight: amountS.default(0),
   received: amountS.default(0),
   accountId: z.number().int().positive().nullable().optional(),
   lines: z.array(lineS).min(1, "Add at least one item").max(200),
@@ -218,6 +221,7 @@ export async function createSale(user: CurrentUser, body: unknown) {
     partyId: d.partyId ?? null,
     note,
     discount: d.discount,
+    freight: d.freight,
     lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, rate: l.rate, amount: lineAmount(l).toNumber(), cost: l.cost ?? null })),
     payments: d.received > 0 ? [{ accountId: d.accountId, amount: d.received }] : [],
   }));
@@ -284,6 +288,7 @@ const purchaseS = z.object({
   billNo: optText(60),
   note: optText(),
   paid: amountS.default(0),
+  freight: amountS.default(0),
   accountId: z.number().int().positive().nullable().optional(),
   lines: z.array(lineS).min(1, "Add at least one item").max(200),
 });
@@ -298,6 +303,7 @@ export async function createPurchase(body: unknown) {
     billNo: d.billNo,
     note: d.note,
     paidAmount: d.paid,
+    freight: d.freight,
     accountId: d.paid > 0 ? d.accountId : null,
     lines: d.lines.map((l) => ({ productId: l.productId, qty: l.qty, amount: lineAmount(l).toNumber() })),
   }));

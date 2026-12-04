@@ -25,6 +25,8 @@ export type SaleInitial = {
   partyId: number | null;
   note: string;
   discount: string;
+  /** freight / transportation charged on the invoice, added to the total */
+  freight: string;
   /** cost: the line cost typed at the sale, null = Cost pending */
   lines: { productId: number; qty: string; rate: string; amount: string; cost: string | null }[];
   payments: { accountId: number; amount: string }[];
@@ -39,6 +41,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
   const [note, setNote] = useState(initial.note);
   const [discount, setDiscount] = useState(initial.discount);
+  const [freight, setFreight] = useState(initial.freight);
   const [lines, setLines] = useState<Line[]>(
     initial.lines.length ? initial.lines.map((l, i) => ({ key: i, productId: l.productId, qty: l.qty, rate: l.rate, amount: l.amount, ci: costInputFrom(l.cost === null ? null : n(l.cost), n(l.qty) || null) })) : [],
   );
@@ -63,6 +66,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   };
   const [draft, setDraft] = useState<Line | null>(null);
   const [showDiscount, setShowDiscount] = useState(!!n(initial.discount));
+  const [showFreight, setShowFreight] = useState(!!n(initial.freight));
   const setD = (p: Partial<Line>) => setDraft((d) => (d ? patch(d, p) : d));
   const openNew = () => setDraft({ key: -1, productId: "", qty: "", rate: "", amount: "", ci: costInputFrom(null, 1) });
   const close = useCallback(() => setDraft(null), []);
@@ -75,9 +79,11 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   };
 
   const gross = r2(lines.reduce((a, l) => a + n(l.amount), 0));
-  const total = r2(gross - n(discount));
+  const goods = r2(gross - n(discount));
+  // freight is added to the bill, not to the goods: profit stays on the goods alone
+  const total = r2(goods + n(freight));
   // profit is on the amount after the invoice discount, shared over the lines like the saved sale
-  const share = gross > 0 ? total / gross : 1;
+  const share = gross > 0 ? goods / gross : 1;
   const totals = saleTotals(lines.map((l) => ({ sales: r2(n(l.amount) * share), cost: costOf(l) })));
   const cash = accounts.find((a) => a.type === "CASH");
   const bank = accounts.find((a) => a.type !== "CASH");
@@ -103,6 +109,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
     partyId: partyId === "" ? null : partyId,
     note,
     discount: discount || "0",
+    freight: freight || "0",
     lines: lines
       .filter((l) => l.productId !== "" || n(l.qty) || n(l.amount))
       .map((l) => ({ productId: l.productId, groupId: prod(l.productId)?.groupId ?? null, qty: l.qty, rate: l.rate === "" ? null : l.rate, amount: l.amount || "0", cost: costOf(l) })),
@@ -174,6 +181,14 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
             </div>
           ) : (
             <button type="button" onClick={() => setShowDiscount(true)} className="text-[13px] font-semibold text-navy">+ Add discount</button>
+          )}
+          {showFreight ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-mute">Freight / transport ₹</span>
+              <input inputMode="decimal" value={freight} onChange={(e) => setFreight(e.target.value)} aria-label="Freight" className={`${inputCls} min-h-9! w-36 text-right`} autoFocus={!n(initial.freight)} />
+            </div>
+          ) : (
+            <button type="button" onClick={() => setShowFreight(true)} className="block text-[13px] font-semibold text-navy">+ Add freight / transport</button>
           )}
           <div className="flex justify-between text-base font-semibold"><span>Total</span><span className="num">₹{fmt(total)}</span></div>
         </div>

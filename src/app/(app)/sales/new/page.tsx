@@ -47,7 +47,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
     return (
       <>
         <PageHead title={wholesale ? "Wholesale sale" : "Retail sale"} sub="Exact items and quantities; stock goes down exactly." actions={switcher} />
-        <SaleForm key={type} products={products} groups={groups} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", discount: "", lines: [], payments: [] }} />
+        <SaleForm key={type} products={products} groups={groups} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", discount: "", freight: "", lines: [], payments: [] }} />
       </>
     );
   }
@@ -59,7 +59,7 @@ export default async function NewSale({ searchParams }: { searchParams: Promise<
         sub={wholesale ? "One party's goods, by group" : <>The day&apos;s counter sales, by group. One total for the whole day? Use <Link className="text-navy underline" href="/sales/day-end">Day-end retail total</Link>.</>}
         actions={switcher}
       />
-      <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", lines: [], payments: [], credit: "" }} />
+      <ValueSaleForm key={type} groups={groups} items={itemList} narrations={narrations} customers={customers} accounts={accounts} initial={{ channel: wholesale ? "WHOLESALE" : "RETAIL", date: todayStr(), partyId, note: "", lines: [], payments: [], credit: "", freight: "" }} />
     </>
   );
 }

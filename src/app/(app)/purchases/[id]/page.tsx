@@ -32,7 +32,7 @@ export default async function PurchaseDetail({ params, searchParams }: { params:
         <Card><div className="text-[13px] text-mute">On account</div><div className="num font-semibold">{due.gt(0) ? <Tag tone="brand">{fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</div></Card>
       </div>
       <Table head={<tr><th className={th}>Product</th><th className={thR}>Qty</th><th className={thR}>Amount</th><th className={thR}>Avg rate</th></tr>}
-        foot={<tr><td>Total</td><td /><td className="num text-right">{fmtMoney(v.amount)}</td><td /></tr>}>
+        foot={<>{!D(v.freight).isZero() && <tr><td>Freight / transport</td><td /><td className="num text-right">{fmtMoney(v.freight)}</td><td /></tr>}<tr><td>Total</td><td /><td className="num text-right">{fmtMoney(v.amount)}</td><td /></tr></>}>
         {v.lines.map((l) => (
           <tr key={l.id}>
             <td><Link className="text-navy" href={`/stock/products/${l.productId}`}>{l.product.name}</Link></td>
