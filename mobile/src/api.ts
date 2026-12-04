@@ -78,11 +78,15 @@ export type Item = { id: number; name: string; code: string | null; unit: string
 /** balance: net (+ they owe us, - we owe them). receive / pay: To receive and To pay, kept apart (a party can be both). */
 export type Party = { id: number; name: string; phone: string | null; town: string | null; balance: number; receive?: number; pay?: number; type?: "CUSTOMER" | "SUPPLIER" | "BOTH" };
 /** isReturn: a sales / purchase return (portals from 1.0.15): amount and paid are negative. */
-export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null; isReturn?: boolean; returnOf?: string | null };
+export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null; isReturn?: boolean; returnOf?: string | null; at?: string };
+/** Today's figures on the first page of a list (portals from app 1.0.19): total net of returns, entries, unpaid on them. */
+export type TodayFigures = { date: string; total: number; count: number; pending: number };
 export type Detail = {
   id: number;
   number: string;
   date: string;
+  /** when it was entered (portals from app 1.0.19) */
+  at?: string;
   channel: string | null;
   party: { id: number; name: string; phone: string | null } | null;
   billNo: string | null;
