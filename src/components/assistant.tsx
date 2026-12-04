@@ -1,0 +1,340 @@
+"use client";
+// The AI shop assistant in the portal: a floating button that opens a small conversation panel with
+// a microphone and a text box. Everything goes through /api/mobile/assistant on our own server; the
+// Gemini key never reaches the browser. Entries the assistant prepares are shown as a preview with
+// Confirm / Edit / Cancel and are saved only when Confirm is tapped (or the user says yes).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { micError, micSupported, startRecording, type RecorderHandle } from "@/lib/ai/recorder";
+
+type Preview = { title: string; fields: [string, string][]; lines?: { name: string; qty: string; rate: string; amount: string }[]; totals?: [string, string][]; notes?: string[] };
+type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: "open" | "saving" | "saved" | "failed" | "cancelled" | "replaced"; reference?: string | null; voucherId?: number | null; message?: string };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft };
+type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string } | null; discarded: number | null };
+type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
+
+const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
+const SPEAK_KEY = "hs_ai_speak";
+const LINK: Record<string, string> = { sale: "/sales/", dayend: "/sales/", purchase: "/purchases/", receipt: "/money/", payment: "/money/", expense: "/expenses/", transfer: "/accounts/transfer/", adjustment: "/stock/adjust/", "party-new": "/parties/", "party-update": "/parties/", item: "/stock/products/" };
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 70000);
+  try {
+    const r = await fetch("/api/mobile/assistant" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal });
+    const data = await r.json().catch(() => ({ error: `Server error (${r.status}).` }));
+    if (!r.ok) throw new Error(data.error || `Server error (${r.status}).`);
+    return data as T;
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw new Error("The assistant took too long. Please try again.");
+    if (e instanceof TypeError) throw new Error("Could not reach the server. Check the internet and try again.");
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function speakOut(text: string, lang: string) {
+  if (typeof window === "undefined" || !window.speechSynthesis || !text) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const v = window.speechSynthesis.getVoices().find((x) => x.lang.replace("_", "-") === lang) ?? window.speechSynthesis.getVoices().find((x) => x.lang.startsWith(lang.slice(0, 2)));
+  if (v) u.voice = v;
+  window.speechSynthesis.speak(u);
+}
+
+export function AssistantButton({ hidden }: { hidden?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {!hidden && !open && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open the AI assistant"
+          title="AI assistant"
+          className="no-print fixed right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] z-30 flex size-14 items-center justify-center rounded-full bg-navy text-white shadow-[0_6px_16px_rgba(11,74,139,.35)] active:bg-navy-dark md:bottom-6 md:right-6"
+        >
+          <MicIcon className="size-6" />
+        </button>
+      )}
+      {open && <AssistantPanel onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function AssistantPanel({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const [conv, setConv] = useState(newId);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [speak, setSpeak] = useState(true);
+  const [ready, setReady] = useState<boolean | null>(null);
+  const rec = useRef<RecorderHandle | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const savedAny = useRef(false);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    setSpeak(localStorage.getItem(SPEAK_KEY) !== "0");
+    fetch("/api/mobile/assistant").then((r) => r.json()).then((d) => setReady(!!d.ready)).catch(() => setReady(null));
+    const k = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("keydown", k);
+    return () => {
+      window.removeEventListener("keydown", k);
+      rec.current?.cancel();
+      window.speechSynthesis?.cancel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [msgs, busy, listening]);
+
+  const close = () => {
+    rec.current?.cancel();
+    window.speechSynthesis?.cancel();
+    if (savedAny.current) router.refresh();
+    onClose();
+  };
+
+  const add = (m: Omit<Msg, "id">) => {
+    const id = ++seq.current;
+    setMsgs((x) => [...x, { ...m, id }]);
+    return id;
+  };
+  const patchDraft = useCallback((draftId: number, p: Partial<Draft>) => setMsgs((x) => x.map((m) => (m.draft?.id === draftId ? { ...m, draft: { ...m.draft, ...p } } : m))), []);
+
+  const send = async (body: { text?: string; audio?: { mimeType: string; data: string } }) => {
+    if (busy) return;
+    window.speechSynthesis?.cancel();
+    const history = msgs.filter((m) => !m.error && m.text).slice(-12).map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }));
+    const userId = add({ role: "user", text: body.text ?? "", voice: !!body.audio });
+    setBusy(true);
+    try {
+      const r = await post<TurnReply>("", { conversationId: conv, history, ...body });
+      setMsgs((x) => {
+        let out = x.map((m) => (m.id === userId ? { ...m, text: r.heard || m.text || "(voice)" } : m));
+        if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
+        if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
+        if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
+        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined }];
+      });
+      if (r.saved?.status === "SAVED") savedAny.current = true;
+      if (speak) speakOut(r.speak || r.reply, r.language);
+    } catch (e) {
+      setMsgs((x) => x.map((m) => (m.id === userId && !m.text ? { ...m, text: "(voice)" } : m)));
+      add({ role: "assistant", text: (e as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mic = async () => {
+    if (listening) return rec.current?.stop();
+    if (busy) return;
+    if (!micSupported()) return add({ role: "assistant", text: "This browser can't record. Please type instead.", error: true });
+    window.speechSynthesis?.cancel();
+    try {
+      const { handle, done } = await startRecording(setLevel);
+      rec.current = handle;
+      setListening(true);
+      const r = await done;
+      rec.current = null;
+      setListening(false);
+      if (r) await send({ audio: { mimeType: r.mimeType, data: r.data } });
+    } catch (e) {
+      setListening(false);
+      add({ role: "assistant", text: micError(e), error: true });
+    }
+  };
+
+  const confirm = async (d: Draft) => {
+    if (d.state !== "open" && d.state !== "failed") return;
+    patchDraft(d.id, { state: "saving" });
+    try {
+      const r = await post<Result>("/confirm", { draftId: d.id });
+      patchDraft(d.id, stateOf(r));
+      if (r.status === "SAVED") {
+        savedAny.current = true;
+        if (speak) speakOut(r.message, "en-IN");
+      }
+    } catch (e) {
+      patchDraft(d.id, { state: "failed", message: `Not saved: ${(e as Error).message}` });
+    }
+  };
+  const cancel = async (d: Draft) => {
+    patchDraft(d.id, { state: "cancelled" });
+    await post<Result>("/discard", { draftId: d.id }).catch(() => {});
+  };
+  const edit = () => {
+    setText("");
+    input.current?.focus();
+    input.current?.setAttribute("placeholder", "Say or type what to change…");
+  };
+  const restart = () => {
+    rec.current?.cancel();
+    window.speechSynthesis?.cancel();
+    setMsgs([]);
+    setConv(newId());
+  };
+
+  return (
+    <div className="no-print hs-fade fixed inset-0 z-50 bg-black/30 md:bg-transparent md:pointer-events-none" onClick={close}>
+      <div
+        role="dialog"
+        aria-label="AI assistant"
+        onClick={(e) => e.stopPropagation()}
+        className="hs-sheet pointer-events-auto absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col rounded-t-2xl bg-white shadow-xl md:inset-x-auto md:right-6 md:bottom-6 md:h-[min(640px,calc(100vh-48px))] md:w-[400px] md:rounded-2xl md:border md:border-line"
+      >
+        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <span className="flex size-8 items-center justify-center rounded-full bg-tint text-navy"><MicIcon className="size-[18px]" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold">Shop assistant</div>
+            <div className="text-xs text-mute">Speak or type in English, Hindi or Hinglish</div>
+          </div>
+          <button type="button" onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) window.speechSynthesis?.cancel(); }} title={speak ? "Voice replies on" : "Voice replies off"} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} className={`flex size-9 items-center justify-center rounded-lg ${speak ? "text-navy" : "text-[#98a2b3]"} hover:bg-bg`}>
+            <SpeakerIcon off={!speak} className="size-5" />
+          </button>
+          {msgs.length > 0 && <button type="button" onClick={restart} className="rounded-lg px-2 py-1.5 text-[13px] font-semibold text-navy hover:bg-bg">New</button>}
+          <button type="button" onClick={close} aria-label="Close" className="flex size-9 items-center justify-center rounded-lg text-mute hover:bg-bg">
+            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+          {ready === false && <div className="rounded-xl bg-[#fff6e5] px-3 py-2.5 text-[13.5px] text-[#9a5b00]">The assistant is not set up yet: the owner needs to add GEMINI_API_KEY in the hosting settings (Vercel → Settings → Environment Variables) and redeploy.</div>}
+          {msgs.length === 0 && (
+            <div className="pt-6 text-center">
+              <div className="text-[15px] font-semibold">Tap the mic and speak</div>
+              <p className="mx-auto mt-1 max-w-[300px] text-[13.5px] text-mute">I prepare the entry and show it to you. Nothing is saved until you confirm.</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {["How much did we sell today?", "Who owes us the most?", "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
+                  <button key={s} type="button" onClick={() => send({ text: s })} className="rounded-full border border-line px-3 py-1.5 text-[13px] text-[#344054] hover:bg-bg">{s}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {msgs.map((m) =>
+            m.role === "user" ? (
+              <div key={m.id} className="flex justify-end">
+                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-navy px-3.5 py-2 text-[14.5px] text-white">
+                  {m.voice && <MicIcon className="mr-1 inline size-3.5 align-[-2px] opacity-80" />}
+                  {m.text || <span className="opacity-80">Voice message…</span>}
+                </div>
+              </div>
+            ) : (
+              <div key={m.id} className="space-y-2">
+                <div className={`max-w-[92%] whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2 text-[14.5px] ${m.error ? "bg-[#fef3f2] text-[#b42318]" : "bg-bg"}`}>{m.text}</div>
+                {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
+              </div>
+            ),
+          )}
+          {busy && <div className="flex items-center gap-2 text-[13.5px] text-mute"><Dots /> Understanding…</div>}
+          <div ref={end} />
+        </div>
+
+        <div className="border-t border-line p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+          {listening ? (
+            <button type="button" onClick={mic} className="flex w-full items-center gap-3 rounded-xl bg-tint px-3 py-3 text-left">
+              <span className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-[#b42318] text-white">
+                <span className="absolute inset-0 rounded-full bg-[#b42318]/30" style={{ transform: `scale(${1 + level * 0.6})`, transition: "transform 80ms" }} />
+                <span className="relative size-3.5 rounded-sm bg-white" />
+              </span>
+              <span>
+                <span className="block text-[14.5px] font-semibold text-navy">Listening…</span>
+                <span className="block text-[12.5px] text-mute">Tap to stop. It stops by itself when you pause.</span>
+              </span>
+            </button>
+          ) : (
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (t) { setText(""); input.current?.setAttribute("placeholder", "Type a message…"); send({ text: t }); } }}>
+              <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" maxLength={2000} className="h-11 min-w-0 flex-1 rounded-full border border-line bg-white px-4 outline-none focus:border-navy" />
+              {text.trim() ? (
+                <button type="submit" disabled={busy} className="flex size-11 shrink-0 items-center justify-center rounded-full bg-navy text-white disabled:opacity-50" aria-label="Send">
+                  <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+                </button>
+              ) : (
+                <button type="button" onClick={mic} disabled={busy} className="flex size-11 shrink-0 items-center justify-center rounded-full bg-navy text-white disabled:opacity-50" aria-label="Speak">
+                  <MicIcon className="size-5" />
+                </button>
+              )}
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const stateOf = (r: Result): Partial<Draft> => ({ state: r.status === "SAVED" ? "saved" : r.status === "SAVING" ? "saving" : r.status === "CANCELLED" ? "cancelled" : "failed", reference: r.reference, voucherId: r.voucherId, message: r.message });
+
+function DraftCard({ d, onConfirm, onEdit, onCancel }: { d: Draft; onConfirm: () => void; onEdit: () => void; onCancel: () => void }) {
+  const p = d.preview;
+  const dim = d.state === "replaced" || d.state === "cancelled";
+  return (
+    <div className={`rounded-xl border ${d.state === "saved" ? "border-[#15803d]/40" : "border-line"} bg-white ${dim ? "opacity-55" : ""}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+        <div className="text-[14px] font-semibold">{p.title}</div>
+        <span className={`text-[12px] font-semibold ${d.state === "saved" ? "text-good" : d.state === "failed" ? "text-danger" : "text-mute"}`}>
+          {{ open: "Not saved yet", saving: "Saving…", saved: "Saved", failed: "Not saved", cancelled: "Discarded", replaced: "Replaced" }[d.state]}
+        </span>
+      </div>
+      <div className="space-y-1 px-3 py-2 text-[13.5px]">
+        {p.fields.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3"><span className="text-mute">{k}</span><span className="text-right font-medium">{v}</span></div>
+        ))}
+        {p.lines && p.lines.length > 0 && (
+          <div className="mt-1.5 divide-y divide-line border-y border-line">
+            {p.lines.map((l, i) => (
+              <div key={i} className="flex items-baseline justify-between gap-2 py-1.5">
+                <span className="min-w-0"><span className="font-medium">{l.name}</span><span className="block text-[12.5px] text-mute">{l.qty}{l.rate ? ` × ${l.rate}` : ""}</span></span>
+                <span className="num font-medium">{l.amount}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {p.totals?.map(([k, v]) => (
+          <div key={k} className={`flex justify-between gap-3 ${k === "Total" ? "pt-1 text-[15px] font-semibold" : ""}`}><span className={k === "Total" ? "" : "text-mute"}>{k}</span><span className="num text-right">{v}</span></div>
+        ))}
+        {p.notes?.map((n) => <div key={n} className="rounded-lg bg-[#fff6e5] px-2.5 py-1.5 text-[12.5px] text-[#9a5b00]">{n}</div>)}
+        {d.message && d.state !== "open" && <div className={`text-[13px] font-medium ${d.state === "saved" ? "text-good" : d.state === "failed" ? "text-danger" : "text-mute"}`}>{d.message}</div>}
+        {d.state === "saved" && d.voucherId && LINK[d.kind] && <a href={LINK[d.kind] + d.voucherId} className="inline-block text-[13px] font-semibold text-navy">Open {d.reference} →</a>}
+      </div>
+      {(d.state === "open" || d.state === "failed" || d.state === "saving") && (
+        <div className="flex gap-2 border-t border-line p-2">
+          <button type="button" onClick={onConfirm} disabled={d.state === "saving"} className="h-10 flex-1 rounded-lg bg-navy text-[14px] font-semibold text-white disabled:opacity-60">{d.state === "saving" ? "Saving…" : d.state === "failed" ? "Try again" : "Confirm"}</button>
+          <button type="button" onClick={onEdit} disabled={d.state === "saving"} className="h-10 rounded-lg border border-line px-3.5 text-[14px] font-semibold">Edit</button>
+          <button type="button" onClick={onCancel} disabled={d.state === "saving"} className="h-10 rounded-lg border border-line px-3.5 text-[14px] font-semibold text-mute">Cancel</button>
+        </div>
+      )}
+      {d.sensitive && d.state === "open" && <div className="px-3 pb-2 text-[12px] text-mute">Sensitive change: only the Confirm button saves it.</div>}
+    </div>
+  );
+}
+
+const Dots = () => (
+  <span className="inline-flex gap-1">
+    {[0, 1, 2].map((i) => <span key={i} className="hs-pulse size-1.5 rounded-full bg-mute" style={{ animationDelay: `${i * 150}ms` }} />)}
+  </span>
+);
+
+export function MicIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2" />
+    </svg>
+  );
+}
+function SpeakerIcon({ className, off }: { className?: string; off?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      {off ? <path d="m16 9.5 5 5m0-5-5 5" /> : <path d="M16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11" />}
+    </svg>
+  );
+}

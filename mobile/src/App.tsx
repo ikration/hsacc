@@ -12,6 +12,7 @@ import { More } from "./More";
 import { Home, type Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
+import { Assistant, MicIcon } from "./Assistant";
 
 // Native side (AppLaunchPlugin.java): "freshLaunch" when the app icon is tapped while the app is still in memory
 const AppLaunch = registerPlugin<{ addListener(e: "freshLaunch", fn: () => void): Promise<PluginListenerHandle> }>("AppLaunch");
@@ -31,6 +32,8 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [offlineMsg, setOfflineMsg] = useState("");
   const [tab, setTab] = useState<Tab>("home");
+  // the AI assistant opens over every tab; the tab underneath reloads when it closes (it counts as inactive)
+  const [aiOpen, setAiOpen] = useState(false);
   // a shortcut from Home or More: which tab, and a counter so the same shortcut can be repeated.
   // Shortcuts open a page (the list), never an entry form straight away.
   const [openReports, setOpenReports] = useState(0);
@@ -134,23 +137,31 @@ export default function App() {
     <div className="app">
       <main className="tabs">
         <section hidden={tab !== "home"}>
-          <Home me={me} active={tab === "home"} go={go} />
+          <Home me={me} active={tab === "home" && !aiOpen} go={go} />
         </section>
         <section hidden={tab !== "sales"}>
-          <VoucherTab mode="sale" me={me} active={tab === "sales"} />
+          <VoucherTab mode="sale" me={me} active={tab === "sales" && !aiOpen} />
         </section>
         <section hidden={tab !== "purchase"}>
-          <VoucherTab mode="purchase" me={me} active={tab === "purchase"} />
+          <VoucherTab mode="purchase" me={me} active={tab === "purchase" && !aiOpen} />
         </section>
         <section hidden={tab !== "money"}>
-          <MoneyTab me={me} active={tab === "money"} want={moneyKind} />
+          <MoneyTab me={me} active={tab === "money" && !aiOpen} want={moneyKind} />
         </section>
         <section hidden={tab !== "more"}>
-          <More me={me} onLogout={logout} go={go} active={tab === "more"} reportsSignal={openReports} partiesSignal={openParties} resetSignal={moreReset} />
+          <More me={me} onLogout={logout} go={go} active={tab === "more" && !aiOpen} reportsSignal={openReports} partiesSignal={openParties} resetSignal={moreReset} />
         </section>
       </main>
       <nav className="bottom-nav">
-        {TABS.map((t) => (
+        {TABS.map((t, i) => [
+          i === 3 && (
+            <button type="button" key="ai" className="nav-ai" aria-label="AI assistant: speak or type" onClick={() => setAiOpen(true)}>
+              <span className="nav-ai-i">
+                <MicIcon size={24} />
+              </span>
+              <span>Ask</span>
+            </button>
+          ),
           <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => {
               // tapping More while already on More goes back to its main menu
               if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
@@ -160,9 +171,10 @@ export default function App() {
               <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
             </span>
             <span>{t.label}</span>
-          </button>
-        ))}
+          </button>,
+        ])}
       </nav>
+      <Assistant me={me} open={aiOpen} onClose={() => setAiOpen(false)} onSaved={() => {}} />
     </div>
   );
 }

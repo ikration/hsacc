@@ -222,12 +222,30 @@ Open the site, create the owner at `/setup`, then in Settings add bank/UPI accou
 DATABASE_URL=postgresql://... BACKUP_DIR=/var/backups/hs ./scripts/backup.sh
 ```
 
+## AI shop assistant (Google Gemini)
+
+A microphone button on every screen (portal: round button at the bottom right; app 1.0.20: **Ask** in the middle of the bottom bar). Speak or type in English, Hindi or Hinglish: "Rahul ko do Commander bag diye, 850 each, payment cash mein mil gaya", "How much did we sell today?", "Who owes us the most?", "ABC ko 5000 cash diye".
+
+- **Two stages, always.** The assistant only *prepares* an entry and shows it (party, items, quantities, prices, total, payment, status). It is saved only when you tap **Confirm**, or say "yes, save it" to an entry already shown. Edit = say or type the change ("quantity teen kar do"), which replaces the shown entry. Cancel discards it. Stock adjustments, cancelling entries and opening balances need a tap; a spoken yes is not enough.
+- **What it can do**: sales (item-wise, retail or wholesale, discount, freight, cash / bank / UPI / credit / part paid), purchases, money received from and paid to parties, expenses, cash / bank transfers, the day-end retail total, sales and purchase returns against a bill, new and changed parties, new items, stock adjustments and cancelling an entry (owner). Questions: sales for any period, best sellers, profit and margin (says when costs are pending), purchases, receipts, payments, expenses, stock and low stock, stock movement, stock value, party balances and statements, who owes the most / whom we owe, cash and bank balances, any entry by its number.
+- **Never trusted with the books.** Gemini gets only fixed functions (`src/lib/ai/assistant.ts`): read functions use the reports' own calculations (`src/lib/ai/data.ts`); prepare functions check everything against the database and work out totals with decimals (`src/lib/ai/drafts.ts`); saving runs the app's own `saveSale`, `savePurchase`, `saveMoney`, ... with the user's own login and permissions, so stock, balances, closing locks, staff limits and History work as for a manual entry. No SQL, no direct writes. It never assumes a price or a payment that wasn't said, and never says "saved" unless the save returned a number.
+- **Once only.** Each prepared entry has its own key (`AiDraft.clientKey`): double taps, retries and two devices confirming at once save it once.
+- **Audit.** Every message (who, when, what was heard, which functions, errors) is in `AiTurn`; every prepared entry and its outcome in `AiDraft`; each confirmation is also in History ("AI assistant: Sale saved (S-0012), confirmed by tap"). Migration `20261204160000_ai_assistant` (additive).
+- **Voice**: recorded on the device as 16 kHz WAV (stops when you pause, at most 60 s) and sent to our server, which sends it to Gemini. Replies are read aloud (speaker button to turn off): the browser's voice in the portal, Android's text-to-speech in the app (`@capacitor-community/text-to-speech`). The app asks for the microphone the first time.
+- **Model**: `gemini-3.8-flash` by default (audio input, function calling), through the official `@google/genai` SDK. Each Gemini call has a timeout and at most 2 retries on busy / server errors; a message is limited to 8 steps and 40 messages per user per 5 minutes.
+
+Setup: add `GEMINI_API_KEY` in the hosting settings (Vercel → Settings → Environment Variables, Production), then redeploy. Without it the assistant says it isn't set up; everything else works as before.
+
 ## Environment variables
 
 | Name | Required | Purpose |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL connection string (Vercel's Neon integration sets it; `POSTGRES_PRISMA_URL` / `POSTGRES_URL` also work) |
 | `DATABASE_URL_UNPOOLED` | no | Direct connection used for migrations (set by Neon) |
+| `GEMINI_API_KEY` | for the AI assistant | Google Gemini API key. Server only: never put it in the app or the repository |
+| `GEMINI_MODEL` | no | Gemini model for the assistant (default `gemini-3.8-flash`) |
+| `GEMINI_THINKING` | no | `low` (default, fastest), `medium` or `high` |
+| `GEMINI_TIMEOUT_MS` | no | Timeout per Gemini call, default 25000 |
 
 ## Go-live checklist
 
