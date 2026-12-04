@@ -30,6 +30,8 @@ export type ValueSaleInitial = {
   lines: { groupId: number; item: string; qty: string; unit: string; rate: string; narration: string; sales: string; cost: string | null }[];
   payments: { accountId: number; amount: string }[];
   credit: string;
+  /** freight / transportation charged on the bill, added to the total (not to the goods) */
+  freight: string;
 };
 
 export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, customers, accounts, initial }: { groups: Opt[]; items: ItemOpt[]; narrations: NarrationOpt[]; customers: Opt[]; accounts: Acc[]; initial: ValueSaleInitial }) {
@@ -62,6 +64,8 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   };
   const [pay, setPay] = useState<Record<number, string>>(() => Object.fromEntries(initial.payments.map((p) => [p.accountId, p.amount])));
   const [credit, setCredit] = useState(initial.credit);
+  const [freight, setFreight] = useState(initial.freight);
+  const [showFreight, setShowFreight] = useState(!!n(initial.freight));
 
   const myNarr = useMemo(() => narrations.filter((x) => !x.channel || x.channel === ch), [narrations, ch]);
   /** Total of a line: quantity × price when both are typed, otherwise the total typed. */
@@ -112,7 +116,8 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
     setEditing(null);
   }, [editing]);
   const used = lines.filter((l) => l.groupId !== "" || totalOf(l) || l.narration.trim() || l.item.trim() || l.ci.value.trim());
-  const total = r2(used.reduce((a, l) => a + totalOf(l), 0));
+  const goods = r2(used.reduce((a, l) => a + totalOf(l), 0));
+  const total = r2(goods + n(freight));
   const totals = saleTotals(used.map((l) => ({ sales: totalOf(l), cost: costOf(l) })));
   const paid = r2(accounts.reduce((a, x) => a + n(pay[x.id] ?? ""), 0));
   const diff = r2(total - paid - n(credit));
@@ -134,6 +139,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
     lines: used.map((l) => ({ groupId: l.groupId, item: l.item.trim(), qty: l.qty.trim(), unit: l.unit.trim(), rate: l.qty.trim() ? l.rate.trim() : "", narration: l.narration.trim(), sales: String(totalOf(l)), cost: costOf(l) === null ? null : String(costOf(l)) })),
     payments: Object.entries(pay).filter(([, v]) => n(v) > 0).map(([accountId, amount]) => ({ accountId: Number(accountId), amount })),
     credit: credit || "0",
+    freight: freight || "0",
   });
   const cashAcc = accounts.find((a) => a.type === "CASH");
 
@@ -196,6 +202,20 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
         <button type="button" onClick={addLine} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navy/30 bg-tint/50 text-[15px] font-semibold text-navy hover:bg-tint">
           <Icon name="plus" className="size-5" strokeWidth={2.2} /> {used.length ? "Add another group" : wholesale ? "Add goods" : "Add group sale"}
         </button>
+        {(showFreight || used.length > 0) && (
+          <div className="mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
+            {showFreight && <div className="flex justify-between"><span className="text-mute">Goods</span><span className="num">₹{fmt(goods)}</span></div>}
+            {showFreight ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-mute">Freight / transport ₹</span>
+                <input inputMode="decimal" value={freight} onChange={(e) => setFreight(e.target.value)} aria-label="Freight" className={`${inputCls} min-h-9! w-36 text-right`} autoFocus={!n(initial.freight)} />
+              </div>
+            ) : (
+              <button type="button" onClick={() => setShowFreight(true)} className="text-[13px] font-semibold text-navy">+ Add freight / transport</button>
+            )}
+            {showFreight && <div className="flex justify-between text-base font-semibold"><span>Total</span><span className="num">₹{fmt(total)}</span></div>}
+          </div>
+        )}
       </Section>
 
       <Sheet

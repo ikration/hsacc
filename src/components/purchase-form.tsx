@@ -23,6 +23,8 @@ export type PurchaseInitial = {
   note: string;
   paidAmount: string;
   accountId: number | null;
+  /** freight / transportation on the bill, added to the total */
+  freight: string;
   lines: { productId: number; qty: string; amount: string }[];
 };
 
@@ -47,6 +49,8 @@ export function PurchaseForm({
   const [note, setNote] = useState(initial.note);
   const [accountId, setAccountId] = useState<number | "">(initial.accountId ?? accounts[0]?.id ?? "");
   const [paid, setPaid] = useState(initial.paidAmount);
+  const [freight, setFreight] = useState(initial.freight);
+  const [showFreight, setShowFreight] = useState(!!n(initial.freight));
   const [lines, setLines] = useState<Line[]>(
     initial.lines.length
       ? initial.lines.map((l, i) => ({ key: i, productId: l.productId, qty: l.qty, amount: l.amount, rate: n(l.qty) ? String(r2(n(l.amount) / n(l.qty))) : "" }))
@@ -78,7 +82,8 @@ export function PurchaseForm({
     if (again) openNew();
     else setDraft(null);
   };
-  const total = useMemo(() => r2(lines.reduce((a, l) => a + n(l.amount), 0)), [lines]);
+  const goods = useMemo(() => r2(lines.reduce((a, l) => a + n(l.amount), 0)), [lines]);
+  const total = r2(goods + n(freight));
   const due = r2(total - n(paid));
 
   const payload = JSON.stringify({
@@ -89,6 +94,7 @@ export function PurchaseForm({
     billNo,
     note,
     paidAmount: paid || "0",
+    freight: freight || "0",
     accountId: accountId || null,
     lines: lines.filter((l) => l.productId !== "" || n(l.qty) || n(l.amount)).map((l) => ({ productId: l.productId, groupId: findProduct(products, l.productId)?.groupId ?? null, qty: l.qty, amount: l.amount || "0" })),
   });
@@ -142,6 +148,18 @@ export function PurchaseForm({
         <button type="button" onClick={openNew} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-navy/30 bg-tint/50 text-[15px] font-semibold text-navy hover:bg-tint">
           <Icon name="plus" className="size-5" strokeWidth={2.2} /> Add item
         </button>
+        <div className="mt-4 space-y-1.5 border-t border-line pt-3 text-sm">
+          {showFreight && <div className="flex justify-between"><span className="text-mute">Items</span><span className="num">₹{fmt(goods)}</span></div>}
+          {showFreight ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-mute">Freight / transport ₹</span>
+              <input inputMode="decimal" value={freight} onChange={(e) => setFreight(e.target.value)} aria-label="Freight" className={`${inputCls} min-h-9! w-36 text-right`} autoFocus={!n(initial.freight)} />
+            </div>
+          ) : (
+            <button type="button" onClick={() => setShowFreight(true)} className="text-[13px] font-semibold text-navy">+ Add freight / transport</button>
+          )}
+          <div className="flex justify-between text-base font-semibold"><span>Total</span><span className="num">₹{fmt(total)}</span></div>
+        </div>
       </Section>
 
       <Section title="Payment">

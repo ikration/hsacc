@@ -41,6 +41,7 @@ export default async function EditSale({ params }: { params: Promise<{ id: strin
             lines: v.valueLines.map((l) => ({ groupId: l.groupId, item: l.item ?? "", qty: l.qty !== null ? D(l.qty).toString() : "", unit: l.unit ?? "", rate: l.rate !== null ? D(l.rate).toString() : "", narration: l.narration, sales: D(l.sales).toString(), cost: l.costEntered ? D(l.cost).toString() : null })),
             payments: v.payments.map((p) => ({ accountId: p.accountId, amount: D(p.amount).toString() })),
             credit: D(v.amount).minus(D(v.paidAmount)).toString(),
+            freight: D(v.freight).isZero() ? "" : D(v.freight).toString(),
           }}
         />
       </>
@@ -69,6 +70,7 @@ export default async function EditSale({ params }: { params: Promise<{ id: strin
           partyId: v.partyId,
           note: v.note ?? "",
           discount: disc.isZero() ? "" : disc.toString(),
+          freight: D(v.freight).isZero() ? "" : D(v.freight).toString(),
           lines: v.lines.map((l) => {
             const rate = l.rate !== null ? D(l.rate) : null;
             const amount = rate && !disc.isZero() ? rate.times(D(l.qty)).toDecimalPlaces(2) : D(l.amount);

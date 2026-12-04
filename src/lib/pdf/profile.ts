@@ -46,7 +46,8 @@ export type Payment = {
   bank: { holder: string; account: string; bank: string; ifsc: string } | null;
   qr: (Img & { name: string }) | null;
 };
-export type ShopProfile = { shopName: string; logo: Img | null; payment: Payment } & Record<ProfileField, string>;
+/** signature: the shop's signature printed on its side of invoices and receipts (public/signature.png). */
+export type ShopProfile = { shopName: string; logo: Img | null; payment: Payment; signature: Img | null } & Record<ProfileField, string>;
 
 let defaultLogo: Promise<Uint8Array | null> | null = null;
 /** The Husaini Shop logo that ships with the portal (public/logo.png). */
@@ -56,6 +57,16 @@ function bundledLogo() {
     () => null,
   );
   return defaultLogo;
+}
+
+let defaultSig: Promise<Uint8Array | null> | null = null;
+/** The shop's signature that ships with the portal (public/signature.png, transparent background). */
+function bundledSignature() {
+  defaultSig ??= readFile(path.join(process.cwd(), "public/signature.png")).then(
+    (b) => new Uint8Array(b),
+    () => null,
+  );
+  return defaultSig;
 }
 
 let defaultQr: Promise<Uint8Array | null> | null = null;
@@ -121,7 +132,9 @@ async function getPayment(): Promise<Payment> {
 }
 
 export async function getShopProfile(): Promise<ShopProfile> {
-  const [text, logoUrl, payment] = await Promise.all([getProfileText(), getLogoDataUrl(), getPayment()]);
+  const [text, logoUrl, payment, sigBytes] = await Promise.all([getProfileText(), getLogoDataUrl(), getPayment(), bundledSignature()]);
+  const sigType = sigBytes && imageType(sigBytes);
+  const signature: ShopProfile["signature"] = sigBytes && sigType ? { bytes: sigBytes, type: sigType, custom: false } : null;
   const custom = decodeLogo(logoUrl);
   let logo: ShopProfile["logo"] = custom ? { ...custom, custom: true } : null;
   if (!logo) {
@@ -129,7 +142,7 @@ export async function getShopProfile(): Promise<ShopProfile> {
     const t = b && imageType(b);
     if (b && t) logo = { bytes: b, type: t, custom: false };
   }
-  return { ...text, logo, payment };
+  return { ...text, logo, payment, signature };
 }
 
 /** "Husaini Shop" -> "HusainiShop", for file names. */

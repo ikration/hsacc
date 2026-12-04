@@ -25,6 +25,7 @@ export default async function EditPurchase({ params }: { params: Promise<{ id: s
           note: v.note ?? "",
           paidAmount: D(v.paidAmount).toString(),
           accountId: v.accountId,
+          freight: D(v.freight).isZero() ? "" : D(v.freight).toString(),
           lines: v.lines.map((l) => ({ productId: l.productId, qty: D(l.qty).toString(), amount: D(l.amount).toString() })),
         }}
       />

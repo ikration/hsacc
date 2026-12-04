@@ -12,7 +12,7 @@ export default async function NewPurchase({ searchParams }: { searchParams: Prom
   return (
     <>
       <PageHead title="New purchase" />
-      <PurchaseForm products={products} suppliers={suppliers} accounts={accounts} initial={{ date: todayStr(), partyId, billNo: "", note: "", paidAmount: "", accountId: null, lines: [] }} />
+      <PurchaseForm products={products} suppliers={suppliers} accounts={accounts} initial={{ date: todayStr(), partyId, billNo: "", note: "", paidAmount: "", accountId: null, freight: "", lines: [] }} />
     </>
   );
 }

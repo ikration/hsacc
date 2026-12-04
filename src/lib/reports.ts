@@ -359,9 +359,9 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       };
     }
     case "customers": {
-      type R = { pid: number | null; name: string | null; n: bigint; sales: Prisma.Decimal; received: Prisma.Decimal; cost: Prisma.Decimal | null; costed: Prisma.Decimal | null };
+      type R = { pid: number | null; name: string | null; n: bigint; sales: Prisma.Decimal; freight: Prisma.Decimal; received: Prisma.Decimal; cost: Prisma.Decimal | null; costed: Prisma.Decimal | null };
       const raw = await db.$queryRaw<R[]>`
-        SELECT v."partyId" AS pid, pa."name", COUNT(*) AS n, SUM(v."amount") AS sales, SUM(v."paidAmount") AS received,
+        SELECT v."partyId" AS pid, pa."name", COUNT(*) AS n, SUM(v."amount" - v."freight") AS sales, SUM(v."freight") AS freight, SUM(v."paidAmount") AS received,
           SUM(COALESCE((SELECT SUM(l."cost") FROM "SaleValueLine" l WHERE l."voucherId" = v."id" AND l."costEntered"), 0) + COALESCE((SELECT SUM(l."enteredCost") FROM "VoucherLine" l WHERE l."voucherId" = v."id"), 0)) AS cost,
           SUM(COALESCE((SELECT SUM(l."sales") FROM "SaleValueLine" l WHERE l."voucherId" = v."id" AND l."costEntered"), 0) + COALESCE((SELECT SUM(l."amount") FROM "VoucherLine" l WHERE l."voucherId" = v."id" AND l."enteredCost" IS NOT NULL), 0)) AS costed
         FROM "Voucher" v LEFT JOIN "Party" pa ON pa."id" = v."partyId"
@@ -371,7 +371,7 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       const match = partyMatch(p.q);
       const rows = raw.filter((r) => match(r.name)).map((r) => {
         const sales = D(r.sales), cost = D(r.cost ?? 0), costed = D(r.costed ?? 0), profit = costed.minus(cost), received = D(r.received);
-        return { customer: r.name ?? "-", invoices: Number(r.n), sales, costed, cost, profit, margin: pct(marginPct(profit, costed)), pending: sales.minus(costed).isZero() ? null : sales.minus(costed), received, outstanding: sales.minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
+        return { customer: r.name ?? "-", invoices: Number(r.n), sales, costed, cost, profit, margin: pct(marginPct(profit, costed)), pending: sales.minus(costed).isZero() ? null : sales.minus(costed), received, outstanding: sales.plus(D(r.freight)).minus(received), balance: r.pid ? bal.get(r.pid) ?? null : null };
       });
       const t = (k: "sales" | "costed" | "cost" | "profit" | "received" | "outstanding") => rows.reduce((a, r) => a.plus(r[k]), ZERO);
       const tPend = t("sales").minus(t("costed"));

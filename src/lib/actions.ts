@@ -387,6 +387,7 @@ const purchaseS = z.object({
   note: optStr,
   paidAmount: amountS,
   accountId: optId,
+  freight: amountS.optional().default(0),
   lines: z.array(lineS.extend({ qty: qtyS.positive("Quantity must be more than zero") })).min(1, "Add at least one product"),
 });
 
@@ -395,7 +396,8 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
   try {
     const user = await requireEditor();
     const d = purchaseS.parse(parseJson(fd));
-    const total = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0)));
+    const freight = money(D(d.freight));
+    const total = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0))).plus(freight);
     const paid = money(D(d.paidAmount));
     if (paid.gt(total)) throw new Error("Paid now can't be more than the total.");
     if (paid.gt(0) && !d.accountId) throw new Error("Choose where the money was paid from.");
@@ -409,6 +411,7 @@ export async function savePurchase(_: FormState, fd: FormData): Promise<FormStat
       accountId: paid.gt(0) ? d.accountId : null,
       amount: total.toString(),
       paidAmount: paid.toString(),
+      freight: freight.toString(),
       billNo: d.billNo ?? null,
       note: d.note ?? null,
     };
@@ -452,6 +455,7 @@ const saleS = z.object({
   partyId: optId,
   note: optStr,
   discount: amountS.optional().default(0),
+  freight: amountS.optional().default(0),
   lines: z
     .array(
       z.object({
@@ -489,7 +493,8 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
     const gross = money(d.lines.reduce((a, l) => a.plus(D(l.amount)), D(0)));
     const discount = money(D(d.discount));
     if (discount.gt(gross)) throw new Error("Discount can't be more than the total.");
-    const total = gross.minus(discount);
+    const freight = money(D(d.freight));
+    const total = gross.minus(discount).plus(freight);
     const pays = d.payments.filter((p) => p.amount > 0);
     const paid = money(pays.reduce((a, p) => a.plus(D(p.amount)), D(0)));
     if (paid.gt(total)) throw new Error(`Money received (${paid.toFixed(2)}) is more than the sale total (${total.toFixed(2)}).`);
@@ -511,6 +516,7 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
       amount: total.toString(),
       paidAmount: paid.toString(),
       discount: discount.toString(),
+      freight: freight.toString(),
       note: d.note ?? null,
     };
     id = await db.$transaction(async (tx) => {
@@ -569,6 +575,7 @@ const valueSaleS = z.object({
     .min(1, "Add at least one line"),
   payments: z.array(z.object({ accountId: idS, amount: amountS })).default([]),
   credit: amountS.default(0),
+  freight: amountS.default(0),
 });
 
 /**
@@ -587,13 +594,14 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
       if (l.qty != null && l.rate != null && !money(D(l.qty).times(D(l.rate))).eq(money(D(l.sales))))
         throw new Error(`Line ${i + 1}: quantity × price (${money(D(l.qty).times(D(l.rate))).toFixed(2)}) doesn't match the total (${money(D(l.sales)).toFixed(2)}).`);
     });
-    const total = money(d.lines.reduce((a, l) => a.plus(D(l.sales)), D(0)));
+    const freight = money(D(d.freight));
+    const total = money(d.lines.reduce((a, l) => a.plus(D(l.sales)), D(0))).plus(freight);
     const pays = d.payments.filter((p) => p.amount > 0);
     if (new Set(pays.map((p) => p.accountId)).size !== pays.length) throw new Error("Each account can appear only once in the payment.");
     const paid = money(pays.reduce((a, p) => a.plus(D(p.amount)), D(0)));
     const credit = money(D(d.credit));
     const diff = total.minus(paid).minus(credit);
-    if (!diff.isZero()) throw new Error(`Cash + bank + credit (${paid.plus(credit).toFixed(2)}) must equal the sales value (${total.toFixed(2)}). Difference ${diff.toFixed(2)}.`);
+    if (!diff.isZero()) throw new Error(`Cash + bank + credit (${paid.plus(credit).toFixed(2)}) must equal the ${freight.isZero() ? "sales value" : "total with freight"} (${total.toFixed(2)}). Difference ${diff.toFixed(2)}.`);
     // A wholesale day-end total is the day's wholesale sales of all parties together: no party, and
     // what wasn't received with it is collected through each party's receipts.
     const wholesaleDayEnd = d.channel === "WHOLESALE" && dayEndKind(d.note) === "WHOLESALE";
@@ -635,6 +643,7 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
       amount: total.toString(),
       paidAmount: paid.toString(),
       discount: "0",
+      freight: freight.toString(),
       note: d.note ?? null,
     };
     id = await db.$transaction(async (tx) => {

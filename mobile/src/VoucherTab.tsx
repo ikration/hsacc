@@ -352,7 +352,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
           </table>
           )}
           <div className="summary">
-            {d.discount > 0 && (
+            {(d.discount > 0 || (d.freight ?? 0) > 0) && (
               <div>
                 <span>Subtotal</span>
                 <b>{money(d.subtotal)}</b>
@@ -362,6 +362,12 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
               <div>
                 <span>Discount</span>
                 <b>− {money(d.discount)}</b>
+              </div>
+            )}
+            {(d.freight ?? 0) > 0 && (
+              <div>
+                <span>Freight / transport</span>
+                <b>{money(d.freight ?? 0)}</b>
               </div>
             )}
             <div className="grand">

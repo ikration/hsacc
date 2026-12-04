@@ -32,6 +32,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
   const gross = v.lines.reduce((a, l) => a.plus(l.rate !== null ? D(l.rate).times(D(l.qty)).toDecimalPlaces(2) : D(l.amount)), ZERO);
   const wholesale = v.channel === "WHOLESALE";
   const dayEnd = dayEndKind(v.note);
+  const freight = D(v.freight);
   return (
     <>
       {(await searchParams).saved && <div className="no-print"><Notice>Saved {v.number}. Stock{v.partyId ? ", the customer's account" : ""} and cash/bank are updated.</Notice></div>}
@@ -73,7 +74,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       {byValue ? (
         <Table
           head={<tr><th className={`${th} no-print`}>Group</th><th className={th}>Item</th><th className={thR}>Qty</th><th className={thR}>Price</th>{lineNarr && <th className={th}>Narration</th>}<th className={thR}>Total</th><th className={`${thR} no-print`}>Cost</th><th className={`${thR} no-print`}>Profit</th><th className={`${thR} no-print`}>Margin</th></tr>}
-          foot={<tr><td className="no-print" /><td colSpan={lineNarr ? 4 : 3}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.totalCost) : pend}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.profit) : ""}</td><td className="num no-print text-right">{t.marginPct !== null ? `${t.marginPct.toFixed(1)}%` : ""}</td></tr>}
+          foot={<>{!freight.isZero() && <tr><td className="no-print" /><td colSpan={lineNarr ? 4 : 3}>Freight / transport</td><td className="num text-right">{fmtMoney(freight)}</td><td className="no-print" /><td className="no-print" /><td className="no-print" /></tr>}<tr><td className="no-print" /><td colSpan={lineNarr ? 4 : 3}>Total</td><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.totalCost) : pend}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.profit) : ""}</td><td className="num no-print text-right">{t.marginPct !== null ? `${t.marginPct.toFixed(1)}%` : ""}</td></tr></>}
         >
           {v.valueLines.map((l) => (
             <tr key={l.id}>
@@ -95,6 +96,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
         foot={
           <>
             {!D(v.discount).isZero() && <tr><td colSpan={3}>Discount</td><td className="no-print" /><td className="num text-right">−{fmtMoney(v.discount)}</td><td className="no-print" /><td className="no-print" /></tr>}
+            {!freight.isZero() && <tr><td colSpan={3}>Freight / transport</td><td className="no-print" /><td className="num text-right">{fmtMoney(freight)}</td><td className="no-print" /><td className="no-print" /></tr>}
             <tr><td colSpan={3}>Total</td><td className="no-print" /><td className="num text-right">{fmtMoney(v.amount)}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.totalCost) : pend}</td><td className="num no-print text-right">{t.costedLines ? fmtMoney(t.profit) : ""}</td></tr>
           </>
         }
@@ -115,7 +117,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
         })}
       </Table>
       )}
-      {!byValue && !gross.eq(D(v.amount).plus(D(v.discount))) && <p className="no-print mt-1 text-xs text-mute">Line amounts are before the discount; profit is after it.</p>}
+      {!byValue && !gross.eq(D(v.amount).minus(freight).plus(D(v.discount))) && <p className="no-print mt-1 text-xs text-mute">Line amounts are before the discount; profit is after it.</p>}
       <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : "nil"}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
       {!byValue && v.note && <p className="mt-3 text-sm text-mute">{v.note}</p>}
       <PrintFooterNote />

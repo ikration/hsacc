@@ -432,7 +432,10 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
       const sale = v.type === "SALE";
       // The invoice / bill once, on its own line: a sale is a debit (Out), a purchase a credit (In)
       const label = sale ? `${v.channel === "WHOLESALE" ? "Wholesale" : "Retail"} sale` : `Purchase ${fmtBill(v.billNo)}`.trim();
-      rows.push({ ...base, kind: v.type as LedgerKind, text: label + base.note, out: sale ? amount : ZERO, in: sale ? ZERO : amount, against: null });
+      // freight is part of the bill total; named so the party sees what the amount includes
+      const freight = D(v.freight);
+      const fr = freight.isZero() ? "" : ` (incl. freight ${freight.toFixed(2)})`;
+      rows.push({ ...base, kind: v.type as LedgerKind, text: label + fr + base.note, out: sale ? amount : ZERO, in: sale ? ZERO : amount, against: null });
       // Money paid with it is its own receipt / payment line that names the invoice (never a Dr and Cr on one line)
       if (paid.gt(0))
         rows.push({
@@ -655,7 +658,7 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
 
 /** Sales totals for a period: retail, wholesale, profit, and how they were paid. */
 export async function salesSummary(from: string, to: string, tx: Tx = db) {
-  const [days, pay, dayRec, dayCredit, totals] = await Promise.all([
+  const [days, pay, dayRec, dayCredit, totals, fr] = await Promise.all([
     dailySummary(from, to, tx),
     tx.$queryRaw<{ type: string; amount: Prisma.Decimal }[]>`
       SELECT a."type", SUM(p."amount") AS amount FROM "VoucherPayment" p JOIN "Voucher" v ON v."id" = p."voucherId" JOIN "Account" a ON a."id" = p."accountId"
@@ -668,12 +671,15 @@ export async function salesSummary(from: string, to: string, tx: Tx = db) {
     tx.$queryRaw<{ type: string | null; amount: Prisma.Decimal }[]>`
       SELECT a."type", SUM(t."sales") AS amount FROM "DailySalesTotal" t LEFT JOIN "Account" a ON a."id" = t."accountId"
       WHERE t."date" BETWEEN ${from}::date AND ${to}::date GROUP BY a."type"`,
+    tx.voucher.aggregate({ where: { type: "SALE", status: "ACTIVE", date: { gte: toDate(from), lte: toDate(to) } }, _sum: { freight: true } }),
   ]);
+  // freight charged on invoices is billed and paid with them, but isn't sales of goods
+  const freight = D(fr._sum.freight ?? 0);
   const s = (k: "retailSales" | "wholesaleSales" | "sales" | "profit" | "costedSales" | "pendingSales" | "cost") => days.reduce((a, r) => a.plus(r[k]), ZERO);
   const by = (rows: { type: string | null; amount: Prisma.Decimal }[], cash: boolean) => rows.filter((r) => r.type !== null && (r.type === "CASH") === cash).reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const cash = by(pay, true).plus(by(dayRec, true)).plus(by(totals, true));
   const bank = by(pay, false).plus(by(dayRec, false)).plus(by(totals, false));
   const unlinked = totals.filter((t) => t.type === null).reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const total = s("sales");
-  return { retail: s("retailSales"), wholesale: s("wholesaleSales"), total, profit: s("profit"), costedSales: s("costedSales"), pendingSales: s("pendingSales"), cost: s("cost"), cash, bank, unlinked, credit: total.minus(cash).minus(bank).minus(unlinked), closingCredit: D(dayCredit[0]?.amount ?? 0) };
+  return { retail: s("retailSales"), wholesale: s("wholesaleSales"), total, profit: s("profit"), costedSales: s("costedSales"), pendingSales: s("pendingSales"), cost: s("cost"), freight, cash, bank, unlinked, credit: total.plus(freight).minus(cash).minus(bank).minus(unlinked), closingCredit: D(dayCredit[0]?.amount ?? 0) };
 }
