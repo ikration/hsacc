@@ -1,4 +1,5 @@
 "use client";
+import { AssistantButton } from "./assistant";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -239,6 +240,8 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
             </div>
           </div>
         )}
+        {/* AI shop assistant (voice or text); hidden on entry forms, which have their own Save bar */}
+        <AssistantButton hidden={entry} />
       </div>
     </RoleProvider>
   );

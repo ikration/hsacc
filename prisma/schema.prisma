@@ -498,3 +498,55 @@ model GroupStockCount {
 
   @@index([groupId, date])
 }
+
+// ---------- AI assistant (Gemini) ----------
+
+// One message to the AI assistant and its answer: who asked, what was heard, which data tools it
+// used and how long it took. Kept as the assistant's own history (nothing here changes any figure).
+model AiTurn {
+  id             Int      @id @default(autoincrement())
+  userId         Int
+  conversationId String
+  // "voice" or "text"
+  input          String
+  heard          String?
+  reply          String?
+  // names and arguments of the tools the model called, in order
+  tools          Json?
+  error          String?
+  model          String?
+  ms             Int?
+  at             DateTime @default(now())
+
+  @@index([userId, at])
+  @@index([conversationId])
+}
+
+// An entry the assistant prepared from what the user said. Nothing is saved until the user confirms;
+// then the app's own save (saveSale, savePurchase, saveMoney, ...) runs with clientKey, so a second
+// tap or a retry can never save it twice. status: PREPARED, SAVING, SAVED, FAILED, CANCELLED,
+// SUPERSEDED (replaced by a corrected version), EXPIRED.
+model AiDraft {
+  id             Int       @id @default(autoincrement())
+  userId         Int
+  conversationId String
+  kind           String
+  // checked, normalised input for the save (ids, quantities, prices) and the preview shown
+  payload        Json
+  preview        Json
+  // needs an explicit tap (cancel, stock adjustment, opening balance): a spoken "yes" is not enough
+  sensitive      Boolean   @default(false)
+  status         String    @default("PREPARED")
+  clientKey      String    @unique
+  voucherId      Int?
+  reference      String?
+  error          String?
+  createdAt      DateTime  @default(now())
+  confirmedAt    DateTime?
+  // "tap" or "voice"
+  confirmedBy    String?
+  finishedAt     DateTime?
+
+  @@index([userId, createdAt])
+  @@index([conversationId])
+}
