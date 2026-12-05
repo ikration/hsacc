@@ -12,7 +12,7 @@ import { More } from "./More";
 import { Home, type Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
-import { AgentCtx, Assistant } from "./Assistant";
+import { AgentCtx, Assistant, SparkIcon } from "./Assistant";
 
 // Native side (AppLaunchPlugin.java): "freshLaunch" when the app icon is tapped while the app is still in memory
 const AppLaunch = registerPlugin<{ addListener(e: "freshLaunch", fn: () => void): Promise<PluginListenerHandle> }>("AppLaunch");
@@ -155,7 +155,16 @@ export default function App() {
         </section>
       </main>
       <nav className="bottom-nav">
-        {TABS.map((t) => (
+        {TABS.map((t, i) => [
+          // Shop Agent in the middle of the bar, between Sales and Purchase (also in the headers)
+          i === 2 && (
+            <button type="button" key="agent" className="nav-agent" aria-label="Shop Agent: AI assistant (speak or type)" onClick={openAgent}>
+              <span className="agent-orb" aria-hidden>
+                <SparkIcon />
+              </span>
+              <span>Agent</span>
+            </button>
+          ),
           <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => {
               // tapping More while already on More goes back to its main menu
               if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
@@ -165,8 +174,8 @@ export default function App() {
               <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
             </span>
             <span>{t.label}</span>
-          </button>
-        ))}
+          </button>,
+        ])}
       </nav>
       <Assistant me={me} open={aiOpen} onClose={() => setAiOpen(false)} onSaved={() => {}} />
     </div>

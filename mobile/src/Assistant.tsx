@@ -294,7 +294,7 @@ export function AgentButton({ label }: { label?: boolean }) {
   );
 }
 
-function SparkIcon() {
+export function SparkIcon() {
   return (
     <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden>
       <path d="M11 3.5c.5 3.9 2.6 6 6.5 6.5-3.9.5-6 2.6-6.5 6.5-.5-3.9-2.6-6-6.5-6.5 3.9-.5 6-2.6 6.5-6.5Z" fill="#fff" />

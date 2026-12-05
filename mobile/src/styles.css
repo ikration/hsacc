@@ -1002,6 +1002,10 @@ body.kb .fab { display: none; }
 .btn.add { background: #eef0f3; color: var(--navy); border: 0; border-radius: 99px; min-height: 46px; }
 
 /* ---------- AI assistant (1.0.20) ---------- */
+/* Shop Agent in the bottom bar (1.0.22): the orb between Sales and Purchase */
+.bottom-nav .nav-agent { isolation: isolate; color: var(--navy); font-weight: 650; }
+.nav-agent .agent-orb { width: 32px; height: 32px; }
+.nav-agent .agent-orb svg { width: 18px; height: 18px; }
 /* Shop Agent: the AI assistant's button in the header, beside Refresh (1.0.21) */
 .agent-btn { isolation: isolate; flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; border-radius: 99px; color: var(--navy); }
 .agent-btn.labelled { padding: 4px 12px 4px 4px; background: var(--tint); min-height: 42px; }
