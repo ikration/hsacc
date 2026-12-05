@@ -174,7 +174,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
       />
     );
 
-  const detail = <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} />;
+  const detail = <DetailSheet path={path} id={openId} sale={sale} editor={editor} onClose={() => setOpenId(null)} onRepeat={editor ? repeat : undefined} onReturn={editor ? (d) => openReturn(d.id) : undefined} onOpen={setOpenId} onChanged={load} />;
   const errBox = err && (
     <div className="pad">
       <div className="error-box">
@@ -326,9 +326,34 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
 }
 
 /** A sale or purchase (or its return) on its own page, in sections: the list shows only the essentials. */
-export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onReturn, onOpen }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void; onReturn?: (d: Detail) => void; onOpen?: (id: number) => void }) {
+export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onReturn, onOpen, onChanged }: { path: string; id: number | null; sale: boolean; editor: boolean; onClose: () => void; onRepeat?: (d: Detail) => void; onReturn?: (d: Detail) => void; onOpen?: (id: number) => void; onChanged?: () => void }) {
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState("");
+  const ui = useUi();
+  const [busy, setBusy] = useState(false);
+  // a sale saved as the wrong type (retail instead of wholesale, or the other way round)
+  const canChangeType = !!d && editor && sale && !d.isReturn && !d.dayEnd && d.status !== "Cancelled";
+  const changeType = async () => {
+    if (!d || busy) return;
+    const to = d.channel === "WHOLESALE" ? "RETAIL" : "WHOLESALE";
+    const label = to === "WHOLESALE" ? "Wholesale" : "Retail";
+    if (to === "WHOLESALE" && !d.party) {
+      ui.toast("A wholesale sale needs a party. Edit the sale in the web portal to choose the party and change the type.", "error");
+      return;
+    }
+    const ok = await ui.confirm({ title: `Change to ${label}?`, text: `${d.number} becomes a ${label.toLowerCase()} sale. Only the sale type changes: amounts, stock, the customer's account and cash / bank stay as they are.`, ok: `Make it ${label}` });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      setD(await api<Detail>(`${path}/${d.id}`, { method: "POST", body: { channel: to } }));
+      ui.toast(`${d.number} is now a ${label.toLowerCase()} sale.`);
+      onChanged?.();
+    } catch (e) {
+      ui.toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   useEffect(() => {
     if (!id) return;
     setD(null);
@@ -388,7 +413,16 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
             <Kv k="Number">{d.number}</Kv>
             <Kv k="Date">{dateText(d.date)}</Kv>
             {time && <Kv k="Entered at">{time}</Kv>}
-            {sale && d.channel && !d.dayEnd && <Kv k="Sale type">{d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}</Kv>}
+            {sale && d.channel && !d.dayEnd && (
+              <Kv k="Sale type">
+                {d.channel === "WHOLESALE" ? "Wholesale" : "Retail"}
+                {canChangeType && (
+                  <button type="button" className="link type-change" disabled={busy} onClick={changeType}>
+                    {busy ? "Changing…" : `Change to ${d.channel === "WHOLESALE" ? "Retail" : "Wholesale"}`}
+                  </button>
+                )}
+              </Kv>
+            )}
             {d.billNo && <Kv k="Supplier invoice">{d.billNo}</Kv>}
           </Section>
 
