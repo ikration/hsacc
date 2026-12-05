@@ -12,7 +12,7 @@ import { More } from "./More";
 import { Home, type Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
-import { Assistant, MicIcon } from "./Assistant";
+import { AgentCtx, Assistant } from "./Assistant";
 
 // Native side (AppLaunchPlugin.java): "freshLaunch" when the app icon is tapped while the app is still in memory
 const AppLaunch = registerPlugin<{ addListener(e: "freshLaunch", fn: () => void): Promise<PluginListenerHandle> }>("AppLaunch");
@@ -34,6 +34,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("home");
   // the AI assistant opens over every tab; the tab underneath reloads when it closes (it counts as inactive)
   const [aiOpen, setAiOpen] = useState(false);
+  const openAgent = useCallback(() => setAiOpen(true), []);
   // a shortcut from Home or More: which tab, and a counter so the same shortcut can be repeated.
   // Shortcuts open a page (the list), never an entry form straight away.
   const [openReports, setOpenReports] = useState(0);
@@ -134,6 +135,7 @@ export default function App() {
     );
 
   return (
+    <AgentCtx.Provider value={openAgent}>
     <div className="app">
       <main className="tabs">
         <section hidden={tab !== "home"}>
@@ -153,15 +155,7 @@ export default function App() {
         </section>
       </main>
       <nav className="bottom-nav">
-        {TABS.map((t, i) => [
-          i === 3 && (
-            <button type="button" key="ai" className="nav-ai" aria-label="AI assistant: speak or type" onClick={() => setAiOpen(true)}>
-              <span className="nav-ai-i">
-                <MicIcon size={24} />
-              </span>
-              <span>Ask</span>
-            </button>
-          ),
+        {TABS.map((t) => (
           <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => {
               // tapping More while already on More goes back to its main menu
               if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
@@ -171,10 +165,11 @@ export default function App() {
               <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
             </span>
             <span>{t.label}</span>
-          </button>,
-        ])}
+          </button>
+        ))}
       </nav>
       <Assistant me={me} open={aiOpen} onClose={() => setAiOpen(false)} onSaved={() => {}} />
     </div>
+    </AgentCtx.Provider>
   );
 }

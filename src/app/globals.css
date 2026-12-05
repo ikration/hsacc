@@ -98,3 +98,19 @@
 [data-viewer] .edit-only {
   display: none !important;
 }
+
+/* Shop Agent: the AI assistant's header button (same look as the Android app) */
+.agent-btn { isolation: isolate; flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; min-width: 40px; min-height: 40px; border-radius: 999px; color: var(--color-navy); }
+.agent-btn.labelled { padding: 4px 14px 4px 4px; background: var(--color-tint); }
+.agent-btn.labelled:hover { background: #e2ecf8; }
+.agent-btn:active .agent-orb { transform: scale(.94); }
+.agent-name { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.agent-orb { position: relative; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #4f8fe0 0%, #1e63b8 45%, var(--color-navy) 100%); box-shadow: 0 2px 6px rgba(11, 74, 139, .35), inset 0 1px 1px rgba(255, 255, 255, .35); transition: transform .12s; }
+.agent-orb::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; z-index: -1; background: radial-gradient(circle, rgba(79, 143, 224, .55) 0%, rgba(79, 143, 224, 0) 70%); animation: agent-breathe 3.2s ease-in-out infinite; }
+.agent-orb svg { animation: agent-twinkle 3.2s ease-in-out infinite; }
+.agent-orb.small { width: 30px; height: 30px; }
+.agent-orb.big { width: 60px; height: 60px; }
+.agent-orb.big::before { inset: -8px; }
+@keyframes agent-breathe { 0%, 100% { transform: scale(.9); opacity: .55; } 50% { transform: scale(1.18); opacity: 1; } }
+@keyframes agent-twinkle { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08) rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .agent-orb::before, .agent-orb svg { animation: none; } }

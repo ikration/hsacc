@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AgentButton } from "./Assistant";
 import { canEdit, ROLE_TEXT, type Me } from "./api";
 import { API_URL } from "./api";
 import type { Go } from "./Home";
@@ -53,6 +54,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
     <div className="screen">
       <header className="bar">
         <h1>More</h1>
+        <AgentButton />
       </header>
       <div className="scroll" ref={scrollRef}>
         <div className="who">
