@@ -246,8 +246,8 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       const columns: Col[] = [
         { key: "name", label: "Party" },
         { key: "phone", label: "Phone" },
-        ...(key !== "payable" ? [{ key: "receive", label: "To receive", kind: "money" as const }] : []),
-        ...(key !== "receivable" ? [{ key: "pay", label: "To pay", kind: "money" as const }] : []),
+        ...(key !== "payable" ? [{ key: "receive", label: "Receivable (In)", kind: "money" as const }] : []),
+        ...(key !== "receivable" ? [{ key: "pay", label: "Payable (Out)", kind: "money" as const }] : []),
         ...(key === "outstanding" ? [{ key: "net", label: "Net (+ receivable, − payable)", kind: "money" as const }] : []),
         { key: "last", label: "Last activity", kind: "date" },
       ];

@@ -155,8 +155,8 @@ export function MoneyForm({
               <span className="mt-2 block rounded-[10px] bg-bg px-3 py-2 text-[13px]">
                 {pb && !editing && (
                   <span className="flex flex-wrap justify-between gap-x-3">
-                    <span>To receive <b className="num text-good">{fmt(pb.receive)}</b></span>
-                    <span>To pay <b className="num text-bad">{fmt(pb.pay)}</b></span>
+                    <span>Receivable (In) <b className="num text-good">{fmt(pb.receive)}</b></span>
+                    <span>Payable (Out) <b className="num text-bad">{fmt(pb.pay)}</b></span>
                   </span>
                 )}
                 <span className="mt-0.5 flex flex-wrap justify-between gap-x-3">

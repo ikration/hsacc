@@ -496,7 +496,7 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
 
 /** Balance in plain words from the shop's side: + they owe us (to receive), - we owe them (to pay). */
 export function balanceWords(b: Decimal, fmt: (d: Decimal) => string) {
-  return b.isZero() ? "Settled" : b.gt(0) ? `${fmt(b)} to receive` : `${fmt(b.neg())} to pay`;
+  return b.isZero() ? "Settled" : b.gt(0) ? `${fmt(b)} receivable (In)` : `${fmt(b.neg())} payable (Out)`;
 }
 /** Running balance in ledger style: "₹500.00 Dr" (to receive) / "₹500.00 Cr" (to pay). */
 export function balanceDrCr(b: Decimal, fmt: (d: Decimal) => string) {

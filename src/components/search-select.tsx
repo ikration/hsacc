@@ -432,8 +432,8 @@ export function QuickAddDialog({
                 <label className="block">
                   <span className={labelCls}>Balance is</span>
                   <select value={f.openingSide} onChange={(e) => set("openingSide", e.target.value)} className={inputCls}>
-                    <option value="THEY_OWE">Receivable (they owe us)</option>
-                    <option value="WE_OWE">Payable (we owe them)</option>
+                    <option value="THEY_OWE">Receivable (In)</option>
+                    <option value="WE_OWE">Payable (Out)</option>
                   </select>
                 </label>
               </div>

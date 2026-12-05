@@ -249,7 +249,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
             </span>
             <span className="sep" />
             <span className={fig && fig.pending > 0.001 ? "due" : ""}>
-              <b>{fig ? moneyShort(fig.pending) : "—"}</b> {sale ? "pending" : "to pay"}
+              <b>{fig ? moneyShort(fig.pending) : "—"}</b> {sale ? "pending" : "payable"}
             </span>
           </div>
         </div>
@@ -442,7 +442,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
             </Kv>
             <Kv k={d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}>{money(Math.abs(d.paid))}</Kv>
             {d.isReturn ? (
-              <Kv k={sale ? "Taken off what they owe" : "Taken off what we owe"} strong>
+              <Kv k={sale ? "Taken off Receivable (In)" : "Taken off Payable (Out)"} strong>
                 {money(Math.abs(d.outstanding))}
               </Kv>
             ) : (

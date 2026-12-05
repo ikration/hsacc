@@ -219,7 +219,7 @@ describe("AI assistant", () => {
 
     script(() => [fc("prepare_money", { type: "RECEIPT", partyId: rahul, amount: 300, accountId: upi })], () => [respond("Receipt ₹300 from Rahul. Save?")]);
     const r = await turn("Rahul ne 300 PhonePe kiya");
-    expect(r.body.draft.preview.fields).toContainEqual(["To receive after", "₹200"]);
+    expect(r.body.draft.preview.fields).toContainEqual(["Receivable (In) after", "₹200"]);
     const c = await call(Confirm.POST, post("/assistant/confirm", { draftId: r.body.draft.id }));
     expect(c.body.status).toBe("SAVED");
     expect(await balOf(rahul)).toBe(200);

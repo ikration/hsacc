@@ -189,7 +189,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       )}
       {error && <Empty>{error}</Empty>}
       {tab === "ledger" && !party && <Empty>Choose a party above to see its combined ledger: sales, purchases, receipts and payments with a running balance.</Empty>}
-      {(tab === "outstanding" || tab === "receivable" || tab === "payable") && <p className="no-print mb-2 text-[13px] text-mute">Balances as at the &quot;To&quot; date. To receive and To pay are shown separately for each party.</p>}
+      {(tab === "outstanding" || tab === "receivable" || tab === "payable") && <p className="no-print mb-2 text-[13px] text-mute">Balances as at the &quot;To&quot; date. Receivable (In) and Payable (Out) are shown separately for each party.</p>}
       {profitTab && (
         <nav className="no-print mb-3 inline-flex rounded-[10px] bg-[#eef0f3] p-1 text-[13px]" aria-label="View">
           {Object.entries(PROFIT_VIEWS).map(([k, l]) => (

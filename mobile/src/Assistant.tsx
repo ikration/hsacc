@@ -167,7 +167,7 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
             <b>Tap the mic and speak</b>
             <p>I'll prepare the entry and show it to you. Nothing is saved until you confirm.</p>
             <div className="ai-chips">
-              {["Aaj kitni sale hui?", "Who owes us the most?", me.user.role === "VIEWER" ? "Cash balance kitna hai?" : "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
+              {["Aaj kitni sale hui?", "Who has the biggest receivable?", me.user.role === "VIEWER" ? "Cash balance kitna hai?" : "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
                 <button key={s} type="button" onClick={() => send({ text: s })}>{s}</button>
               ))}
             </div>

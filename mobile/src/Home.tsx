@@ -154,8 +154,8 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
               <div className="figs">
                 <Fig label="Cash in hand" value={money(s.cash)} />
                 <Fig label="In bank / UPI" value={money(s.bank)} />
-                <Fig onClick={() => setOwed("receivable")} label="To receive" value={money(s.toReceive)} tone="t-in" />
-                <Fig onClick={() => setOwed("payable")} label="To pay" value={money(s.toPay)} tone="t-out" />
+                <Fig onClick={() => setOwed("receivable")} label="Receivable (In)" value={money(s.toReceive)} tone="t-in" />
+                <Fig onClick={() => setOwed("payable")} label="Payable (Out)" value={money(s.toPay)} tone="t-out" />
                 <Fig wide label="Stock value (at cost)" value={money(s.stockValue)} />
               </div>
             </Fold>

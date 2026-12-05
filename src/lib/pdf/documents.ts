@@ -165,7 +165,7 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     if (v.note) pdf.paragraph("Narration / reference", v.note);
     if (v.partyId && (v.type === "RECEIPT" || v.type === "PAYMENT")) {
       const b = (await partyBalances(undefined, { ids: [v.partyId] }))[0];
-      if (b) pdf.paragraph("Account balance now", `To receive ${m(b.receive)} · To pay ${m(b.pay)} · ${netWords(b.balance, m)}`);
+      if (b) pdf.paragraph("Account balance now", `Receivable (In) ${m(b.receive)} · Payable (Out) ${m(b.pay)} · ${netWords(b.balance, m)}`);
     }
     await pdf.signatures(v.type === "RECEIPT" ? ["Paid by", `Received by, for ${profile.shopName}`] : v.type === "PAYMENT" ? ["Receiver's signature", `For ${profile.shopName}`] : ["Prepared by", "Authorised signatory"], { signed: v.type === "RECEIPT" });
     return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, T[1], v.number) };
@@ -447,11 +447,11 @@ export async function partiesPdf(sp: SP): Promise<PdfResult> {
   const t = partyTotalsOf(rows);
   const sorted = [...rows].sort((a, b) => (show === "payable" ? b.pay.cmp(a.pay) : b.receive.plus(b.pay).cmp(a.receive.plus(a.pay))));
   pdf.table(
-    [{ label: "Party", w: 150 }, { label: "Role", w: 70 }, { label: "Phone", w: 78 }, { label: "To receive", w: 78, align: "right" }, { label: "To pay", w: 78, align: "right" }, { label: "Net", w: 86, align: "right" }],
+    [{ label: "Party", w: 150 }, { label: "Role", w: 70 }, { label: "Phone", w: 78 }, { label: "Receivable (In)", w: 78, align: "right" }, { label: "Payable (Out)", w: 78, align: "right" }, { label: "Net", w: 86, align: "right" }],
     sorted.map((r) => [r.party.name + (r.party.active ? "" : " (inactive)"), ROLE_LABEL[r.party.type], r.party.phone ?? "", r.receive.gt(0) ? m(r.receive) : "", r.pay.gt(0) ? m(r.pay) : "", balanceDrCr(r.balance, m)]),
     { total: [`Total (${rows.length})`, "", "", m(t.receive), m(t.pay), balanceDrCr(t.net, m)], empty: "No parties for these filters." },
   );
-  pdf.summary([{ label: "Total to receive", value: m(t.receive), tone: "good" }, { label: "Total to pay", value: m(t.pay), tone: "bad" }, { label: t.net.gte(0) ? "Net receivable" : "Net payable", value: m(t.net.abs()), strong: true }], { title: "Summary" });
+  pdf.summary([{ label: "Total receivable (In)", value: m(t.receive), tone: "good" }, { label: "Total payable (Out)", value: m(t.pay), tone: "bad" }, { label: t.net.gte(0) ? "Net receivable" : "Net payable", value: m(t.net.abs()), strong: true }], { title: "Summary" });
   const kind = show === "receivable" ? "Receivables" : show === "payable" ? "Payables" : "PartyBalances";
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, kind, todayStr()) };
 }
@@ -518,15 +518,15 @@ export async function statementPdf(partyId: number, sp: SP = {}): Promise<PdfRes
       { label: "Total purchases", value: m(t.purchases) },
       { label: "Total received", value: m(t.receipts.plus(t.paidAtSale)) },
       { label: "Total paid", value: m(t.payments.plus(t.paidAtPurchase)) },
-      { label: "To receive", value: m(b.receive), tone: "good" },
-      { label: "To pay", value: m(b.pay), tone: "bad" },
+      { label: "Receivable (In)", value: m(b.receive), tone: "good" },
+      { label: "Payable (Out)", value: m(b.pay), tone: "bad" },
       { label: b.balance.gte(0) ? "Net receivable" : "Net payable", value: m(b.balance.abs()), strong: true },
     ],
     { title: "Account summary (all dates, balance now)" },
   );
   pdf.paragraph(
     "How to read",
-    `Debit (Out): goods ${profile.shopName} sold to you or money we paid you. Credit (In): money you paid us or goods you supplied. Balance "Dr" means you owe ${profile.shopName} (to receive); "Cr" means ${profile.shopName} owes you (to pay).`,
+    `Debit (Out): goods ${profile.shopName} sold to you or money we paid you. Credit (In): money you paid us or goods you supplied. Balance "Dr" is receivable (In) for ${profile.shopName}; "Cr" is payable (Out) by ${profile.shopName}.`,
   );
   return { bytes: await pdf.save(), filename: pdfFileName(profile.shopName, "PartyStatement", p.name + (from || to ? `_${from ?? "start"}_to_${to ?? todayStr()}` : "")) };
 }

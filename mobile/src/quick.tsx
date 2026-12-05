@@ -173,7 +173,7 @@ export function QuickAddSheet({ kind, open, name, groupId: startGroup, onClose, 
               <div className="seg" role="tablist">
                 {(["THEY_OWE", "WE_OWE"] as const).map((s) => (
                   <button type="button" key={s} className={f.side === s ? "on" : ""} onClick={() => set("side", s)}>
-                    {s === "THEY_OWE" ? "Receivable (they owe us)" : "Payable (we owe them)"}
+                    {s === "THEY_OWE" ? "Receivable (In)" : "Payable (Out)"}
                   </button>
                 ))}
               </div>

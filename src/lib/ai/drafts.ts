@@ -206,7 +206,7 @@ export async function preparePurchase(ctx: Ctx, a: Record<string, unknown>) {
       ...(freight.gt(0) ? [["Items", inr(gross)] as [string, string], ["Freight", inr(freight)] as [string, string]] : []),
       ["Total", inr(total)],
       ["Paid now", paid.gt(0) ? `${inr(paid)} from ${account!.name}` : "Nothing yet"],
-      ...(total.gt(paid) ? [["On credit (to pay)", inr(total.minus(paid))] as [string, string]] : []),
+      ...(total.gt(paid) ? [["Payable (Out) on credit", inr(total.minus(paid))] as [string, string]] : []),
       ["Status", payStatusText(paid, total)],
     ],
   };
@@ -225,7 +225,7 @@ export async function prepareMoney(ctx: Ctx, a: Record<string, unknown>) {
   const reference = a.reference ? String(a.reference).slice(0, 60) : null;
   const notes: string[] = [];
   const due = type === "RECEIPT" ? b.receive : b.pay;
-  if (amount.gt(due)) notes.push(`${party.name}: ${type === "RECEIPT" ? "to receive" : "to pay"} is only ${inr(due)}; the extra ${inr(amount.minus(due))} becomes an advance.`);
+  if (amount.gt(due)) notes.push(`${party.name}: ${type === "RECEIPT" ? "receivable (In)" : "payable (Out)"} is only ${inr(due)}; the extra ${inr(amount.minus(due))} becomes an advance.`);
   const payload = { type, date, partyId: party.id, amount: Number(amount), accountId: account.id, reference, note: a.note ? String(a.note).slice(0, 200) : null };
   const preview: Preview = {
     title: type === "RECEIPT" ? "Money received (receipt)" : "Money paid (payment)",
@@ -235,8 +235,8 @@ export async function prepareMoney(ctx: Ctx, a: Record<string, unknown>) {
       ["Amount", inr(amount)],
       [type === "RECEIPT" ? "Into" : "From account", account.name],
       ...(reference ? [["Reference", reference] as [string, string]] : []),
-      [type === "RECEIPT" ? "To receive now" : "To pay now", inr(due)],
-      [type === "RECEIPT" ? "To receive after" : "To pay after", inr(due.gt(amount) ? due.minus(amount) : 0)],
+      [type === "RECEIPT" ? "Receivable (In) now" : "Payable (Out) now", inr(due)],
+      [type === "RECEIPT" ? "Receivable (In) after" : "Payable (Out) after", inr(due.gt(amount) ? due.minus(amount) : 0)],
     ],
     notes,
   };
@@ -313,7 +313,7 @@ export async function prepareParty(ctx: Ctx, a: Record<string, unknown>) {
     if (!p || p.mergedIntoId) throw new ToolError("No party with that id.");
     const name = s("name", 120);
     const payload = { partyId: p.id, name: name ?? null, role: role ?? null, ...fields, opening: opening !== null ? Number(opening) : null, openingSide };
-    const changes: [string, string][] = [...(name && name !== p.name ? [["Name", `${p.name} → ${name}`] as [string, string]] : []), ...(role && role !== p.type ? [["Role", roleText[role]] as [string, string]] : []), ...shown, ...(opening !== null ? [["Opening balance", `${inr(opening)} (${openingSide === "WE_OWE" ? "we owe them" : "they owe us"})`] as [string, string]] : [])];
+    const changes: [string, string][] = [...(name && name !== p.name ? [["Name", `${p.name} → ${name}`] as [string, string]] : []), ...(role && role !== p.type ? [["Role", roleText[role]] as [string, string]] : []), ...shown, ...(opening !== null ? [["Opening balance", `${inr(opening)} (${openingSide === "WE_OWE" ? "Payable (Out)" : "Receivable (In)"})`] as [string, string]] : [])];
     if (!changes.length) throw new ToolError("Nothing to change was given.");
     return store(ctx, "party-update", payload, { title: `Update ${p.name}`, fields: changes, notes: opening !== null ? ["Changing an opening balance changes this party's balance and every statement."] : [] }, opening !== null);
   }
@@ -326,7 +326,7 @@ export async function prepareParty(ctx: Ctx, a: Record<string, unknown>) {
   const payload = { name, role: role ?? "CUSTOMER", ...fields, opening: opening !== null ? Number(opening) : 0, openingSide };
   return store(ctx, "party-new", payload, {
     title: "New party",
-    fields: [["Name", name], ["Role", roleText[role ?? "CUSTOMER"]], ...shown, ...(opening !== null && opening.gt(0) ? [["Opening balance", `${inr(opening)} (${openingSide === "WE_OWE" ? "we owe them" : "they owe us"})`] as [string, string]] : [])],
+    fields: [["Name", name], ["Role", roleText[role ?? "CUSTOMER"]], ...shown, ...(opening !== null && opening.gt(0) ? [["Opening balance", `${inr(opening)} (${openingSide === "WE_OWE" ? "Payable (Out)" : "Receivable (In)"})`] as [string, string]] : [])],
     notes: look.map((l) => `Similar to existing party ${l.name} (${l.why}). Make sure this is a different business.`),
   }, opening !== null && opening.gt(0));
 }

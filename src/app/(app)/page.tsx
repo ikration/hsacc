@@ -132,8 +132,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <Stats cols={5}>
         <Stat bare label="Cash in hand" value={fmtMoney(cash)} href="/accounts" />
         <Stat bare label="In bank / UPI" value={fmtMoney(bank)} href="/accounts" />
-        <Stat bare label="To receive" value={fmtMoney(custOut)} tone="good" href="/parties?show=receivable" />
-        <Stat bare label="To pay" value={fmtMoney(suppOut)} tone="bad" href="/parties?show=payable" />
+        <Stat bare label="Receivable (In)" value={fmtMoney(custOut)} tone="good" href="/parties?show=receivable" />
+        <Stat bare label="Payable (Out)" value={fmtMoney(suppOut)} tone="bad" href="/parties?show=payable" />
         <Stat bare label="Stock value" value={fmtMoney(stockValue)} href="/stock" />
       </Stats>
 
@@ -317,10 +317,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Figure label="Payables" value={fmtShort(suppOut)} tone="bad" />
             <Figure label={pt.net.gte(0) ? "Net receivable" : "Net payable"} value={fmtShort(pt.net.abs())} />
           </div>
-          <h3 className="mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top to receive</span><span className="num text-good">{fmtMoney(custOut)}</span></h3>
-          <Bars empty="Nothing to receive" rows={owing.slice(0, 4).map((p) => ({ label: p.party.name, value: p.receive, color: C.inCash, href: `/parties/${p.party.id}` }))} />
-          <h3 className="mt-5 mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top to pay</span><span className="num text-bad">{fmtMoney(suppOut)}</span></h3>
-          <Bars empty="Nothing to pay" rows={owed.slice(0, 4).map((p) => ({ label: p.party.name, value: p.pay, color: C.outCash, href: `/parties/${p.party.id}` }))} />
+          <h3 className="mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top receivable (In)</span><span className="num text-good">{fmtMoney(custOut)}</span></h3>
+          <Bars empty="No receivables" rows={owing.slice(0, 4).map((p) => ({ label: p.party.name, value: p.receive, color: C.inCash, href: `/parties/${p.party.id}` }))} />
+          <h3 className="mt-5 mb-2 flex justify-between text-[12.5px] font-medium text-mute"><span>Top payable (Out)</span><span className="num text-bad">{fmtMoney(suppOut)}</span></h3>
+          <Bars empty="No payables" rows={owed.slice(0, 4).map((p) => ({ label: p.party.name, value: p.pay, color: C.outCash, href: `/parties/${p.party.id}` }))} />
         </ChartCard>
 
         <ChartCard className="lg:col-span-2" title="Sales by group" right={topGroups.length > 0 && <Legend items={[{ label: "Sales", color: "#c7d7f5" }, { label: "Profit", color: C.wholesale }]} />}>

@@ -50,7 +50,7 @@ export default async function Settings() {
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             <li>Add accounts above with their opening balances.</li>
             <li>Add <Link className="text-navy underline" href="/stock/products/new">products</Link> (with groups like Khaad, Net, Bags).</li>
-            <li>Add <Link className="text-navy underline" href="/parties/new">customers and suppliers</Link> with what they owe / you owe.</li>
+            <li>Add <Link className="text-navy underline" href="/parties/new">customers and suppliers</Link> with their opening Receivable (In) / Payable (Out).</li>
             <li>Enter <Link className="text-navy underline" href="/stock/adjust/new?type=OPENING_STOCK">opening stock</Link> (qty and value) dated the day before go-live.</li>
             <li>From go-live day: purchases during the day, daily closing every evening.</li>
           </ol>

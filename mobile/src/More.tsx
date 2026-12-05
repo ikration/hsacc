@@ -85,7 +85,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
             <button type="button" onClick={() => setParties(true)}>
               <Icon name="customers" />
               <span className="grow">Parties</span>
-              <small className="menu-sub">To receive · To pay · Statements</small>
+              <small className="menu-sub">Receivable (In) · Payable (Out) · Statements</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>

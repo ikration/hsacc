@@ -216,7 +216,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
               <div className="text-[15px] font-semibold">Tap the mic and speak</div>
               <p className="mx-auto mt-1 max-w-[300px] text-[13.5px] text-mute">I prepare the entry and show it to you. Nothing is saved until you confirm.</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {["How much did we sell today?", "Who owes us the most?", "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
+                {["How much did we sell today?", "Who has the biggest receivable?", "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
                   <button key={s} type="button" onClick={() => send({ text: s })} className="rounded-full border border-line px-3 py-1.5 text-[13px] text-[#344054] hover:bg-bg">{s}</button>
                 ))}
               </div>

@@ -49,7 +49,7 @@ SELECT "n", "check", "value" FROM (
   UNION ALL SELECT 16, 'Bank / UPI accounts: balance', (SELECT COALESCE(SUM(acct.balance), 0)::text FROM acct JOIN "Account" a ON a."id" = acct."id" WHERE a."type" <> 'CASH')
   UNION ALL SELECT 17, 'Party records (customers + suppliers)', (SELECT COUNT(*)::text FROM "Party")
   UNION ALL SELECT 18, 'Party opening balances: total', (SELECT COALESCE(SUM("openingBalance"), 0)::text FROM "Party")
-  UNION ALL SELECT 19, 'All parties: net balance (+ to receive)', (SELECT net::text FROM party_net)
+  UNION ALL SELECT 19, 'All parties: net balance (+ receivable (In))', (SELECT net::text FROM party_net)
   UNION ALL SELECT 20, 'Entries linked to a party', (SELECT COUNT(*)::text FROM "Voucher" WHERE "partyId" IS NOT NULL)
   UNION ALL SELECT 21, 'Entries pointing to a missing party (must be 0)', (SELECT COUNT(*)::text FROM "Voucher" v2 WHERE v2."partyId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Party" p WHERE p."id" = v2."partyId"))
   UNION ALL SELECT 22, 'Credit sales without a party (must be 0)', (SELECT COUNT(*)::text FROM v WHERE "type" = 'SALE' AND "partyId" IS NULL AND "amount" > "paidAmount" AND COALESCE("note", '') NOT LIKE 'Day-end wholesale total%')
@@ -69,7 +69,7 @@ export async function reconcile() {
   const net = sum(all.map((b) => b.balance));
   const checks: Check[] = [
     { label: "Party balances in the app match the database total", ok: net.eq(D(val(19))), detail: `App ${net.toFixed(2)} · database ${D(val(19)).toFixed(2)}` },
-    { label: "For every party, To receive − To pay = net balance", ok: all.every((b) => b.receive.minus(b.pay).eq(b.balance) && !b.receive.isNegative() && !b.pay.isNegative()), detail: `${all.length} parties checked` },
+    { label: "For every party, Receivable (In) − Payable (Out) = net balance", ok: all.every((b) => b.receive.minus(b.pay).eq(b.balance) && !b.receive.isNegative() && !b.pay.isNegative()), detail: `${all.length} parties checked` },
     { label: "Merged records have no entries left on them", ok: merged.every((m) => m._count.vouchers === 0 && m._count.dayCredits === 0), detail: `${merged.length} merged record${merged.length === 1 ? "" : "s"}` },
     { label: "No entry points to a missing party", ok: val(21) === "0", detail: val(21) },
     { label: "Every credit sale is linked to a party", ok: val(22) === "0", detail: val(22) === "0" ? "All linked" : `${val(22)} not linked` },
