@@ -8,7 +8,7 @@ import { db } from "./db";
 import { D, money } from "./num";
 import { fromDate, toDate, todayStr } from "./dates";
 import { ensureStock, positionsAt } from "./stock";
-import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn } from "./actions";
+import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn, setSaleChannel } from "./actions";
 import { returnableOf } from "./returns";
 import { audit } from "./audit";
 import type { CurrentUser } from "./auth";
@@ -417,4 +417,11 @@ export async function createReturn(body: unknown) {
   const d = returnBodyS.parse(body);
   if (d.refund > 0 && !d.accountId) throw new ApiError(400, "Choose the payment method (cash or bank).");
   return saveOnce(d.clientKey, () => callAction(saveReturn, { ...d, returnOfId: d.returnOfId ?? null, partyId: d.partyId ?? null, accountId: d.refund > 0 ? d.accountId : null }));
+}
+
+/** Changes a sale's type (Retail ↔ Wholesale) through the portal's setSaleChannel; returns the sale's details. */
+export async function changeSaleType(id: number, body: unknown) {
+  const d = z.object({ channel: z.enum(["RETAIL", "WHOLESALE"]) }).parse(body);
+  await callAction(setSaleChannel, { id, channel: d.channel });
+  return voucherDetail("SALE", id);
 }

@@ -1123,3 +1123,5 @@ body.kb .fab { display: none; }
 .ai-dur { flex-shrink: 0; font-size: 13px; opacity: .9; min-width: 32px; text-align: right; }
 .ai-heard { margin: 6px 2px 0 4px; font-size: 14.5px; line-height: 1.35; opacity: .95; }
 .ai-heard.wait { font-style: italic; opacity: .75; }
+/* Sale details: change a sale saved as the wrong type (Retail / Wholesale) */
+.kv > b .type-change { display: block; margin-left: auto; padding: 4px 0 0; min-height: 0; font-size: 13.5px; font-weight: 650; }

@@ -82,6 +82,27 @@ async function classify(tx: TxC | typeof db, lines: { productId: number; groupId
 
 const minDate = (...ds: string[]) => ds.sort()[0];
 
+type ChannelT = "RETAIL" | "WHOLESALE";
+const channelLabel = (c: ChannelT | null | undefined) => (c === "WHOLESALE" ? "Wholesale" : "Retail");
+
+/**
+ * After a sale's type (Retail / Wholesale) changes, its returns follow it, and value lines (the sale's
+ * own when asked, and its returns') move to the sales ledger of the new type, the way a new sale
+ * would be saved. Nothing else changes: amounts, stock, the party's account and cash / bank don't
+ * depend on the type. Returns how many returns were updated.
+ */
+async function followChannel(tx: TxC, saleId: number, channel: ChannelT, ownLines: boolean) {
+  const rets = (await tx.voucher.findMany({ where: { returnOfId: saleId, channel: { not: channel } }, select: { id: true } })).map((r) => r.id);
+  if (rets.length) await tx.voucher.updateMany({ where: { id: { in: rets } }, data: { channel } });
+  const ids = ownLines ? [saleId, ...rets] : rets;
+  if (ids.length) {
+    const ledger = await tx.salesLedger.findFirst({ where: { active: true, channel, groupId: null }, orderBy: { id: "asc" }, select: { id: true } });
+    await tx.saleValueLine.updateMany({ where: { voucherId: { in: ids } }, data: { ledgerId: ledger?.id ?? null } });
+  }
+  return rets.length;
+}
+const typeNote = (from: ChannelT | null | undefined, to: ChannelT) => ((from ?? "RETAIL") === to ? "" : `, ${channelLabel(from)} → ${channelLabel(to)}`);
+
 // ---------- Auth ----------
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -530,7 +551,8 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
         await tx.voucherPayment.deleteMany({ where: { voucherId: d.id } });
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, lines: { create: lines }, payments: { create: payments } } });
         await refreshStock(tx, [...before.lines.map((l) => l.productId), ...lines.map((l) => l.productId)], minDate(fromDate(before.date), d.date));
-        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})`, before, { ...data, lines, payments });
+        if ((before.channel ?? "RETAIL") !== d.channel) await followChannel(tx, d.id, d.channel, false);
+        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})${typeNote(before.channel, d.channel)}`, before, { ...data, lines, payments });
         return d.id;
       }
       if (d.clientKey) {
@@ -670,12 +692,14 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
         if (before.type !== "SALE" || before.status !== "ACTIVE") throw new Error("This sale can't be edited.");
         if (before.isReturn) throw new Error("A sales return can't be edited. Cancel it and enter the return again.");
         if (before.lines.length) throw new Error("This sale was entered item by item; edit it on the item-wise screen.");
+        if (dayEndKind(before.note) && (before.channel ?? "RETAIL") !== d.channel) throw new Error("A day-end total keeps its sale type. Enter it again as the other type and cancel this one.");
         await assertUnlocked(fromDate(before.date), "The original sale date");
         await assertEditable(user, fromDate(before.date));
         await tx.saleValueLine.deleteMany({ where: { voucherId: d.id } });
         await tx.voucherPayment.deleteMany({ where: { voucherId: d.id } });
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, valueLines: { create: lines }, payments: { create: payments } } });
-        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})`, before, { ...data, valueLines: lines, payments });
+        if ((before.channel ?? "RETAIL") !== d.channel) await followChannel(tx, d.id, d.channel, false);
+        await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})${typeNote(before.channel, d.channel)}`, before, { ...data, valueLines: lines, payments });
         return d.id;
       }
       if (d.clientKey) {
@@ -691,6 +715,36 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
     return { error: msg(e) };
   }
   return { goto: `/sales/${id}?saved=1` };
+}
+
+/**
+ * Changes only a sale's type, Retail ↔ Wholesale (the app's "Change sale type"; the portal's Edit
+ * sale screen has the same choice). Everything else on the sale stays as it is.
+ */
+export async function setSaleChannel(_: FormState, fd: FormData): Promise<FormState> {
+  let label = "";
+  try {
+    const user = await requireEditor();
+    const d = z.object({ id: idS, channel: z.enum(["RETAIL", "WHOLESALE"]) }).parse(parseJson(fd));
+    label = channelLabel(d.channel);
+    await db.$transaction(async (tx) => {
+      const v = await tx.voucher.findUnique({ where: { id: d.id }, select: { id: true, number: true, type: true, status: true, isReturn: true, channel: true, partyId: true, date: true, note: true } });
+      if (!v || v.type !== "SALE") throw new Error("That sale was not found.");
+      if (v.status !== "ACTIVE") throw new Error(`${v.number} is cancelled; its type can't be changed.`);
+      if (v.isReturn) throw new Error("A sales return takes its type from its sale. Change the type on the sale.");
+      if (dayEndKind(v.note)) throw new Error("A day-end total keeps its sale type. Enter it again as the other type and cancel this one.");
+      if ((v.channel ?? "RETAIL") === d.channel) return;
+      if (d.channel === "WHOLESALE" && !v.partyId) throw new Error("A wholesale sale needs a party. Edit the sale in the web portal, choose the party and change the type there.");
+      await assertUnlocked(fromDate(v.date), "The sale date");
+      await assertEditable(user, fromDate(v.date));
+      await tx.voucher.update({ where: { id: v.id }, data: { channel: d.channel, updatedById: user.id } });
+      const returns = await followChannel(tx, v.id, d.channel, true);
+      await audit(tx, user, "voucher", v.id, "edit", `${v.number} sale type changed${typeNote(v.channel, d.channel)}`, { channel: v.channel ?? "RETAIL" }, { channel: d.channel, ...(returns ? { returnsUpdated: returns } : {}) });
+    });
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { ok: `Sale type is now ${label}.` };
 }
 
 // ---------- Sales returns and purchase returns ----------

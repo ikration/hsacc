@@ -7,6 +7,7 @@ import { Sheet } from "./sheet";
 import { Icon } from "./icons";
 import { ProductPicker, findProduct, type ProductOpt, type GroupOpt } from "./product-picker";
 import { SearchSelect } from "./search-select";
+import { SaleTypeChoice } from "./sale-type-choice";
 import { CostMarginFields, CostStatus, SaleProfitSummary, useCostOpen } from "./cost-margin";
 import { costInputFrom, lineCost, saleTotals, type CostInput } from "@/lib/margin";
 
@@ -36,7 +37,9 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const [state, action, busy] = useActionState(saveSale, undefined);
   const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
-  const wholesale = initial.channel === "WHOLESALE";
+  // the type can be changed when editing (a sale saved as retail by mistake, or the other way round)
+  const [channel, setChannel] = useState(initial.channel);
+  const wholesale = channel === "WHOLESALE";
   const [date, setDate] = useState(initial.date);
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
   const [note, setNote] = useState(initial.note);
@@ -104,7 +107,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
   const payload = JSON.stringify({
     id: initial.id,
     clientKey: initial.id ? undefined : clientKey,
-    channel: initial.channel,
+    channel,
     date,
     partyId: partyId === "" ? null : partyId,
     note,
@@ -123,6 +126,7 @@ export function SaleForm({ products, groups, customers, accounts, initial }: { p
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       <Section>
+        {initial.id && <SaleTypeChoice value={channel} onChange={setChannel} saved={initial.channel} />}
         <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
           <Field label="Date">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />

@@ -7,6 +7,8 @@ import { Sheet } from "./sheet";
 import { Icon } from "./icons";
 import { GroupsProvider, SearchSelect, useCreated, useMerged, type QuickRecord } from "./search-select";
 import { useGroups } from "./product-picker";
+import { SaleTypeChoice } from "./sale-type-choice";
+import { dayEndKind } from "@/lib/day-end";
 import { CostMarginFields, CostStatus, SaleProfitSummary, useCostOpen } from "./cost-margin";
 import { costInputFrom, lineCost, saleTotals, type CostInput } from "@/lib/margin";
 
@@ -41,7 +43,8 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
   const newItems = useCreated("item");
   const onSubmit = useKeepForm(action);
   const [clientKey] = useState(() => crypto.randomUUID());
-  const ch = initial.channel;
+  // the type can be changed when editing (not on a day-end total, which keeps its type)
+  const [ch, setCh] = useState(initial.channel);
   const wholesale = ch === "WHOLESALE";
   const [date, setDate] = useState(initial.date);
   const [partyId, setPartyId] = useState<number | "">(initial.partyId ?? "");
@@ -149,6 +152,7 @@ export function ValueSaleForm({ groups: groupsIn, items, narrations: narrIn, cus
       <input type="hidden" name="data" value={payload} />
       <FormMessage state={state} />
       <Section>
+      {initial.id && !dayEndKind(initial.note) && <SaleTypeChoice value={ch} onChange={setCh} saved={initial.channel} />}
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Date">
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} required />
