@@ -9,14 +9,14 @@ import { GoogleGenAI, ApiError as GenAiError, FunctionCallingConfigMode, Thinkin
 export const DEFAULT_MODEL = "gemini-3.8-flash";
 
 export function aiConfig() {
-  // "minimal" thinking answers fastest; set GEMINI_THINKING=low (or medium/high) for harder questions
-  const level = (process.env.GEMINI_THINKING ?? "minimal").toUpperCase();
+  // "low" is the fastest level gemini-3.8-flash accepts (it dropped "minimal", which it refuses with a 400)
+  const level = (process.env.GEMINI_THINKING ?? "low").toUpperCase();
   return {
     apiKey: process.env.GEMINI_API_KEY?.trim() || "",
     model: process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL,
     // per request to Gemini; a whole turn can make several (see MAX_STEPS in assistant.ts)
     timeoutMs: Math.min(60000, Math.max(5000, parseInt(process.env.GEMINI_TIMEOUT_MS ?? "", 10) || 25000)),
-    thinking: (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(level) ? level : "MINIMAL") as "MINIMAL" | "LOW" | "MEDIUM" | "HIGH",
+    thinking: (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(level) ? level : "LOW") as "MINIMAL" | "LOW" | "MEDIUM" | "HIGH",
   };
 }
 
@@ -55,6 +55,8 @@ export const callModel: ModelCall = async (req) => {
   const ai = client.ai;
   // our own retry (the SDK's is off): at most 2 more tries, only for busy / server errors and timeouts
   let last: unknown;
+  // a thinking level the model refuses (400) is retried once at "low" instead of failing every message
+  let thinking = cfg.thinking;
   // and never past the turn's deadline: a request the server kills halfway shows the user no reason at all
   const left = () => (req.deadline ?? Infinity) - Date.now();
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -76,7 +78,7 @@ export const callModel: ModelCall = async (req) => {
           systemInstruction: req.system,
           tools: [{ functionDeclarations: req.tools }],
           toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY } },
-          thinkingConfig: { thinkingLevel: ThinkingLevel[cfg.thinking] },
+          thinkingConfig: { thinkingLevel: ThinkingLevel[thinking] },
           temperature: 0.2,
           httpOptions: { timeout, retryOptions: { attempts: 1 } },
         },
@@ -91,6 +93,11 @@ export const callModel: ModelCall = async (req) => {
       last = e;
       const status = e instanceof GenAiError ? e.status : 0;
       const timeout = e instanceof Error && /timed? ?out|abort/i.test(e.message + e.name);
+      if (status === 400 && thinking !== "LOW") {
+        console.error("gemini: thinking level", thinking, "refused, using low:", (e as Error).message);
+        thinking = "LOW";
+        continue;
+      }
       const retry = status === 429 || status === 500 || status === 503 || status === 504 || timeout;
       if (!retry) break;
     }
@@ -106,6 +113,7 @@ function explain(e: unknown): Error {
     if (e.status === 404) return new AiUnavailable(`The Gemini model "${aiConfig().model}" was not found. Check GEMINI_MODEL in the server settings.`);
     if (e.status === 429) return new AiUnavailable("The AI is busy or its daily limit is used up. Please try again in a minute.", 429);
     if (e.status >= 500) return new AiUnavailable("Gemini is having a problem right now. Please try again in a minute.");
+    console.error("gemini", e.status, e.message);
     return new AiUnavailable(`Gemini could not handle that (${e.status}). Please try again.`, 502);
   }
   if (e instanceof Error && /timed? ?out|abort/i.test(e.message + e.name)) return new AiUnavailable("The AI took too long to answer. Please try again.", 504);
