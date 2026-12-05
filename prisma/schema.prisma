@@ -516,10 +516,26 @@ model AiTurn {
   error          String?
   model          String?
   ms             Int?
+  // how the message was handled: "rule" (fixed patterns, no Gemini), "followup" (an answer to the
+  // assistant's own question, no Gemini) or "ai" (one Gemini call picked the operation)
+  route          String?
+  // operation(s) run, e.g. "get_sales_summary" or "create_sale"
+  intent         String?
+  // Gemini usage for this message: calls, tokens (prompt incl. audio, output, thinking, cached) and cost
+  aiCalls        Int      @default(0)
+  inTokens       Int      @default(0)
+  outTokens      Int      @default(0)
+  thinkTokens    Int      @default(0)
+  cachedTokens   Int      @default(0)
+  costUsd        Decimal  @default(0) @db.Decimal(12, 6)
+  aiMs           Int      @default(0)
+  // an unfinished request kept for the next message ({ op, params, missing / choose, draftId })
+  state          Json?
   at             DateTime @default(now())
 
   @@index([userId, at])
   @@index([conversationId])
+  @@index([at])
 }
 
 // An entry the assistant prepared from what the user said. Nothing is saved until the user confirms;

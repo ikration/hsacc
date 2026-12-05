@@ -27,10 +27,31 @@ export class AiUnavailable extends ApiError {
   }
 }
 
-/** One step of the model: the content it returned (kept whole, so Gemini's thought signatures go back with it). */
-export type ModelStep = { content: Content };
+/** Tokens one call used, as Gemini reports them. prompt includes audio; cached is the part of prompt read from Gemini's cache. */
+export type Usage = { prompt: number; output: number; thinking: number; cached: number };
+/** One step of the model: the content it returned, and what it cost in tokens. */
+export type ModelStep = { content: Content; usage?: Usage };
+
+/**
+ * Price in US dollars per 1M tokens, to estimate cost per message. GEMINI_PRICE_INPUT / _OUTPUT /
+ * _CACHED override; the defaults are gemini-3.8-flash's paid-tier prices (intro rates until the end of
+ * 2026, then the standard ones). Thinking tokens are billed as output.
+ */
+export function aiPrices(at = new Date()) {
+  const intro = at < new Date("2027-01-01T00:00:00Z");
+  const env = (k: string, d: number) => {
+    const v = parseFloat(process.env[k] ?? "");
+    return Number.isFinite(v) && v >= 0 ? v : d;
+  };
+  return { input: env("GEMINI_PRICE_INPUT", intro ? 0.75 : 1.5), output: env("GEMINI_PRICE_OUTPUT", intro ? 3.75 : 7.5), cached: env("GEMINI_PRICE_CACHED", intro ? 0.075 : 0.15) };
+}
+export function costUsd(u: Usage, at = new Date()) {
+  const p = aiPrices(at);
+  const fresh = Math.max(0, u.prompt - u.cached);
+  return (fresh * p.input + u.cached * p.cached + (u.output + u.thinking) * p.output) / 1e6;
+}
 /** deadline: time (ms since epoch) by which the call must be over, so the whole turn ends before the server cuts it off. */
-export type ModelCall = (req: { system: string; contents: Content[]; tools: FunctionDeclaration[]; deadline?: number }) => Promise<ModelStep>;
+export type ModelCall = (req: { system: string; contents: Content[]; tools: FunctionDeclaration[]; deadline?: number; maxOutputTokens?: number }) => Promise<ModelStep>;
 
 let testModel: ModelCall | null = null;
 /** Tests replace Gemini with a scripted model; never used in the app. */
@@ -80,6 +101,7 @@ export const callModel: ModelCall = async (req) => {
           toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY } },
           thinkingConfig: { thinkingLevel: ThinkingLevel[thinking] },
           temperature: 0.2,
+          ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
           httpOptions: { timeout, retryOptions: { attempts: 1 } },
         },
       });
@@ -88,7 +110,8 @@ export const callModel: ModelCall = async (req) => {
         const why = res.promptFeedback?.blockReason ?? res.candidates?.[0]?.finishReason ?? "empty answer";
         throw new AiUnavailable(`The AI gave no answer (${why}). Please say it again in other words.`, 502);
       }
-      return { content };
+      const u = res.usageMetadata;
+      return { content, usage: { prompt: u?.promptTokenCount ?? 0, output: u?.candidatesTokenCount ?? 0, thinking: u?.thoughtsTokenCount ?? 0, cached: u?.cachedContentTokenCount ?? 0 } };
     } catch (e) {
       last = e;
       const status = e instanceof GenAiError ? e.status : 0;
