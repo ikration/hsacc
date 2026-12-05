@@ -1097,3 +1097,8 @@ body.kb .fab { display: none; }
 .ai-listening small { display: block; color: var(--muted); font-size: 13px; }
 .ai-rec { flex-shrink: 0; width: 48px; height: 48px; border-radius: 50%; background: var(--bad); display: flex; align-items: center; justify-content: center; transition: box-shadow 80ms; }
 .ai-rec span { width: 14px; height: 14px; border-radius: 3px; background: #fff; }
+
+/* More, in the screen headers beside Refresh (1.0.23) */
+.more-btn { color: var(--ink); }
+.more-btn.labelled { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px 0 10px; background: var(--tint); color: var(--navy); min-height: 42px; border-radius: 999px; }
+.more-btn.labelled span { font-size: 14px; font-weight: 650; }

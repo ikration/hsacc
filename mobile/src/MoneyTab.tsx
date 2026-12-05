@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AgentButton } from "./Assistant";
+import { MoreButton } from "./nav";
 import { api, canEdit, type Me, type Party, type Row, type Saved } from "./api";
 import { cleanNum, dateText, initials, money, netWords, newKey, parseNum, timeText, todayLocal, nice, whenText } from "./format";
 import { AccountChips } from "./AccountChips";
@@ -33,7 +33,7 @@ export function MoneyTab({ me, active, want }: { me: Me; active: boolean; want?:
     <div className="screen">
       <header className="bar">
         <h1>{kind === "RECEIPT" ? "Receipts" : "Payments"}</h1>
-        <AgentButton />
+        <MoreButton />
       </header>
       <PullScroll onRefresh={() => loaders.current[kind]?.()}>
         <div className="pad top">

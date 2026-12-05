@@ -3,7 +3,7 @@ import { api, canEdit, type Me, type Party } from "./api";
 import { dateText, money, nice } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Fold, PullScroll, Spinner } from "./ui";
-import { AgentButton } from "./Assistant";
+import { MoreButton } from "./nav";
 import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
 
@@ -99,7 +99,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={load}>
             <Icon name="refresh" size={21} />
           </button>
-          <AgentButton label />
+          <MoreButton label />
         </div>
         <div className="home-title">
           <h1>

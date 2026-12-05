@@ -13,6 +13,7 @@ import { Home, type Go } from "./Home";
 import { Icon, type IconName } from "./icons";
 import { runBack, Spinner, useUi } from "./ui";
 import { AgentCtx, Assistant, SparkIcon } from "./Assistant";
+import { MoreCtx } from "./nav";
 
 // Native side (AppLaunchPlugin.java): "freshLaunch" when the app icon is tapped while the app is still in memory
 const AppLaunch = registerPlugin<{ addListener(e: "freshLaunch", fn: () => void): Promise<PluginListenerHandle> }>("AppLaunch");
@@ -23,7 +24,6 @@ const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "sales", label: "Sales", icon: "sales" },
   { id: "purchase", label: "Purchase", icon: "purchase" },
   { id: "money", label: "Payments", icon: "payments" },
-  { id: "more", label: "More", icon: "more" },
 ];
 
 export default function App() {
@@ -41,6 +41,12 @@ export default function App() {
   const [openParties, setOpenParties] = useState(0);
   // closes More's sub-pages (Parties, statements, Reports) so More opens on its main menu
   const [moreReset, setMoreReset] = useState(0);
+  // the header More button always opens More on its main menu
+  const openMore = useCallback(() => {
+    setAiOpen(false);
+    setMoreReset((n) => n + 1);
+    setTab("more");
+  }, []);
   const [moneyKind, setMoneyKind] = useState<{ kind: "RECEIPT" | "PAYMENT"; n: number; party?: Party }>({ kind: "PAYMENT", n: 0 });
   const go: Go = (where, party) => {
     if (where === "sales") setTab("sales");
@@ -136,6 +142,7 @@ export default function App() {
 
   return (
     <AgentCtx.Provider value={openAgent}>
+    <MoreCtx.Provider value={openMore}>
     <div className="app">
       <main className="tabs">
         <section hidden={tab !== "home"}>
@@ -155,30 +162,25 @@ export default function App() {
         </section>
       </main>
       <nav className="bottom-nav">
-        {TABS.map((t, i) => [
-          // Shop Agent in the middle of the bar, between Sales and Purchase (also in the headers)
-          i === 2 && (
-            <button type="button" key="agent" className="nav-agent" aria-label="Shop Agent: AI assistant (speak or type)" onClick={openAgent}>
-              <span className="agent-orb" aria-hidden>
-                <SparkIcon />
-              </span>
-              <span>Agent</span>
-            </button>
-          ),
-          <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => {
-              // tapping More while already on More goes back to its main menu
-              if (t.id === "more" && tab === "more") setMoreReset((n) => n + 1);
-              setTab(t.id);
-            }}>
+        {TABS.map((t) => (
+          <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
             <span className="nav-i">
               <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
             </span>
             <span>{t.label}</span>
-          </button>,
-        ])}
+          </button>
+        ))}
+        {/* Shop Agent takes More's old place at the end of the bar; More is in the screen headers */}
+        <button type="button" key="agent" className={"nav-agent" + (aiOpen ? " on" : "")} aria-label="Shop Agent: AI assistant (speak or type)" onClick={openAgent}>
+          <span className="agent-orb" aria-hidden>
+            <SparkIcon />
+          </span>
+          <span>Agent</span>
+        </button>
       </nav>
       <Assistant me={me} open={aiOpen} onClose={() => setAiOpen(false)} onSaved={() => {}} />
     </div>
+    </MoreCtx.Provider>
     </AgentCtx.Provider>
   );
 }
