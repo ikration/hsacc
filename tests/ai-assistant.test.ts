@@ -31,8 +31,10 @@ import { db } from "@/lib/db";
 import { accountBalances, partyBalances, stockPosition } from "@/lib/ledger";
 import { todayStr } from "@/lib/dates";
 import { setTestModel, AiUnavailable, costUsd } from "@/lib/ai/gemini";
-import { TOOLS } from "@/lib/ai/assistant";
+import { TOOLS, SYSTEM } from "@/lib/ai/assistant";
 import { usageSummary } from "@/lib/ai/usage";
+import { aiLimitStatus } from "@/lib/ai/limit";
+import { saveAiLimit, resetAiCount } from "@/lib/ai-limit-actions";
 import { resetDb } from "./reset";
 import * as Assistant from "@/app/api/mobile/assistant/route";
 import * as Confirm from "@/app/api/mobile/assistant/confirm/route";
@@ -48,7 +50,8 @@ async function call(h: (req: Request, c: never) => Promise<Response>, req: Reque
 
 // ---------- a scripted stand-in for Gemini ----------
 type Req = { system: string; contents: Content[] };
-const fc = (name: string, args: Record<string, unknown> = {}): Part => ({ functionCall: { id: name + Math.random().toString(36).slice(2, 7), name, args: { lang: "en", ...args } } });
+/** Gemini's answer: act with op = the operation (the compact form the server declares). */
+const fc = (op: string, args: Record<string, unknown> = {}): Part => ({ functionCall: { id: op + Math.random().toString(36).slice(2, 7), name: "act", args: { op, lang: "en", ...args } } });
 let seen: Req[] = [];
 /** Each argument is Gemini's answer to one call. With no arguments, any call to Gemini fails the test. */
 function script(...steps: Part[][]) {
@@ -84,6 +87,8 @@ beforeAll(async () => {
   rahul = (await db.party.create({ data: { name: "Rahul", type: "CUSTOMER", phone: "9876543210", town: "Dewas" } })).id;
   abc = (await db.party.create({ data: { name: "ABC Suppliers", type: "SUPPLIER" } })).id;
   await db.expenseCategory.create({ data: { name: "Rent" } });
+  // a high daily AI limit while the other tests run; the limit itself is tested last
+  await db.setting.create({ data: { key: "aiDailyLimit", value: "1000" } });
   // opening stock: 10 bags
   await db.voucher.create({ data: { number: "OS-0001", type: "OPENING_STOCK", date: new Date(today + "T00:00:00Z"), createdById: 1, lines: { create: [{ productId: bag, groupId, qty: 10, amount: 5000 }] } } });
 });
@@ -93,11 +98,16 @@ beforeEach(() => {
 });
 
 describe("Shop Agent", () => {
-  it("offers Gemini only the approved operations (no SQL, no direct save), each with lang", () => {
-    const names = TOOLS.map((t) => t.name!);
-    for (const n of ["get_sales_summary", "get_party_balance", "get_stock", "create_sale", "create_purchase", "record_receipt", "confirm_entry", "clarify"]) expect(names).toContain(n);
-    expect(names.some((n) => /sql|query|execute|delete|update_db/i.test(n))).toBe(false);
-    for (const t of TOOLS) expect((t.parametersJsonSchema as { required: string[] }).required).toContain("lang");
+  it("offers Gemini one compact function whose op is one of the approved operations (no SQL, no direct save)", () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(["act"]);
+    const schema = TOOLS[0].parametersJsonSchema as { required: string[]; properties: Record<string, { enum?: string[] }> };
+    const ops = schema.properties.op.enum!;
+    for (const n of ["get_sales_summary", "get_party_balance", "get_stock", "create_sale", "create_purchase", "record_receipt", "confirm_entry", "clarify"]) expect(ops).toContain(n);
+    expect(ops.some((n) => /sql|query|execute|delete|update_db/i.test(n))).toBe(false);
+    expect(schema.required).toEqual(["op", "lang"]);
+    // the instruction lists every operation once, and the whole fixed part stays small
+    for (const n of ops) expect(SYSTEM).toContain(`\n${n}(`);
+    expect(SYSTEM.length + JSON.stringify(TOOLS).length).toBeLessThan(10000);
   });
 
   it("answers common questions with fixed patterns, without calling Gemini", async () => {
@@ -143,11 +153,11 @@ describe("Shop Agent", () => {
   });
 
   it("asks for what is missing and completes it from short answers, without Gemini", async () => {
-    script([fc("create_sale", { customer: "Rahul", items: [{ item: "Commander bag", qty: 2 }] })]);
+    script(); // a plain typed entry needs no Gemini at all
     const a = await turn("Rahul ko 2 Commander bag diye");
-    expect(a.body.reply).toBe("What price for Commander Bag?");
+    expect(a.body.route).toBe("rule");
+    expect(a.body.reply).toBe("Commander Bag ka rate kya hai?");
     expect(a.body.draft).toBeNull();
-    script(); // the rest needs no Gemini
     const b = await turn("850 each");
     expect(b.body.route).toBe("followup");
     expect(b.body.reply).toMatch(/How did they pay: cash, UPI, or on credit/);
@@ -236,10 +246,10 @@ describe("Shop Agent", () => {
     expect(await balOf(rahul)).toBe(200);
     expect(await accOf(upi)).toBe(300);
 
-    script([fc("record_payment", { party: "ABC", amount: 5000 })]);
-    const p = await turn("ABC ko 5000 diye");
-    expect(p.body.reply).toBe("Paid how: cash, UPI or bank?");
     script();
+    const p = await turn("ABC ko 5000 diye");
+    expect(p.body.route).toBe("rule");
+    expect(p.body.reply).toBe("Kaise diya: cash, UPI ya bank?");
     const p2 = await turn("cash");
     expect(p2.body.route).toBe("followup");
     await call(Confirm.POST, post("/assistant/confirm", { draftId: p2.body.draft.id }));
@@ -320,7 +330,7 @@ describe("Shop Agent", () => {
     const old = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     expect((await call(Assistant.GET, new Request(base + "/assistant"))).body.ready).toBe(false);
-    const n = await turn("Rahul ko 2 bag diye");
+    const n = await turn("Rahul ko kuch bags diye the woh likh lo");
     expect(n.status).toBe(503);
     expect(n.body.error).toMatch(/GEMINI_API_KEY/);
     expect((await turn("today's sales")).status).toBe(200);
@@ -343,4 +353,117 @@ describe("Shop Agent", () => {
     expect(u.costUsd).toBeGreaterThan(0);
     expect(u.byRoute.map((r) => r.route).sort()).toEqual(["ai", "followup", "rule"]);
   });
+
+  it("prepares plain typed entries without Gemini; anything not plain still goes to Gemini", async () => {
+    await freshMinutes();
+    script(); // any Gemini call fails until the last case
+    const discard = async (r: { body: { draft: { id: number } } }) => call(Discard.POST, post("/assistant/discard", { draftId: r.body.draft.id }));
+    const before = await db.voucher.count();
+
+    const sale = await turn("sold 2 Commander bag to Rahul at 850 cash");
+    expect(sale.body.route).toBe("rule");
+    expect(sale.body.draft.kind).toBe("sale");
+    expect(sale.body.draft.preview.fields).toContainEqual(["Customer", "Rahul"]);
+    expect(sale.body.draft.preview.totals).toContainEqual(["Total", "₹1,700"]);
+    expect(sale.body.draft.preview.totals).toContainEqual(["Received", "₹1,700 in Cash"]);
+    await discard(sale);
+
+    const pur = await turn("ABC Suppliers se 5 Commander bag 400 each udhaar liye");
+    expect(pur.body.route).toBe("rule");
+    expect(pur.body.draft.kind).toBe("purchase");
+    expect(pur.body.draft.preview.totals).toContainEqual(["Total", "₹2,000"]);
+    await discard(pur);
+
+    const rec = await turn("Rahul ne 150 upi se diye");
+    expect(rec.body.route).toBe("rule");
+    expect(rec.body.draft.kind).toBe("receipt");
+    expect(JSON.stringify(rec.body.draft.preview)).toContain("PhonePe");
+    await discard(rec);
+
+    const pay = await turn("paid 1000 to ABC Suppliers in cash");
+    expect(pay.body.route).toBe("rule");
+    expect(pay.body.draft.kind).toBe("payment");
+    await discard(pay);
+
+    const exp = await turn("rent ka kharcha 5000 cash");
+    expect(exp.body.route).toBe("rule");
+    expect(exp.body.draft.kind).toBe("expense");
+    expect(JSON.stringify(exp.body.draft.preview)).toContain("₹5,000");
+    await discard(exp);
+
+    // a walk-in sale with no payment said: it asks, it doesn't assume
+    const walk = await turn("2 Commander bag 850 each becha");
+    expect(walk.body.route).toBe("rule");
+    expect(walk.body.draft).toBeNull();
+    expect(walk.body.reply).toMatch(/cash, UPI/);
+    expect(seen.length).toBe(0);
+    expect(await db.voucher.count()).toBe(before); // nothing saved without Confirm
+
+    // a name the books don't have, or a part payment, is left to Gemini
+    script([fc("clarify", { question: "Who is Zubair?" })], [fc("clarify", { question: "How much was paid now?" })]);
+    expect((await turn("Zubair ko 2 Commander bag diye")).body.route).toBe("ai");
+    expect((await turn("Rahul ko 2 Commander bag 850 diye 1000 cash baaki udhaar")).body.route).toBe("ai");
+    expect(seen.length).toBe(2);
+  });
+
+  it("answers more kinds of questions without Gemini", async () => {
+    await freshMinutes();
+    script();
+    const ask = async (text: string, op: string) => {
+      const r = await turn(text);
+      expect(r.body.route, text).toBe("rule");
+      expect((await lastTurn()).intent, text).toBe(op);
+      return r.body.reply as string;
+    };
+    expect(await ask("Commander bag ka rate", "get_item")).toMatch(/Commander Bag/);
+    expect(await ask("Rahul ka number", "search_party")).toMatch(/9876543210/);
+    await ask("Commander bag kitna bika", "get_stock_movement");
+    await ask("aaj ke bills", "get_sales_list");
+    await ask("Rahul ke bills", "get_sales_list");
+    await ask("top customers this month", "get_top_selling");
+    await ask("payments today", "get_money");
+    await ask("receipts this week", "get_money");
+    expect(seen.length).toBe(0);
+  });
+
+  it("stops Gemini after the daily limit, keeps app answers working, and the owner can change or reset it", async () => {
+    await freshMinutes();
+    await db.setting.deleteMany({ where: { key: { in: ["aiDailyLimit", "aiLimitResetAt"] } } });
+    expect((await aiLimitStatus()).limit).toBe(20); // the default
+    signedIn = owner;
+    expect((await saveAiLimit(undefined, fd({ limit: "abc" })))?.error).toBeTruthy();
+    expect((await saveAiLimit(undefined, fd({ limit: "2" })))?.ok).toMatch(/2 a day/);
+    expect((await resetAiCount(undefined, fd({})))?.ok).toMatch(/reset/);
+    expect(await aiLimitStatus()).toMatchObject({ limit: 2, used: 0, left: 2 });
+
+    script([fc("clarify", { question: "Which one?" })], [fc("clarify", { question: "Which one?" })]);
+    expect((await turn("kuch samajh nahi aaya woh wala")).body.route).toBe("ai");
+    expect((await turn("aur ek baat thi woh bhi dekh lo")).body.route).toBe("ai");
+    expect((await aiLimitStatus()).used).toBe(2);
+    const stopped = await turn("ek kaam tha woh samjhao zara");
+    expect(stopped.status).toBe(200);
+    expect(stopped.body.route).toBe("limit");
+    expect(stopped.body.reply).toMatch(/AI limit \(2\) is used up.*Settings → Shop Agent usage/);
+    expect(seen.length).toBe(2); // Gemini was not called the third time
+    expect((await lastTurn()).aiCalls).toBe(0);
+    // questions and plain entries the app answers itself still work
+    expect((await turn("cash kitna hai")).body.route).toBe("rule");
+    // the owner resets: Gemini works again
+    await resetAiCount(undefined, fd({}));
+    script([fc("clarify", { question: "Which one?" })]);
+    expect((await turn("ek kaam tha woh samjhao zara")).body.route).toBe("ai");
+    expect(await db.auditLog.count({ where: { summary: { contains: "Shop Agent" } } })).toBeGreaterThanOrEqual(3);
+  });
 });
+
+/** Earlier messages move back 10 minutes: past the per-minute rate limit and any unfinished request (still today). */
+async function freshMinutes() {
+  await db.$executeRaw`UPDATE "AiTurn" SET "at" = "at" - interval '10 minutes'`;
+  await db.$executeRaw`UPDATE "AiTurn" SET "at" = date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' + interval '1 second' WHERE "at" < date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`;
+}
+
+function fd(o: Record<string, string>) {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(o)) f.set(k, v);
+  return f;
+}

@@ -24,8 +24,9 @@ import { nameKey } from "../quick-add";
 import { aiConfig, AiUnavailable, callModel, costUsd, type Usage } from "./gemini";
 import * as drafts from "./drafts";
 import { ToolError } from "./data";
-import { OPS, HELP, NeedMore, declarations, isEntry, type Lang, type Pending } from "./ops";
+import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type Lang, type Pending } from "./ops";
 import { followUp, langOf, route } from "./router";
+import { aiLimitStatus } from "./limit";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -33,21 +34,23 @@ export const RATE_LIMIT = { turns: 40, minutes: 5 };
 /** an unfinished request is kept this long */
 const STATE_MINUTES = 30;
 
-/** The operations Gemini can pick from (the same list every call, so Gemini's cache can reuse it). */
-export const TOOLS = declarations();
+/** The one function Gemini calls; 'op' picks from the approved operations (the same every call, so Gemini's cache can reuse it). */
+export const TOOLS = [actDeclaration()];
 
 // Fixed, so it is the same text on every call (cheaper: Gemini caches a repeated beginning).
-const SYSTEM = `You turn a shop owner's message (English, Hindi or Hinglish; typed or spoken) into ONE function call for a shop accounts app. You never answer from your own knowledge: the app looks up every figure and writes the reply.
+export const SYSTEM = `You turn a shop owner's message (English, Hindi or Hinglish; typed or spoken) into ONE call of act for a shop accounts app. You never answer from your own knowledge: the app looks up every figure and writes the reply.
 Rules:
-- Call exactly one function (two only when the user clearly asks two different things).
+- Call act once, with op = one operation below (twice only when the user clearly asks two different things).
 - Fill in only what the user said. Names exactly as spoken (the app finds the record). Numbers as digits. Never invent or work out prices, quantities, totals, balances, stock or payment.
 - Periods: use period (today, yesterday, this_week = last 7 days, this_month, last_month) when it fits, otherwise from / to as YYYY-MM-DD from the date given.
 - Payment: cash / nakad → cash; UPI, GPay, PhonePe, Paytm, online → upi; bank, NEFT, cheque → bank; udhaar, credit, baad mein → credit; part paid now → partial with paid_amount.
-- "Rahul ko 2 bag diye" / "Rahul ne 2 bag liye" = create_sale. "ABC se maal aaya / kharida" = create_purchase. "Rahul ne 5000 diye" = record_receipt. "ABC ko 5000 diye" = record_payment. A question ("Rahul ne kitna liya?", "how much did we sell") is a get_ function.
-- When an unfinished request or an entry on screen is given and the message adds to or changes it, call that same function again with ALL its values: the earlier ones plus the change.
+- "Rahul ko 2 bag diye" / "Rahul ne 2 bag liye" = create_sale. "ABC se maal aaya / kharida" = create_purchase. "Rahul ne 5000 diye" = record_receipt. "ABC ko 5000 diye" = record_payment. A question ("Rahul ne kitna liya?", "how much did we sell") is a get_ operation.
+- When an unfinished request or an entry on screen is given and the message adds to or changes it, call that same op again with ALL its values: the earlier ones plus the change.
 - Yes / save / haan kar do to the entry on screen → confirm_entry. No / cancel / rehne do → discard_entry.
 - If it is unclear what is wanted, call clarify with one short question in the user's language. Greetings, thanks or "what can you do" → chat.
-- Always set lang: "hi" for Hindi or Hinglish, "en" for English. For a voice message, put the exact transcript in heard.`;
+- Always set lang: "hi" for Hindi or Hinglish, "en" for English. For a voice message, put the exact transcript in heard.
+Operations (fields; * = needed):
+${opLines()}`;
 
 // ---------- input / output ----------
 
@@ -78,8 +81,8 @@ export type TurnResult = {
   saved: drafts.DraftResult | null;
   /** the entry discarded in this turn */
   discarded: number | null;
-  /** how the message was handled: fixed patterns, a follow-up answer, or one Gemini call */
-  route: "rule" | "followup" | "ai";
+  /** how the message was handled: fixed patterns, a follow-up answer, one Gemini call, or stopped by the daily AI limit */
+  route: "rule" | "followup" | "ai" | "limit";
 };
 
 type Call = { op: string; params: Record<string, unknown> };
@@ -132,6 +135,13 @@ const speakable = (reply: string) =>
     .replace(/\s+/g, " ")
     .slice(0, 400);
 
+/** The answer once today's AI requests are used up: what still works, and where the owner changes it. */
+function limitReply(lang: Lang, limit: number) {
+  return lang === "hi"
+    ? `Aaj ki AI limit (${limit}) poori ho gayi. Seedhe sawaal aur entries ab bhi chalenge, type karke: "aaj ki sale", "cash kitna hai", "Rahul ka balance", "Commander bag stock", "Rahul ko 2 Commander bag 850 cash". Owner limit ko Settings → Shop Agent usage mein badal ya reset kar sakte hain.`
+    : `Today's AI limit (${limit}) is used up. Simple typed questions and entries still work: "today's sales", "cash balance", "Rahul's balance", "Commander bag stock", "sold 2 Commander bag to Rahul at 850 cash". The owner can change or reset the limit in Settings → Shop Agent usage.`;
+}
+
 // ---------- the turn ----------
 
 /** Runs one user message. Throws AiUnavailable when Gemini is needed and can't answer. */
@@ -178,6 +188,17 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       }
     }
 
+    // the daily AI limit: only messages that need Gemini count, and only they are stopped
+    if (!calls.length) {
+      const lim = await aiLimitStatus();
+      if (lim.used >= lim.limit) {
+        result.route = "limit";
+        result.reply = limitReply(lang, lim.limit);
+        result.speak = speakable(result.reply);
+        return result;
+      }
+    }
+
     // 3: one Gemini call to pick the operation and fill in what was said
     if (!calls.length) {
       result.route = "ai";
@@ -198,16 +219,16 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       // at most one entry or confirm / discard per message, plus up to two questions
       let acted = false;
       for (const fc of fcs) {
-        const op = fc.name ?? "";
+        const args = (fc.args ?? {}) as Record<string, unknown>;
+        // the compact form names the operation in 'op'; the long form (one function per operation) is still understood
+        const op = fc.name === "act" ? String(args.op ?? "") : (fc.name ?? "");
         if (!OPS[op]) continue;
         const k = OPS[op].kind;
         if (k === "entry" || k === "action") {
           if (acted) continue;
           acted = true;
         }
-        const { heard: _h, lang: _l, ...params } = (fc.args ?? {}) as Record<string, unknown>;
-        void _h;
-        void _l;
+        const params = paramsFor(op, args);
         calls.push({ op, params: state && state.op === op ? keepIds(state.params, params) : params });
         if (calls.length >= 3) break;
       }
