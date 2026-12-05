@@ -18,7 +18,8 @@ import * as drafts from "./drafts";
 import { ToolError } from "./data";
 
 const MAX_STEPS = 8;
-const TURN_BUDGET_MS = 55000;
+// the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
+const TURN_BUDGET_MS = 50000;
 export const RATE_LIMIT = { turns: 40, minutes: 5 };
 
 // ---------- function declarations ----------
@@ -245,16 +246,17 @@ const clip = (v: unknown, max = 12000) => {
 export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResult> {
   const input = turnS.parse(raw);
   if (!input.text && !input.audio) throw new ToolError("Say or type something.");
-  const since = new Date(Date.now() - RATE_LIMIT.minutes * 60000);
-  if ((await db.aiTurn.count({ where: { userId: user.id, at: { gt: since } } })) >= RATE_LIMIT.turns) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
-
   const started = Date.now();
+  const since = new Date(started - RATE_LIMIT.minutes * 60000);
+  // the rate check, the waiting entry and the prompt's lookups all at once (each is a trip to the database)
+  const [recent, pending] = await Promise.all([db.aiTurn.count({ where: { userId: user.id, at: { gt: since } } }), drafts.pendingDraft(user, input.conversationId)]);
+  if (recent >= RATE_LIMIT.turns) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
+
   const log: ToolLog[] = [];
   const result: TurnResult = { heard: input.text ?? "", reply: "", speak: "", language: "en-IN", draft: null, saved: null, discarded: null };
   const ctx = { user, conversationId: input.conversationId };
   let error: string | null = null;
   try {
-    const pending = await drafts.pendingDraft(user, input.conversationId);
     const system = await systemPrompt(user, pending);
     const contents: Content[] = input.history.map((h) => ({ role: h.role === "user" ? "user" : "model", parts: [{ text: h.text }] }));
     const now: Part[] = [];
@@ -264,7 +266,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
 
     for (let step = 0; step < MAX_STEPS; step++) {
       if (Date.now() - started > TURN_BUDGET_MS) throw new AiUnavailable("The AI took too long to answer. Please try again.", 504);
-      const { content } = await callModel({ system, contents, tools: TOOLS });
+      const { content } = await callModel({ system, contents, tools: TOOLS, deadline: started + TURN_BUDGET_MS });
       contents.push(content);
       const calls = (content.parts ?? []).filter((p) => p.functionCall).map((p) => p.functionCall!);
       if (!calls.length) {
@@ -274,9 +276,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         break;
       }
       const respond = calls.find((c) => c.name === "respond");
-      const answers: Part[] = [];
-      for (const c of calls) {
-        if (c.name === "respond") continue;
+      const one = async (c: (typeof calls)[number]): Promise<Part> => {
         const args = (c.args ?? {}) as Record<string, unknown>;
         let response: Record<string, unknown>;
         try {
@@ -288,8 +288,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           response = { error: msg };
           log.push({ name: c.name ?? "", args, ok: false, error: msg });
         }
-        answers.push({ functionResponse: { id: c.id, name: c.name, response } });
-      }
+        return { functionResponse: { id: c.id, name: c.name, response } };
+      };
+      // lookups only read, so several run at once; anything that prepares, saves or discards runs one by one, in order
+      const work = calls.filter((c) => c.name !== "respond");
+      const reads = await Promise.all(work.map((c) => (READ[c.name ?? ""] ? one(c) : null)));
+      const answers: Part[] = [];
+      for (let i = 0; i < work.length; i++) answers.push(reads[i] ?? (await one(work[i])));
       if (respond) {
         const a = (respond.args ?? {}) as Record<string, unknown>;
         result.heard = String(a.heard ?? result.heard ?? "").slice(0, 2000);

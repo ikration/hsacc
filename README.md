@@ -244,7 +244,7 @@ Setup: add `GEMINI_API_KEY` in the hosting settings (Vercel → Settings → Env
 | `DATABASE_URL_UNPOOLED` | no | Direct connection used for migrations (set by Neon) |
 | `GEMINI_API_KEY` | for the AI assistant | Google Gemini API key. Server only: never put it in the app or the repository |
 | `GEMINI_MODEL` | no | Gemini model for the assistant (default `gemini-3.8-flash`) |
-| `GEMINI_THINKING` | no | `low` (default, fastest), `medium` or `high` |
+| `GEMINI_THINKING` | no | `minimal` (default, fastest), `low`, `medium` or `high` |
 | `GEMINI_TIMEOUT_MS` | no | Timeout per Gemini call, default 25000 |
 
 ## Go-live checklist

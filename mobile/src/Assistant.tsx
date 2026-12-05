@@ -11,7 +11,9 @@ import { micError, micSupported, startRecording, type RecorderHandle } from "./r
 type Preview = { title: string; fields: [string, string][]; lines?: { name: string; qty: string; rate: string; amount: string }[]; totals?: [string, string][]; notes?: string[] };
 type DraftState = "open" | "saving" | "saved" | "failed" | "cancelled" | "replaced";
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: DraftState; reference?: string | null; message?: string };
-type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft };
+/** A voice note as sent: its length, a small waveform drawn from the loudness while recording, and the audio to play back (kept in memory only). */
+type VoiceNote = { seconds: number; bars: number[]; src: string };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; error?: boolean; draft?: Draft };
 type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
 type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: Result | null; discarded: number | null };
 
@@ -46,6 +48,9 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
+  const levels = useRef<number[]>([]);
+  const [recStart, setRecStart] = useState(0);
+  const [, tick] = useState(0);
 
   const close = () => {
     rec.current?.cancel();
@@ -54,10 +59,11 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   };
   useBack(open, close);
 
+  // asked again every time Shop Agent opens, so a key added later is picked up without restarting the app
   useEffect(() => {
-    if (!open || ready !== null) return;
+    if (!open) return;
     api<{ ready: boolean }>("/assistant").then((d) => setReady(d.ready)).catch((e) => (e as { status?: number }).status === 404 && setReady(false));
-  }, [open, ready]);
+  }, [open]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs, busy, listening]);
@@ -69,25 +75,32 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   };
   const patchDraft = useCallback((id: number, p: Partial<Draft>) => setMsgs((x) => x.map((m) => (m.draft?.id === id ? { ...m, draft: { ...m.draft, ...p } } : m))), []);
 
-  const send = async (body: { text?: string; audio?: { mimeType: string; data: string } }) => {
+  // the recording timer (the loudness updates alone may pause while it's quiet)
+  useEffect(() => {
+    if (!listening) return;
+    const t = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, [listening]);
+
+  const send = async (body: { text?: string; audio?: { mimeType: string; data: string } }, voice?: VoiceNote) => {
     if (busy) return;
     hush();
     const history = msgs.filter((m) => !m.error && m.text).slice(-12).map((m) => ({ role: m.role, text: m.text.slice(0, 2000) }));
-    const userId = add({ role: "user", text: body.text ?? "", voice: !!body.audio });
+    const userId = add({ role: "user", text: body.text ?? "", voice });
     setBusy(true);
     try {
       const r = await api<TurnReply>("/assistant", { method: "POST", body: { conversationId: conv, history, ...body }, timeoutMs: 70000 });
       setMsgs((x) => {
-        let out = x.map((m) => (m.id === userId ? { ...m, text: r.heard || m.text || "(voice)" } : m));
+        let out = x.map((m) => (m.id === userId ? { ...m, text: r.heard || m.text } : m));
         if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
         if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
         return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined }];
       });
+      setReady(true);
       if (r.saved?.status === "SAVED") onSaved();
       if (speak) say(r.speak || r.reply, r.language);
     } catch (e) {
-      setMsgs((x) => x.map((m) => (m.id === userId && !m.text ? { ...m, text: "(voice)" } : m)));
       add({ role: "assistant", text: (e as Error).message, error: true });
     } finally {
       setBusy(false);
@@ -100,13 +113,18 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
     if (!micSupported()) return add({ role: "assistant", text: "This phone can't record here. Please type instead.", error: true });
     hush();
     try {
-      const { handle, done } = await startRecording(setLevel);
+      levels.current = [];
+      const { handle, done } = await startRecording((l) => {
+        setLevel(l);
+        if (l || levels.current.length) levels.current.push(l);
+      });
       rec.current = handle;
+      setRecStart(Date.now());
       setListening(true);
       const r = await done;
       rec.current = null;
       setListening(false);
-      if (r) await send({ audio: { mimeType: r.mimeType, data: r.data } });
+      if (r) await send({ audio: { mimeType: r.mimeType, data: r.data } }, { seconds: Math.max(1, r.seconds), bars: squash(levels.current, 28), src: `data:${r.mimeType};base64,${r.data}` });
     } catch (e) {
       setListening(false);
       add({ role: "assistant", text: micError(e), error: true });
@@ -156,7 +174,9 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         <button type="button" className={"icon-btn" + (speak ? " on" : "")} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) hush(); }}>
           <SpeakerIcon off={!speak} />
         </button>
-        {msgs.length > 0 && <button type="button" className="ai-new" onClick={restart}>New</button>}
+        <button type="button" className="icon-btn ai-new" aria-label="New chat" title="New chat" disabled={!msgs.length || busy} onClick={restart}>
+          <NewChatIcon />
+        </button>
       </header>
 
       <div className="ai-body">
@@ -176,9 +196,14 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         {msgs.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className="ai-row me">
-              <div className="ai-bubble me">
-                {m.voice && <MicIcon size={13} />} {m.text || <i>Voice message…</i>}
-              </div>
+              {m.voice ? (
+                <div className="ai-bubble me voice">
+                  <VoicePlayer v={m.voice} />
+                  {m.text ? <div className="ai-heard">{m.text}</div> : busy && msgs[msgs.length - 1]?.id === m.id && <div className="ai-heard wait">Listening to your voice note…</div>}
+                </div>
+              ) : (
+                <div className="ai-bubble me">{m.text}</div>
+              )}
             </div>
           ) : (
             <div key={m.id} className="ai-row">
@@ -197,15 +222,26 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
 
       <div className="ai-foot">
         {listening ? (
-          <button type="button" className="ai-listening" onClick={mic}>
-            <span className="ai-rec" style={{ boxShadow: `0 0 0 ${4 + level * 14}px rgba(180, 35, 24, .18)` }}>
-              <span />
-            </span>
-            <span>
-              <b>Listening…</b>
-              <small>Tap to stop. It stops by itself when you pause.</small>
-            </span>
-          </button>
+          <div className="ai-recbar">
+            <button type="button" className="ai-rec-x" aria-label="Cancel voice note" onClick={() => rec.current?.cancel()}>
+              <TrashIcon />
+            </button>
+            <div className="ai-rec-mid">
+              <div className="ai-rec-top">
+                <span className="ai-rec-dot" />
+                <b className="num">{clock((Date.now() - recStart) / 1000)}</b>
+                <span className="ai-rec-live" aria-hidden>
+                  {liveBars(levels.current, level).map((h, i) => (
+                    <i key={i} style={{ height: `${Math.round(3 + h * 21)}px` }} />
+                  ))}
+                </span>
+              </div>
+              <small>Speak now · sends when you pause</small>
+            </div>
+            <button type="button" className="ai-round big" aria-label="Send voice note" onClick={() => rec.current?.stop()}>
+              <SendIcon />
+            </button>
+          </div>
         ) : (
           <form className="ai-input" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (t) { setText(""); setHint("Type a message…"); send({ text: t }); } }}>
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={hint} maxLength={2000} enterKeyHint="send" />
@@ -261,6 +297,82 @@ function DraftCard({ d, onConfirm, onEdit, onCancel }: { d: Draft; onConfirm: ()
   );
 }
 
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** Loudness samples squeezed (or stretched) into n bars, scaled so the loudest is full height. */
+function squash(xs: number[], n: number) {
+  if (!xs.length) return Array(n).fill(0.15);
+  const out = Array.from({ length: n }, (_, i) => {
+    const a = Math.floor((i * xs.length) / n);
+    const b = Math.max(a + 1, Math.floor(((i + 1) * xs.length) / n));
+    return Math.max(...xs.slice(a, b));
+  });
+  const top = Math.max(...out, 0.05);
+  return out.map((v) => Math.max(0.12, v / top));
+}
+
+/** The last few loudness values, newest on the right, for the recording bar. */
+function liveBars(xs: number[], now: number) {
+  const n = 24;
+  const tail = xs.slice(-(n - 1)).concat(now);
+  return Array(Math.max(0, n - tail.length)).fill(0).concat(tail);
+}
+
+/** A sent voice note: play / pause, its waveform filling in as it plays, and its length. */
+function VoicePlayer({ v }: { v: VoiceNote }) {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [at, setAt] = useState(0);
+  useEffect(() => () => audio.current?.pause(), []);
+  const toggle = () => {
+    if (!audio.current) {
+      const a = new Audio(v.src);
+      a.ontimeupdate = () => setAt(a.currentTime);
+      a.onended = () => (setPlaying(false), setAt(0));
+      a.onpause = () => setPlaying(false);
+      a.onplay = () => setPlaying(true);
+      audio.current = a;
+    }
+    if (playing) audio.current.pause();
+    else {
+      hush();
+      audio.current.play().catch(() => setPlaying(false));
+    }
+  };
+  const done = playing || at ? at / v.seconds : 0;
+  return (
+    <div className="ai-voice">
+      <button type="button" className="ai-play" aria-label={playing ? "Pause voice note" : "Play voice note"} onClick={toggle}>
+        <svg viewBox="0 0 24 24" width={18} height={18} aria-hidden>
+          {playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" /> : <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor" />}
+        </svg>
+      </button>
+      <span className="ai-wave" aria-hidden>
+        {v.bars.map((h, i) => (
+          <i key={i} className={i / v.bars.length < done ? "on" : ""} style={{ height: `${Math.round(4 + h * 18)}px` }} />
+        ))}
+      </span>
+      <span className="ai-dur num">{clock(playing || at ? at : v.seconds)}</span>
+    </div>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" width={22} height={22} aria-hidden>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={24} height={24} aria-hidden>
+      <path d="M3.4 20.4 21 12 3.4 3.6l-.1 6.5L15 12 3.3 13.9z" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function MicIcon({ size = 22 }: { size?: number }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" width={size} height={size} aria-hidden>
@@ -268,6 +380,16 @@ export function MicIcon({ size = 22 }: { size?: number }) {
     </svg>
   );
 }
+function NewChatIcon() {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" width={23} height={23} aria-hidden>
+      <path d="M20 12.5V18a2 2 0 0 1-2 2H8l-4 3v-5" />
+      <path d="M4 16V6a2 2 0 0 1 2-2h6.5" />
+      <path d="M18 2.5v7M14.5 6h7" />
+    </svg>
+  );
+}
+
 function SpeakerIcon({ off }: { off?: boolean }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" width={22} height={22} aria-hidden>

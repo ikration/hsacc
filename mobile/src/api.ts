@@ -28,6 +28,19 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The error text of a failed answer. Our server sends { error: "words" }; the hosting platform itself
+ * (Vercel) can answer { error: { code, message } } when a request runs too long or is too big, which
+ * used to show up as "[object Object]".
+ */
+function errorWords(error: unknown, status: number): string {
+  if (typeof error === "string" && error.trim()) return error;
+  const code = error && typeof error === "object" ? String((error as { code?: unknown }).code ?? "") : "";
+  if (status === 504 || /TIMEOUT/i.test(code)) return "The server took too long to answer. Please try again.";
+  if (status === 413 || /TOO_LARGE/i.test(code)) return "That was too long to send. Please try a shorter message.";
+  return `Server error (${status}). Please try again.`;
+}
+
 export async function api<T>(path: string, opts: { method?: "GET" | "POST"; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), opts.timeoutMs ?? 25000)));
@@ -50,19 +63,23 @@ export async function api<T>(path: string, opts: { method?: "GET" | "POST"; body
     clearTimeout(timer);
   }
   const text = await res.text().catch(() => "");
-  let data: { error?: string } | null = null;
+  let data: { error?: unknown } | null = null;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
     data = null;
   }
   // A web page instead of an answer means the portal doesn't have the app's connection (yet).
-  if (data === null) throw new ApiError("The shop server is not ready for the app yet. Please update the portal (merge the app update) and try again.", res.status);
+  if (data === null) {
+    // a page instead of JSON: the platform cut the request off, or the portal has no app connection yet
+    if (res.status === 504 || res.status === 413) throw new ApiError(errorWords(null, res.status), res.status);
+    throw new ApiError("The shop server is not ready for the app yet. Please update the portal (merge the app update) and try again.", res.status);
+  }
   if (res.status === 401 && token) {
     await clearToken();
     onSignedOut();
   }
-  if (!res.ok) throw new ApiError(data.error || `Server error (${res.status}). Please try again.`, res.status);
+  if (!res.ok) throw new ApiError(errorWords(data.error, res.status), res.status);
   return data as T;
 }
 
