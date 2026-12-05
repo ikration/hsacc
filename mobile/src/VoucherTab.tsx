@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MoreButton } from "./nav";
 import { api, canEdit, dayEndKind, type Detail, type Me, type Party, type Row, type Saved, type TodayFigures } from "./api";
 import { dateText, initials, money, moneyShort, nice, qtyText, timeText, whenText } from "./format";
 import { hasDraft, repeatable, startRepeat, VoucherForm } from "./VoucherForm";
@@ -235,6 +236,7 @@ export function VoucherTab({ mode, me, active }: { mode: "sale" | "purchase"; me
         <button type="button" className="icon-btn" aria-label="More options" onClick={() => setMenu(true)}>
           <Icon name="dots" size={21} />
         </button>
+        <MoreButton />
       </header>
       <PullScroll onRefresh={load}>
         {/* today at a glance: one figure, two small numbers */}

@@ -44,27 +44,28 @@ function speakOut(text: string, lang: string) {
   window.speechSynthesis.speak(u);
 }
 
-export function AssistantButton({ hidden }: { hidden?: boolean }) {
-  const [open, setOpen] = useState(false);
+/** Shop Agent: the AI assistant's animated button in the header (top right). */
+export function AgentButton({ onClick, label }: { onClick: () => void; label?: boolean }) {
   return (
-    <>
-      {!hidden && !open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open the AI assistant"
-          title="AI assistant"
-          className="no-print fixed right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] z-30 flex size-14 items-center justify-center rounded-full bg-navy text-white shadow-[0_6px_16px_rgba(11,74,139,.35)] active:bg-navy-dark md:bottom-6 md:right-6"
-        >
-          <MicIcon className="size-6" />
-        </button>
-      )}
-      {open && <AssistantPanel onClose={() => setOpen(false)} />}
-    </>
+    <button type="button" onClick={onClick} aria-label="Shop Agent: AI assistant (speak or type)" title="Shop Agent" className={`no-print agent-btn ${label ? "labelled" : ""}`}>
+      <span className="agent-orb" aria-hidden>
+        <SparkIcon />
+      </span>
+      {label && <span className="agent-name">Shop Agent</span>}
+    </button>
   );
 }
 
-function AssistantPanel({ onClose }: { onClose: () => void }) {
+export function SparkIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden>
+      <path d="M11 3.5c.5 3.9 2.6 6 6.5 6.5-3.9.5-6 2.6-6.5 6.5-.5-3.9-2.6-6-6.5-6.5 3.9-.5 6-2.6 6.5-6.5Z" fill="#fff" />
+      <path d="M18 14.5c.25 1.9 1.1 2.75 3 3-1.9.25-2.75 1.1-3 3-.25-1.9-1.1-2.75-3-3 1.9-.25 2.75-1.1 3-3Z" fill="#fff" opacity=".85" />
+    </svg>
+  );
+}
+
+export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [conv, setConv] = useState(newId);
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -188,14 +189,14 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     <div className="no-print hs-fade fixed inset-0 z-50 bg-black/30 md:bg-transparent md:pointer-events-none" onClick={close}>
       <div
         role="dialog"
-        aria-label="AI assistant"
+        aria-label="Shop Agent"
         onClick={(e) => e.stopPropagation()}
         className="hs-sheet pointer-events-auto absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col rounded-t-2xl bg-white shadow-xl md:inset-x-auto md:right-6 md:bottom-6 md:h-[min(640px,calc(100vh-48px))] md:w-[400px] md:rounded-2xl md:border md:border-line"
       >
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-full bg-tint text-navy"><MicIcon className="size-[18px]" /></span>
+          <span className="isolate"><span className="agent-orb small" aria-hidden><SparkIcon size={16} /></span></span>
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-semibold">Shop assistant</div>
+            <div className="text-[15px] font-semibold">Shop Agent</div>
             <div className="text-xs text-mute">Speak or type in English, Hindi or Hinglish</div>
           </div>
           <button type="button" onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) window.speechSynthesis?.cancel(); }} title={speak ? "Voice replies on" : "Voice replies off"} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} className={`flex size-9 items-center justify-center rounded-lg ${speak ? "text-navy" : "text-[#98a2b3]"} hover:bg-bg`}>
@@ -211,6 +212,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
           {ready === false && <div className="rounded-xl bg-[#fff6e5] px-3 py-2.5 text-[13.5px] text-[#9a5b00]">The assistant is not set up yet: the owner needs to add GEMINI_API_KEY in the hosting settings (Vercel → Settings → Environment Variables) and redeploy.</div>}
           {msgs.length === 0 && (
             <div className="pt-6 text-center">
+              <div className="mb-4 flex justify-center isolate"><span className="agent-orb big" aria-hidden><SparkIcon size={32} /></span></div>
               <div className="text-[15px] font-semibold">Tap the mic and speak</div>
               <p className="mx-auto mt-1 max-w-[300px] text-[13.5px] text-mute">I prepare the entry and show it to you. Nothing is saved until you confirm.</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">

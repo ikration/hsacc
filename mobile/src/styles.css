@@ -1002,9 +1002,34 @@ body.kb .fab { display: none; }
 .btn.add { background: #eef0f3; color: var(--navy); border: 0; border-radius: 99px; min-height: 46px; }
 
 /* ---------- AI assistant (1.0.20) ---------- */
-.bottom-nav .nav-ai { color: var(--navy); font-weight: 650; }
-.nav-ai-i { display: flex; align-items: center; justify-content: center; width: 44px; height: 30px; border-radius: 99px; background: var(--navy); color: #fff; }
-.nav-ai-i svg { width: 21px; height: 21px; stroke-width: 2; }
+/* Shop Agent in the bottom bar (1.0.22): the orb between Sales and Purchase */
+.bottom-nav .nav-agent { isolation: isolate; color: var(--navy); font-weight: 650; }
+.nav-agent .agent-orb { width: 32px; height: 32px; }
+.nav-agent .agent-orb svg { width: 18px; height: 18px; }
+/* Shop Agent: the AI assistant's button in the header, beside Refresh (1.0.21) */
+.agent-btn { isolation: isolate; flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; border-radius: 99px; color: var(--navy); }
+.agent-btn.labelled { padding: 4px 12px 4px 4px; background: var(--tint); min-height: 42px; }
+.agent-btn:active .agent-orb { transform: scale(.94); }
+.agent-name { font-size: 14px; font-weight: 650; white-space: nowrap; letter-spacing: -.005em; }
+.agent-orb {
+  position: relative; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #4f8fe0 0%, #1e63b8 45%, var(--navy) 100%);
+  box-shadow: 0 2px 6px rgba(11, 74, 139, .35), inset 0 1px 1px rgba(255, 255, 255, .35);
+  transition: transform .12s;
+}
+/* a soft halo that breathes: transform + opacity only, so it costs almost nothing */
+.agent-orb::before {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; z-index: -1;
+  background: radial-gradient(circle, rgba(79, 143, 224, .55) 0%, rgba(79, 143, 224, 0) 70%);
+  animation: agent-breathe 3.2s ease-in-out infinite;
+}
+.agent-orb svg { animation: agent-twinkle 3.2s ease-in-out infinite; }
+.agent-orb.big { width: 64px; height: 64px; }
+.agent-orb.big svg { width: 34px; height: 34px; }
+.agent-orb.big::before { inset: -8px; }
+@keyframes agent-breathe { 0%, 100% { transform: scale(.9); opacity: .55; } 50% { transform: scale(1.18); opacity: 1; } }
+@keyframes agent-twinkle { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08) rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .agent-orb::before, .agent-orb svg { animation: none; } }
 .ai-screen { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: #fff; padding-top: var(--top); animation: fade .15s ease-out; }
 .ai-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 4px; border-bottom: 1px solid var(--line); }
 .ai-head .icon-btn { color: var(--muted); }
@@ -1016,7 +1041,7 @@ body.kb .fab { display: none; }
 .ai-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
 .ai-warn { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
 .ai-empty { text-align: center; padding: 28px 8px 0; color: var(--ink); }
-.ai-empty-mic { width: 64px; height: 64px; margin: 0 auto 12px; border-radius: 50%; background: var(--tint); color: var(--navy); display: flex; align-items: center; justify-content: center; }
+.ai-empty-mic { margin: 8px auto 16px; display: flex; justify-content: center; isolation: isolate; }
 .ai-empty b { font-size: 17px; }
 .ai-empty p { color: var(--muted); font-size: 14.5px; margin: 6px auto 16px; max-width: 300px; }
 .ai-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -1072,3 +1097,8 @@ body.kb .fab { display: none; }
 .ai-listening small { display: block; color: var(--muted); font-size: 13px; }
 .ai-rec { flex-shrink: 0; width: 48px; height: 48px; border-radius: 50%; background: var(--bad); display: flex; align-items: center; justify-content: center; transition: box-shadow 80ms; }
 .ai-rec span { width: 14px; height: 14px; border-radius: 3px; background: #fff; }
+
+/* More, in the screen headers beside Refresh (1.0.23) */
+.more-btn { color: var(--ink); }
+.more-btn.labelled { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px 0 10px; background: var(--tint); color: var(--navy); min-height: 42px; border-radius: 999px; }
+.more-btn.labelled span { font-size: 14px; font-weight: 650; }

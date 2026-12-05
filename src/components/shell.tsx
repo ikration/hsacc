@@ -1,5 +1,5 @@
 "use client";
-import { AssistantButton } from "./assistant";
+import { AgentButton, AssistantPanel } from "./assistant";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -81,6 +81,7 @@ const MORE_LINKS: NavItem[] = [
 export function Shell({ user, shopName, children }: { user: { name: string; role: string }; shopName: string; children: React.ReactNode }) {
   const path = usePathname();
   const [sheet, setSheet] = useState<null | "more" | "add">(null);
+  const [agent, setAgent] = useState(false);
   useEffect(() => setSheet(null), [path]);
   const on = (m: string[]) => m.some((h) => (h === "/" ? path === "/" : path === h || path.startsWith(h + "/")));
   // the most specific match wins (so /settings/sales does not also light up Settings)
@@ -152,16 +153,23 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
               <Image src="/hs-logo.png" alt={shopName} width={634} height={308} className="h-7 w-auto" priority />
             </Link>
           </div>
+          <div className="flex items-center gap-1.5">
           {!entry && !viewer && (
             <button onClick={() => setSheet("add")} className="flex h-9 items-center gap-1 rounded-full bg-navy pr-3.5 pl-2.5 text-sm font-semibold text-white">
               <Icon name="plus" className="size-[18px]" strokeWidth={2.2} />
               New
             </button>
           )}
+            <AgentButton onClick={() => setAgent(true)} />
+          </div>
         </header>
 
         <main className={`min-w-0 px-4 pt-4 md:px-8 md:pt-7 md:pb-12 ${entry ? "pb-0" : "pb-24"}`}>
           <div className="mx-auto max-w-[1200px]">
+            {/* desktop: Shop Agent at the top right of every page */}
+            <div className="no-print float-right -mt-3 mb-2 ml-4 hidden md:block">
+              <AgentButton onClick={() => setAgent(true)} label />
+            </div>
             {path !== "/" && (
               <button type="button" onClick={back} className="no-print -mt-2 mb-4 hidden min-h-10 items-center gap-1.5 rounded-[10px] border-[1.5px] border-navy/40 bg-white pr-4 pl-2.5 text-[15px] font-semibold text-navy shadow-[0_1px_2px_rgba(16,24,40,.06)] transition-colors hover:border-navy hover:bg-tint md:inline-flex">
                 <Icon name="back" className="size-[18px]" />
@@ -240,8 +248,8 @@ export function Shell({ user, shopName, children }: { user: { name: string; role
             </div>
           </div>
         )}
-        {/* AI shop assistant (voice or text); hidden on entry forms, which have their own Save bar */}
-        <AssistantButton hidden={entry} />
+        {/* Shop Agent: the AI assistant (voice or text), opened from the header button */}
+        {agent && <AssistantPanel onClose={() => setAgent(false)} />}
       </div>
     </RoleProvider>
   );

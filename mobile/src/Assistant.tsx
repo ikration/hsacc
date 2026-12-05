@@ -1,7 +1,7 @@
 // The AI shop assistant in the app: tap the mic, speak (English, Hindi or Hinglish) or type. The
 // server (/api/mobile/assistant) talks to Gemini; the key never comes to the phone. Entries are shown
 // as a preview with Confirm / Edit / Cancel and saved only when Confirm is tapped (or you say yes).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { api, type Me } from "./api";
 import { Icon } from "./icons";
@@ -144,13 +144,13 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
 
   if (!open) return null;
   return (
-    <div className="ai-screen" role="dialog" aria-label="Shop assistant">
+    <div className="ai-screen" role="dialog" aria-label="Shop Agent">
       <header className="ai-head">
         <button type="button" className="icon-btn" aria-label="Close" onClick={close}>
           <Icon name="back" size={24} />
         </button>
         <div className="ai-title">
-          <b>Shop assistant</b>
+          <b>Shop Agent</b>
           <small>English, Hindi or Hinglish</small>
         </div>
         <button type="button" className={"icon-btn" + (speak ? " on" : "")} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) hush(); }}>
@@ -163,7 +163,7 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         {ready === false && <div className="ai-warn">The assistant is not set up yet. The owner needs to add GEMINI_API_KEY in the portal's hosting settings (Vercel → Settings → Environment Variables) and redeploy.</div>}
         {msgs.length === 0 && (
           <div className="ai-empty">
-            <div className="ai-empty-mic"><MicIcon size={30} /></div>
+            <div className="ai-empty-mic"><span className="agent-orb big" aria-hidden><SparkIcon /></span></div>
             <b>Tap the mic and speak</b>
             <p>I'll prepare the entry and show it to you. Nothing is saved until you confirm.</p>
             <div className="ai-chips">
@@ -273,6 +273,32 @@ function SpeakerIcon({ off }: { off?: boolean }) {
     <svg className="ico" viewBox="0 0 24 24" width={22} height={22} aria-hidden>
       <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
       <path d={off ? "m16 9.5 5 5m0-5-5 5" : "M16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11"} />
+    </svg>
+  );
+}
+
+// ---------- Shop Agent button (header, beside Refresh) ----------
+// Opens the assistant from any tab's header. The App provides `open` through this context.
+export const AgentCtx = createContext<() => void>(() => {});
+
+/** The animated Shop Agent orb. `label` shows the name next to it (Home header, where there is room). */
+export function AgentButton({ label }: { label?: boolean }) {
+  const open = useContext(AgentCtx);
+  return (
+    <button type="button" className={"agent-btn" + (label ? " labelled" : "")} aria-label="Shop Agent: AI assistant (speak or type)" title="Shop Agent" onClick={open}>
+      <span className="agent-orb" aria-hidden>
+        <SparkIcon />
+      </span>
+      {label && <span className="agent-name">Shop Agent</span>}
+    </button>
+  );
+}
+
+export function SparkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden>
+      <path d="M11 3.5c.5 3.9 2.6 6 6.5 6.5-3.9.5-6 2.6-6.5 6.5-.5-3.9-2.6-6-6.5-6.5 3.9-.5 6-2.6 6.5-6.5Z" fill="#fff" />
+      <path d="M18 14.5c.25 1.9 1.1 2.75 3 3-1.9.25-2.75 1.1-3 3-.25-1.9-1.1-2.75-3-3 1.9-.25 2.75-1.1 3-3Z" fill="#fff" opacity=".85" />
     </svg>
   );
 }
