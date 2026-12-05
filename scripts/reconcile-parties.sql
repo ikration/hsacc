@@ -43,7 +43,7 @@ SELECT "n", "check", "value" FROM (
   UNION ALL SELECT 16, 'Bank / UPI accounts: balance', (SELECT COALESCE(SUM(acct.balance), 0)::text FROM acct JOIN "Account" a ON a."id" = acct."id" WHERE a."type" <> 'CASH')
   UNION ALL SELECT 17, 'Party records (customers + suppliers)', (SELECT COUNT(*)::text FROM "Party")
   UNION ALL SELECT 18, 'Party opening balances: total', (SELECT COALESCE(SUM("openingBalance"), 0)::text FROM "Party")
-  UNION ALL SELECT 19, 'All parties: net balance (+ to receive)', (SELECT net::text FROM party_net)
+  UNION ALL SELECT 19, 'All parties: net balance (+ receivable (In))', (SELECT net::text FROM party_net)
   UNION ALL SELECT 20, 'Entries linked to a party', (SELECT COUNT(*)::text FROM "Voucher" WHERE "partyId" IS NOT NULL)
   UNION ALL SELECT 21, 'Entries pointing to a missing party (must be 0)', (SELECT COUNT(*)::text FROM "Voucher" v2 WHERE v2."partyId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Party" p WHERE p."id" = v2."partyId"))
   UNION ALL SELECT 22, 'Credit sales without a party (must be 0)', (SELECT COUNT(*)::text FROM v WHERE "type" = 'SALE' AND "partyId" IS NULL AND "amount" > "paidAmount" AND COALESCE("note", '') NOT LIKE 'Day-end wholesale total%')

@@ -91,13 +91,13 @@ export function PartyForm({ p, defaultType, categories = [], isOwner = true }: {
               disabled={!!p && !isOwner}
               className={inputCls}
             >
-              <option value="THEY_OWE">Receivable (they owe us) · Dr</option>
-              <option value="WE_OWE">Payable (we owe them) · Cr</option>
+              <option value="THEY_OWE">Receivable (In) · Dr</option>
+              <option value="WE_OWE">Payable (Out) · Cr</option>
             </select>
           </Field>
           {role === "SUPPLIER" && side === "THEY_OWE" && (!p || isOwner) && (
             <p className="text-[12.5px] font-medium text-[#9a5b00] sm:col-span-2">
-              Check: a supplier with a Receivable opening balance means the supplier owes the shop (for example an advance paid to them). If the shop owes this supplier, choose Payable.
+              Check: a supplier with a Receivable (In) opening balance means money will come in from the supplier (for example an advance paid to them). If the shop has to pay this supplier, choose Payable (Out).
             </p>
           )}
           {p && !isOwner && (

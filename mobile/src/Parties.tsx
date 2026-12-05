@@ -16,8 +16,8 @@ const SHOW = [
   ["CUSTOMER", "Customers"],
   ["SUPPLIER", "Suppliers"],
   ["BOTH", "Both"],
-  ["receivable", "To receive"],
-  ["payable", "To pay"],
+  ["receivable", "Receivable (In)"],
+  ["payable", "Payable (Out)"],
 ] as const;
 type Show = (typeof SHOW)[number][0];
 const rec = (p: Party) => p.receive ?? Math.max(0, p.balance);
@@ -81,11 +81,11 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
           {rows && (
             <div className="panel figs" style={{ marginTop: 14 }}>
               <div>
-                <div className="fig-l">To receive</div>
+                <div className="fig-l">Receivable (In)</div>
                 <div className="fig-v t-in">{money(toReceive)}</div>
               </div>
               <div>
-                <div className="fig-l">To pay</div>
+                <div className="fig-l">Payable (Out)</div>
                 <div className="fig-v t-out">{money(toPay)}</div>
               </div>
               <div className="wide">
@@ -269,11 +269,11 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
               <div className="cap">Balance now (all dates)</div>
               <div className="panel figs">
                 <div>
-                  <div className="fig-l">To receive · they owe us</div>
+                  <div className="fig-l">Receivable (In)</div>
                   <div className="fig-v big t-in">{money(receive)}</div>
                 </div>
                 <div>
-                  <div className="fig-l">To pay · we owe them</div>
+                  <div className="fig-l">Payable (Out)</div>
                   <div className="fig-v big t-out">{money(payV)}</div>
                 </div>
                 <div className="wide">
@@ -365,7 +365,7 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
                   <span>
                     <b className="t-in">In · Cr</b> money received from them or goods bought from them
                   </span>
-                  <span>Balance Dr = they owe us (to receive) · Cr = we owe them (to pay)</span>
+                  <span>Balance Dr = Receivable (In) · Cr = Payable (Out)</span>
                 </div>
               </Fold>
               <div className="cap">

@@ -131,7 +131,7 @@ export async function partyBalance(a: { partyId?: unknown; from?: unknown; to?: 
     toReceive: n2(b.receive),
     toPay: n2(b.pay),
     net: n2(b.balance),
-    netMeaning: b.balance.gt(0) ? "they owe the shop" : b.balance.lt(0) ? "the shop owes them" : "settled",
+    netMeaning: b.balance.gt(0) ? "receivable (In)" : b.balance.lt(0) ? "payable (Out)" : "settled",
     totals: { sales: n2(b.totals.sales), purchases: n2(b.totals.purchases), receipts: n2(b.totals.receipts), payments: n2(b.totals.payments) },
     lastActivity: b.lastActivity,
     statement: {
@@ -147,7 +147,7 @@ export async function outstanding(a: { side?: unknown; limit?: unknown }) {
   const all = await partyBalances();
   const rows = all.filter((b) => b[side].gt(0)).sort((x, y) => y[side].comparedTo(x[side]));
   return {
-    side: side === "receive" ? "customers who owe the shop (to receive)" : "parties the shop owes (to pay)",
+    side: side === "receive" ? "receivable (In): money to come in" : "payable (Out): money to go out",
     total: n2(rows.reduce((t, b) => t.plus(b[side]), ZERO)),
     parties: rows.length,
     top: rows.slice(0, take).map((b) => ({ partyId: b.party.id, name: b.party.name, amount: n2(b[side]), lastActivity: b.lastActivity })),

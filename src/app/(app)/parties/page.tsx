@@ -32,8 +32,8 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
         }
       />
       <Stats cols={3}>
-        <Stat bare label="To receive (they owe us)" value={fmtMoney(t.receive)} tone="good" href={"/parties" + qs({ show: "receivable" })} />
-        <Stat bare label="To pay (we owe them)" value={fmtMoney(t.pay)} tone="bad" href={"/parties" + qs({ show: "payable" })} />
+        <Stat bare label="Receivable (In)" value={fmtMoney(t.receive)} tone="good" href={"/parties" + qs({ show: "receivable" })} />
+        <Stat bare label="Payable (Out)" value={fmtMoney(t.pay)} tone="bad" href={"/parties" + qs({ show: "payable" })} />
         <Stat bare label={t.net.gte(0) ? "Net receivable" : "Net payable"} value={fmtMoney(t.net.abs())} />
       </Stats>
 
@@ -83,9 +83,9 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
                       {[r.party.phone, ROLE_LABEL[r.party.type], !r.party.active && "Inactive"].filter(Boolean).join(" · ")}
                       {(r.receive.gt(0) || r.pay.gt(0)) && (
                         <span className="block">
-                          {r.receive.gt(0) && <span className="text-good">Receive {fmtMoney(r.receive)}</span>}
+                          {r.receive.gt(0) && <span className="text-good">Receivable (In) {fmtMoney(r.receive)}</span>}
                           {r.receive.gt(0) && r.pay.gt(0) && " · "}
-                          {r.pay.gt(0) && <span className="text-bad">Pay {fmtMoney(r.pay)}</span>}
+                          {r.pay.gt(0) && <span className="text-bad">Payable (Out) {fmtMoney(r.pay)}</span>}
                         </span>
                       )}
                     </>
@@ -101,8 +101,8 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
             <tr>
               <th className={th}>Party</th>
               <th className={th}>Phone</th>
-              <th className={thR}>To receive</th>
-              <th className={thR}>To pay</th>
+              <th className={thR}>Receivable (In)</th>
+              <th className={thR}>Payable (Out)</th>
               <th className={thR}>Net balance</th>
               <th className={`${th} no-print`}></th>
             </tr>

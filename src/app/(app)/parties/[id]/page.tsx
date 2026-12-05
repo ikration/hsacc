@@ -81,7 +81,7 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
         </div>
         <div className="rounded-xl border border-line bg-white px-4 py-3">
           <div className="mb-1 text-[12.5px] text-mute">Opening balance</div>
-          <div className="font-medium">{s.opening.isZero() ? "None" : s.opening.gt(0) ? `Receivable ${fmtMoney(s.opening)} (they owed us)` : `Payable ${fmtMoney(s.opening.neg())} (we owed them)`}</div>
+          <div className="font-medium">{s.opening.isZero() ? "None" : s.opening.gt(0) ? `Receivable (In) ${fmtMoney(s.opening)}` : `Payable (Out) ${fmtMoney(s.opening.neg())}`}</div>
           {p.notes && <div className="mt-2 whitespace-pre-line text-mute">{p.notes}</div>}
         </div>
       </div>
@@ -165,7 +165,7 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
         {s.rows.length === 0 && <tr><td colSpan={7} className="py-6 text-center text-mute">No transactions in this period.</td></tr>}
       </Table>
       <p className="mt-2 text-xs text-mute">
-        Debit (Out): goods sold to them or money paid to them. Credit (In): money received from them or goods bought from them. Dr = to receive, Cr = to pay. Balance now: {balanceWords(s.closing, fmtMoney)}.
+        Debit (Out): goods sold to them or money paid to them. Credit (In): money received from them or goods bought from them. Dr = receivable (In), Cr = payable (Out). Balance now: {balanceWords(s.closing, fmtMoney)}.
         {kind && " With a type filter each row still shows its true running balance."}
       </p>
 

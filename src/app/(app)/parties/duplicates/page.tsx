@@ -27,7 +27,7 @@ export default async function Duplicates() {
                     <div key={x.id} className="rounded-[10px] border border-line px-3 py-2 text-sm">
                       <Link href={`/parties/${x.id}`} className="font-semibold text-navy">{x.name}</Link>
                       <div className="text-[12.5px] text-mute">{[ROLE_LABEL[x.type], x.phone, !x.active && "Inactive"].filter(Boolean).join(" · ")}</div>
-                      {b && <div className="mt-1 text-[13px]">Receive {b.receive.toFixed(2)} · Pay {b.pay.toFixed(2)} · <NetBadge net={b.balance} /></div>}
+                      {b && <div className="mt-1 text-[13px]">Receivable (In) {b.receive.toFixed(2)} · Payable (Out) {b.pay.toFixed(2)} · <NetBadge net={b.balance} /></div>}
                     </div>
                   );
                 })}

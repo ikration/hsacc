@@ -63,7 +63,7 @@ export async function possibleDuplicates(tx: Tx = db): Promise<DuplicatePair[]> 
   return out.sort((p, q) => q.score - p.score || p.a.name.localeCompare(q.a.name));
 }
 
-export const SHOW = { "": "All parties", CUSTOMER: "Customers", SUPPLIER: "Suppliers", BOTH: "Both", receivable: "To receive", payable: "To pay" } as const;
+export const SHOW = { "": "All parties", CUSTOMER: "Customers", SUPPLIER: "Suppliers", BOTH: "Both", receivable: "Receivable (In)", payable: "Payable (Out)" } as const;
 export type Show = keyof typeof SHOW;
 export const parseShow = (s?: string): Show => (s && s in SHOW ? (s as Show) : "");
 

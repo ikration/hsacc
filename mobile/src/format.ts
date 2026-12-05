@@ -46,7 +46,7 @@ export const newKey = () =>
 /** A party's net balance in plain words, from the shop's side: + they owe us, - we owe them. */
 export function balanceWords(b: number) {
   if (Math.abs(b) < 0.005) return "Settled";
-  return b > 0 ? `${money(b)} to receive` : `${money(-b)} to pay`;
+  return b > 0 ? `${money(b)} receivable (In)` : `${money(-b)} payable (Out)`;
 }
 /** Net balance: "Net receivable ₹3,000.00" / "Net payable ₹6,000.00" / "Settled". */
 export function netWords(b: number) {
@@ -62,8 +62,8 @@ export function drCr(b: number) {
 export function receivePayText(p: { balance: number; receive?: number; pay?: number }) {
   const r = p.receive ?? Math.max(0, p.balance), y = p.pay ?? Math.max(0, -p.balance);
   if (r < 0.005 && y < 0.005) return "Settled";
-  if (r >= 0.005 && y >= 0.005) return `Receive ${money(r)} · Pay ${money(y)}`;
-  return r >= 0.005 ? `To receive ${money(r)}` : `To pay ${money(y)}`;
+  if (r >= 0.005 && y >= 0.005) return `Receivable (In) ${money(r)} · Payable (Out) ${money(y)}`;
+  return r >= 0.005 ? `Receivable (In) ${money(r)}` : `Payable (Out) ${money(y)}`;
 }
 
 /** A name typed in CAPITALS reads as shouting in a list: show it as "Murtaza Bhai Loha Wala". Only how it looks; the saved name is unchanged. */

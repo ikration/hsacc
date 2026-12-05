@@ -162,7 +162,7 @@ export default function App() {
         </section>
       </main>
       <nav className="bottom-nav">
-        {TABS.map((t) => (
+        {TABS.slice(0, 2).map((t) => (
           <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
             <span className="nav-i">
               <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
@@ -170,13 +170,21 @@ export default function App() {
             <span>{t.label}</span>
           </button>
         ))}
-        {/* Shop Agent takes More's old place at the end of the bar; More is in the screen headers */}
+        {/* Shop Agent in the middle of the bar; More is in the screen headers */}
         <button type="button" key="agent" className={"nav-agent" + (aiOpen ? " on" : "")} aria-label="Shop Agent: AI assistant (speak or type)" onClick={openAgent}>
           <span className="agent-orb" aria-hidden>
             <SparkIcon />
           </span>
           <span>Agent</span>
         </button>
+        {TABS.slice(2).map((t) => (
+          <button type="button" key={t.id} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+            <span className="nav-i">
+              <Icon name={t.icon} size={22} stroke={tab === t.id ? 2.1 : 1.8} />
+            </span>
+            <span>{t.label}</span>
+          </button>
+        ))}
       </nav>
       <Assistant me={me} open={aiOpen} onClose={() => setAiOpen(false)} onSaved={() => {}} />
     </div>

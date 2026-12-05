@@ -336,7 +336,7 @@ export function ReturnForm({ mode, me, active, of, onDone }: { mode: "sale" | "p
               )}
               {party && (
                 <div className={"grand " + (onAccount > 0.001 ? "good" : "")}>
-                  <span>{sale ? "Taken off what they owe" : "Taken off what we owe"}</span>
+                  <span>{sale ? "Taken off Receivable (In)" : "Taken off Payable (Out)"}</span>
                   <b>{money(Math.max(0, onAccount))}</b>
                 </div>
               )}

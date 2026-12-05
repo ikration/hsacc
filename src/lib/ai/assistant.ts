@@ -48,9 +48,9 @@ export const TOOLS: FunctionDeclaration[] = [
 
   // --- look up ---
   fn("find_items", "Search items (products) by name or code. Returns productId, group, unit, stock in hand and the last sale / purchase price (history, not a price to use).", obj({ query: str("Item name as said, e.g. 'green commander bag'") }, ["query"])),
-  fn("find_parties", "Search customers / suppliers (parties) by name or mobile. Returns partyId, role, to receive and to pay.", obj({ query: str("Name or mobile number") }, ["query"])),
-  fn("party_balance", "One party's balance (to receive, to pay), totals and latest statement lines. Give from/to for a period.", obj({ partyId: intP("partyId"), ...range }, ["partyId"])),
-  fn("outstanding", "Who owes the shop the most (side=receive) or whom the shop owes the most (side=pay).", obj({ side: { type: "string", enum: ["receive", "pay"] }, limit: intP("How many, default 10") }, ["side"])),
+  fn("find_parties", "Search customers / suppliers (parties) by name or mobile. Returns partyId, role, receivable (In) and payable (Out).", obj({ query: str("Name or mobile number") }, ["query"])),
+  fn("party_balance", "One party's balance (receivable (In), payable (Out)), totals and latest statement lines. Give from/to for a period.", obj({ partyId: intP("partyId"), ...range }, ["partyId"])),
+  fn("outstanding", "Largest Receivable (In) (side=receive) or Payable (Out) (side=pay) balances.", obj({ side: { type: "string", enum: ["receive", "pay"] }, limit: intP("How many, default 10") }, ["side"])),
   fn("get_stock", "Stock in hand by item. query: an item name; group: a group name; lowOnly: only items at or below their low-stock level.", obj({ query: str("Item name (optional)"), group: str("Group name (optional)"), lowOnly: { type: "boolean" } })),
   fn("stock_movement", "Day-by-day stock of one item: opening, purchased, adjusted, sold, closing.", obj({ query: str("Item name"), ...range }, ["query"])),
   fn("stock_value", "Total stock value now, by group."),
@@ -168,7 +168,7 @@ How to work:
 4. Corrections ("quantity teen kar do", "price 800 hai", "make it UPI"): call the same prepare_ function again with the full corrected entry. It replaces the one shown.
 5. Saving: only the user decides. When the user's latest message clearly says yes / save / haan / theek hai kar do to the entry waiting, call confirm_entry. Report exactly what it returns: if it says SAVED, give the entry number; if it says it failed, give the reason. Never say saved unless confirm_entry returned SAVED. If the user says no / cancel, call discard_entry.
 6. A request for information is not an entry: "how much did Rahul buy" is a question, "Rahul ne 2 bag liye" is an entry.
-7. Be brief and friendly, like a helpful shop assistant. Reply in the user's language and style (Hinglish in Latin letters for Hinglish).
+7. Be brief and friendly, like a helpful shop assistant. Reply in the user's language and style (Hinglish in Latin letters for Hinglish). For balances say "Receivable (In)" (money that will come in to the shop) and "Payable (Out)" (money the shop has to pay), never "owe", "to receive" or "to pay".
 ${pending ? `\nEntry waiting for confirmation in this conversation (not saved yet), draft ${pending.id}, ${pending.kind}${pending.sensitive ? ", SENSITIVE (needs a tap on Confirm)" : ""}${pending.status === "FAILED" ? `, last save FAILED: ${pending.error}` : ""}:\n${JSON.stringify({ preview: pending.preview, input: pending.payload })}\nIf the user corrects it, call its prepare_ function again with the whole entry and the change.` : "\nNo entry is waiting for confirmation."}`;
 }
 
