@@ -9,13 +9,14 @@ import { GoogleGenAI, ApiError as GenAiError, FunctionCallingConfigMode, Thinkin
 export const DEFAULT_MODEL = "gemini-3.8-flash";
 
 export function aiConfig() {
-  const level = (process.env.GEMINI_THINKING ?? "low").toUpperCase();
+  // "minimal" thinking answers fastest; set GEMINI_THINKING=low (or medium/high) for harder questions
+  const level = (process.env.GEMINI_THINKING ?? "minimal").toUpperCase();
   return {
     apiKey: process.env.GEMINI_API_KEY?.trim() || "",
     model: process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL,
     // per request to Gemini; a whole turn can make several (see MAX_STEPS in assistant.ts)
     timeoutMs: Math.min(60000, Math.max(5000, parseInt(process.env.GEMINI_TIMEOUT_MS ?? "", 10) || 25000)),
-    thinking: (["LOW", "MEDIUM", "HIGH"].includes(level) ? level : "LOW") as "LOW" | "MEDIUM" | "HIGH",
+    thinking: (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(level) ? level : "MINIMAL") as "MINIMAL" | "LOW" | "MEDIUM" | "HIGH",
   };
 }
 
@@ -28,7 +29,8 @@ export class AiUnavailable extends ApiError {
 
 /** One step of the model: the content it returned (kept whole, so Gemini's thought signatures go back with it). */
 export type ModelStep = { content: Content };
-export type ModelCall = (req: { system: string; contents: Content[]; tools: FunctionDeclaration[] }) => Promise<ModelStep>;
+/** deadline: time (ms since epoch) by which the call must be over, so the whole turn ends before the server cuts it off. */
+export type ModelCall = (req: { system: string; contents: Content[]; tools: FunctionDeclaration[]; deadline?: number }) => Promise<ModelStep>;
 
 let testModel: ModelCall | null = null;
 /** Tests replace Gemini with a scripted model; never used in the app. */
@@ -53,8 +55,19 @@ export const callModel: ModelCall = async (req) => {
   const ai = client.ai;
   // our own retry (the SDK's is off): at most 2 more tries, only for busy / server errors and timeouts
   let last: unknown;
+  // and never past the turn's deadline: a request the server kills halfway shows the user no reason at all
+  const left = () => (req.deadline ?? Infinity) - Date.now();
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await sleep(attempt === 1 ? 800 : 2000);
+    if (attempt) {
+      const pause = attempt === 1 ? 800 : 2000;
+      if (left() < pause + 5000) break;
+      await sleep(pause);
+    }
+    const timeout = Math.min(cfg.timeoutMs, left() - 1000);
+    if (timeout < 3000) {
+      last = new AiUnavailable("The AI took too long to answer. Please try again.", 504);
+      break;
+    }
     try {
       const res = await ai.models.generateContent({
         model: cfg.model,
@@ -65,7 +78,7 @@ export const callModel: ModelCall = async (req) => {
           toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY } },
           thinkingConfig: { thinkingLevel: ThinkingLevel[cfg.thinking] },
           temperature: 0.2,
-          httpOptions: { timeout: cfg.timeoutMs, retryOptions: { attempts: 1 } },
+          httpOptions: { timeout, retryOptions: { attempts: 1 } },
         },
       });
       const content = res.candidates?.[0]?.content;

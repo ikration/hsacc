@@ -17,13 +17,26 @@ const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2
 const SPEAK_KEY = "hs_ai_speak";
 const LINK: Record<string, string> = { sale: "/sales/", dayend: "/sales/", purchase: "/purchases/", receipt: "/money/", payment: "/money/", expense: "/expenses/", transfer: "/accounts/transfer/", adjustment: "/stock/adjust/", "party-new": "/parties/", "party-update": "/parties/", item: "/stock/products/" };
 
+/**
+ * The error text of a failed answer. Our server sends { error: "words" }; the hosting platform itself
+ * (Vercel) can answer { error: { code, message } } when a request runs too long or is too big, which
+ * used to show up as "[object Object]".
+ */
+function errorWords(error: unknown, status: number): string {
+  if (typeof error === "string" && error.trim()) return error;
+  const code = error && typeof error === "object" ? String((error as { code?: unknown }).code ?? "") : "";
+  if (status === 504 || /TIMEOUT/i.test(code)) return "The server took too long to answer. Please try again.";
+  if (status === 413 || /TOO_LARGE/i.test(code)) return "That was too long to send. Please try a shorter message.";
+  return `Server error (${status}). Please try again.`;
+}
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 70000);
   try {
     const r = await fetch("/api/mobile/assistant" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal });
-    const data = await r.json().catch(() => ({ error: `Server error (${r.status}).` }));
-    if (!r.ok) throw new Error(data.error || `Server error (${r.status}).`);
+    const data = await r.json().catch(() => ({ error: null }));
+    if (!r.ok) throw new Error(errorWords(data.error, r.status));
     return data as T;
   } catch (e) {
     if ((e as Error).name === "AbortError") throw new Error("The assistant took too long. Please try again.");
@@ -126,6 +139,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
         return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined }];
       });
+      setReady(true);
       if (r.saved?.status === "SAVED") savedAny.current = true;
       if (speak) speakOut(r.speak || r.reply, r.language);
     } catch (e) {
@@ -202,7 +216,13 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) window.speechSynthesis?.cancel(); }} title={speak ? "Voice replies on" : "Voice replies off"} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} className={`flex size-9 items-center justify-center rounded-lg ${speak ? "text-navy" : "text-[#98a2b3]"} hover:bg-bg`}>
             <SpeakerIcon off={!speak} className="size-5" />
           </button>
-          {msgs.length > 0 && <button type="button" onClick={restart} className="rounded-lg px-2 py-1.5 text-[13px] font-semibold text-navy hover:bg-bg">New</button>}
+          <button type="button" onClick={restart} disabled={!msgs.length || busy} title="New chat" aria-label="New chat" className="flex size-9 items-center justify-center rounded-lg text-navy hover:bg-bg disabled:text-[#c3cad5] disabled:hover:bg-transparent">
+            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M20 12.5V18a2 2 0 0 1-2 2H8l-4 3v-5" />
+              <path d="M4 16V6a2 2 0 0 1 2-2h6.5" />
+              <path d="M18 2.5v7M14.5 6h7" />
+            </svg>
+          </button>
           <button type="button" onClick={close} aria-label="Close" className="flex size-9 items-center justify-center rounded-lg text-mute hover:bg-bg">
             <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
