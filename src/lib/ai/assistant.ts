@@ -25,9 +25,10 @@ import { aiConfig, AiUnavailable, callModel, costUsd, type Usage } from "./gemin
 import * as drafts from "./drafts";
 import { ToolError } from "./data";
 import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type Lang, type Pending } from "./ops";
-import { followUp, langOf, route } from "./router";
+import { clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
+import { matchCommand } from "./registry";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -82,8 +83,8 @@ export type TurnResult = {
   saved: drafts.DraftResult | null;
   /** the entry discarded in this turn */
   discarded: number | null;
-  /** how the message was handled: fixed patterns, a follow-up answer, one Gemini call, or stopped by the daily AI limit */
-  route: "rule" | "followup" | "ai" | "limit";
+  /** how the message was handled: fixed patterns, a follow-up answer, an approved learned phrase, one Gemini call, or stopped by the daily AI limit */
+  route: "rule" | "followup" | "learned" | "ai" | "limit";
 };
 
 type Call = { op: string; params: Record<string, unknown> };
@@ -136,6 +137,21 @@ const speakable = (reply: string) =>
     .replace(/\s+/g, " ")
     .slice(0, 400);
 
+/** One outcome for the message, the most telling first (an entry saved beats a question answered). */
+function outcomeOf(list: string[]) {
+  for (const o of ["saved", "cancelled", "prepared", "failed", "not_understood", "asked", "limit", "answered"]) if (list.includes(o)) return o;
+  return null;
+}
+
+/** Anything that looks like a credential is never written to the log. */
+export function redact(t: string) {
+  return t
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[key removed]")
+    .replace(/\b(sk|pk|rk|ghp|gho|xox[abp])[-_][0-9A-Za-z_-]{16,}/g, "[key removed]")
+    .replace(/\b(password|passwd|pwd|pass|pin|otp|token|secret|api key|apikey)\b(\s*(is|hai|:|=)?\s*)\S+/gi, "$1$2[removed]")
+    .replace(/\b[0-9A-Za-z_-]{32,}\b/g, "[removed]");
+}
+
 /** A pick from a "which one?" list teaches the agent what those words mean (alias.ts). */
 async function learnPick(state: Pending, done: Record<string, unknown>, userId: number) {
   const field = state.choose!.field;
@@ -166,11 +182,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   const [recent, pending, prev] = await Promise.all([
     db.aiTurn.count({ where: { userId: user.id, at: { gt: since } } }),
     drafts.pendingDraft(user, input.conversationId),
-    db.aiTurn.findFirst({ where: { userId: user.id, conversationId: input.conversationId, at: { gt: new Date(started - STATE_MINUTES * 60000) } }, orderBy: { id: "desc" }, select: { state: true } }),
+    db.aiTurn.findFirst({ where: { userId: user.id, conversationId: input.conversationId }, orderBy: { id: "desc" }, select: { state: true, seq: true, at: true } }),
   ]);
   if (recent >= RATE_LIMIT.turns) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
 
-  let state = (prev?.state ?? null) as Pending | null;
+  // an unfinished request is only picked up again within STATE_MINUTES
+  let state = (prev && prev.at.getTime() > started - STATE_MINUTES * 60000 ? prev.state : null) as Pending | null;
+  const seq = (prev?.seq ?? 0) + 1;
   // the entry this state was about was saved or discarded since (e.g. by a tap): forget it
   if (state?.draftId && state.draftId !== pending?.id) state = null;
 
@@ -180,6 +198,10 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   let calls: Call[] = [];
   let nextState: Pending | null = null;
   let error: string | null = null;
+  // for the learning log: what came of the message, and whether it changed an entry already on screen
+  const outcomes: string[] = [];
+  let corrected = false;
+  let draftId: number | null = pending?.id ?? null;
 
   try {
     // 1 + 2: no Gemini for answers to our own question and for common questions
@@ -200,6 +222,14 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           result.route = "rule";
         }
       }
+      // 2b: a phrase the owner approved from the learning page (registry.ts): no Gemini call
+      if (!calls.length) {
+        const c = await matchCommand(clean(input.text));
+        if (c) {
+          calls = [{ op: c.op, params: c.params }];
+          result.route = "learned";
+        }
+      }
     }
 
     // the daily AI limit: only messages that need Gemini count, and only they are stopped
@@ -207,6 +237,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       const lim = await aiLimitStatus();
       if (lim.used >= lim.limit) {
         result.route = "limit";
+        outcomes.push("limit");
         result.reply = limitReply(lang, lim.limit);
         result.speak = speakable(result.reply);
         return result;
@@ -249,6 +280,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       if (!calls.length) {
         const text = (step.content.parts ?? []).map((p) => p.text ?? "").join("").trim();
         calls = [{ op: "chat", params: { reply: text } }];
+        outcomes.push("not_understood");
       }
     }
 
@@ -267,7 +299,11 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         }
         const r = await OPS[c.op].run(ctx, c.params);
         replies.push(r.reply);
+        outcomes.push(c.op === "clarify" ? "not_understood" : r.saved ? (r.saved.status === "SAVED" ? "saved" : "failed") : r.discarded ? "cancelled" : r.draft ? "prepared" : "answered");
         if (r.draft) {
+          // a new version of the entry already on screen, for the same operation: the user corrected it
+          if (state?.draftId && state.op === c.op && pending?.id === state.draftId) corrected = true;
+          draftId = r.draft.draftId;
           result.draft = { id: r.draft.draftId, kind: r.draft.kind, preview: r.draft.preview, sensitive: r.draft.sensitive };
           result.saved = null;
           nextState = { op: c.op, params: c.params, draftId: r.draft.draftId };
@@ -277,10 +313,12 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       } catch (e) {
         if (e instanceof NeedMore) {
           replies.push(e.reply);
+          outcomes.push("asked");
           if (isEntry(c.op) || OPS[c.op].kind === "read") nextState = { op: c.op, params: c.params, ...e.info, question: e.reply };
         } else if (e instanceof ToolError || e instanceof z.ZodError) {
           const msg = e instanceof z.ZodError ? (e.issues[0]?.message ?? "Invalid input") : e.message.replace(/\s*(Use|Find them with) find_\w+\.?/g, "").replace(/\s*Ask the user[^.]*\./g, "");
           replies.push(msg);
+          outcomes.push("failed");
           if (isEntry(c.op)) nextState = { op: c.op, params: c.params, question: msg };
         } else throw e;
       }
@@ -302,8 +340,8 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           userId: user.id,
           conversationId: input.conversationId,
           input: input.audio ? "voice" : "text",
-          heard: result.heard.slice(0, 2000) || null,
-          reply: result.reply.slice(0, 4000) || null,
+          heard: redact(result.heard).slice(0, 2000) || null,
+          reply: redact(result.reply).slice(0, 4000) || null,
           tools: calls.map((c) => ({ name: c.op, args: strip(c.params) })) as Prisma.InputJsonValue,
           error,
           model: usage.calls ? aiConfig().model : null,
@@ -318,6 +356,10 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           costUsd: new Prisma.Decimal(cost.toFixed(6)),
           aiMs: usage.ms,
           state: (nextState ?? Prisma.DbNull) as Prisma.InputJsonValue,
+          seq,
+          outcome: error ? "error" : outcomeOf(outcomes),
+          corrected,
+          draftId,
         },
       })
       .catch((e) => console.error("ai log", e));

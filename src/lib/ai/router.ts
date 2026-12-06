@@ -16,7 +16,7 @@ export type Routed = { op: string; params: Record<string, unknown>; lang: Lang }
 const HINGLISH = /\b(aaj|kal|kitna|kitni|kitne|hai|hain|hua|hui|batao|bata|dikhao|ka|ki|ke|mein|me|kya|kaun|kaise|mahine|mahina|haan|nahi|karo|kar|do|diye|diya|liye|liya|wala|wale|bacha|bache|udhaar|udhar|paisa|paise|rupaye|abhi|kharcha|hisaab|hisab|maal)\b/;
 export const langOf = (text: string): Lang => (/[ऀ-ॿ]/.test(text) || HINGLISH.test(text.toLowerCase()) ? "hi" : "en");
 
-const clean = (t: string) =>
+export const clean = (t: string) =>
   t
     .toLowerCase()
     .replace(/[’']/g, "'")

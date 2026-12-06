@@ -531,6 +531,14 @@ model AiTurn {
   aiMs           Int      @default(0)
   // an unfinished request kept for the next message ({ op, params, missing / choose, draftId })
   state          Json?
+  // position of this message in its conversation (1, 2, 3 …), so a conversation reads in order
+  seq            Int      @default(0)
+  // what came of it: answered, asked, prepared, saved, cancelled, failed, not_understood, limit, error
+  outcome        String?
+  // the message changed an entry already on screen (a correction of what the agent prepared)
+  corrected      Boolean  @default(false)
+  // the entry prepared or acted on in this message (AiDraft)
+  draftId        Int?
   at             DateTime @default(now())
 
   @@index([userId, at])
@@ -579,4 +587,107 @@ model AiAlias {
   at       DateTime @default(now())
 
   @@unique([kind, said])
+}
+
+// ---------- Shop Agent learning (see src/lib/ai/learning.ts) ----------
+
+// Approved phrases that go straight to an existing operation without Gemini. A change makes a new
+// version and switches the old one off, so any change can be rolled back.
+model AiCommand {
+  id           Int       @id @default(autoincrement())
+  // the phrase with placeholders, e.g. "{item} ka stock batao" or "aaj ki sale batao" (normalised)
+  pattern      String
+  op           String
+  // fixed values the phrase implies, e.g. { "period": "today" }
+  params       Json      @default("{}")
+  version      Int       @default(1)
+  active       Boolean   @default(true)
+  // "learned" (approved suggestion), "auto" (auto-approved after validation) or "manual"
+  source       String    @default("learned")
+  suggestionId Int?
+  uses         Int       @default(0)
+  lastUsedAt   DateTime?
+  createdById  Int
+  createdAt    DateTime  @default(now())
+  retiredAt    DateTime?
+
+  @@index([pattern, active])
+}
+
+// What the learning engine has seen: one row per phrase pattern and operation, counted across runs.
+model AiLearnPattern {
+  id          Int      @id @default(autoincrement())
+  pattern     String
+  op          String
+  total       Int      @default(0)
+  viaAi       Int      @default(0)
+  viaRules    Int      @default(0)
+  failed      Int      @default(0)
+  corrected   Int      @default(0)
+  cancelled   Int      @default(0)
+  // up to 5 original messages, and the parameter names used
+  examples    Json     @default("[]")
+  paramKeys   Json     @default("[]")
+  firstSeenAt DateTime
+  lastSeenAt  DateTime
+  lastRunId   Int?
+
+  @@unique([pattern, op])
+  @@index([total])
+}
+
+// Proposed improvements, for the owner to approve or reject.
+model AiSuggestion {
+  id          Int       @id @default(autoincrement())
+  // "command" (a phrase for an existing operation) or "needs_code" (asked often, no operation fits)
+  kind        String
+  pattern     String
+  op          String
+  params      Json      @default("{}")
+  examples    Json      @default("[]")
+  count       Int       @default(0)
+  reason      String
+  benefit     String
+  // checks run on the suggestion: { ok, checks: [{ name, ok, detail }] }
+  validation  Json      @default("{}")
+  status      String    @default("pending")
+  firstRunId  Int
+  lastRunId   Int
+  decidedById Int?
+  decidedAt   DateTime?
+  commandId   Int?
+  createdAt   DateTime  @default(now())
+
+  @@unique([kind, pattern, op])
+  @@index([status])
+}
+
+// Each learning run. Only one may run at a time (lock), and a successful one at most every 15 days.
+model AiLearnRun {
+  id              Int       @id @default(autoincrement())
+  // idempotency: one run per eligible period ("cycle-<last success id>")
+  cycleKey        String
+  // "running", "success" or "failed"
+  status          String    @default("running")
+  // set to "running" while running: the unique index stops a second run starting at the same time
+  lock            String?   @unique
+  startedById     Int
+  startedAt       DateTime  @default(now())
+  finishedAt      DateTime?
+  // the messages analysed: AiTurn ids after fromTurnId up to toTurnId
+  fromTurnId      Int       @default(0)
+  toTurnId        Int       @default(0)
+  analysed        Int       @default(0)
+  conversations   Int       @default(0)
+  patternsNew     Int       @default(0)
+  patternsUpdated Int       @default(0)
+  suggestionsNew  Int       @default(0)
+  autoApproved    Int       @default(0)
+  // the summary shown on the page
+  summary         Json      @default("{}")
+  error           String?
+  nextEligibleAt  DateTime?
+
+  @@index([status, finishedAt])
+  @@index([cycleKey])
 }
