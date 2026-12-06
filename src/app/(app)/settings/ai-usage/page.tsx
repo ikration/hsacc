@@ -2,12 +2,15 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { usageSummary } from "@/lib/ai/usage";
+import { aiLimitStatus } from "@/lib/ai/limit";
+import { AiLimitForm } from "@/components/ai-limit-form";
 import { PageHead, Card, Stat, Stats, Table, th, thR, Tag, Empty } from "@/components/ui";
 
 const ROUTE: Record<string, { label: string; tone: "good" | "navy" | "mute" }> = {
   rule: { label: "Fixed pattern (no AI)", tone: "good" },
   followup: { label: "Follow-up answer (no AI)", tone: "good" },
   ai: { label: "Gemini (1 call)", tone: "navy" },
+  limit: { label: "Stopped by the daily limit", tone: "mute" },
   old: { label: "Before this log", tone: "mute" },
 };
 const int = (n: number) => new Intl.NumberFormat("en-IN").format(n);
@@ -20,7 +23,7 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
   if (me?.role !== "OWNER") redirect("/");
   const sp = await searchParams;
   const days = sp.days === "30" ? 30 : sp.days === "1" ? 1 : 7;
-  const u = await usageSummary(days);
+  const [u, lim] = await Promise.all([usageSummary(days), aiLimitStatus()]);
   const pct = u.messages ? Math.round((u.noAi / u.messages) * 100) : 0;
   return (
     <>
@@ -37,6 +40,20 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
           </div>
         }
       />
+      <Card className="mb-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="text-[14px] font-semibold">Daily AI limit</h3>
+            <p className="mt-1 text-[13px] text-mute">
+              Used today: <b className={lim.left === 0 ? "text-danger" : "text-ink"}>{int(lim.used)} of {int(lim.limit)}</b> AI requests
+              {lim.resetAt && lim.resetAt.getTime() === lim.since.getTime() ? ` (counted since the reset at ${when(lim.resetAt)})` : ""}.
+              Only messages that need Gemini count. Questions and answers the app handles itself are free and keep working after the limit.
+              The count starts again at midnight. Set 0 to turn Gemini off.
+            </p>
+          </div>
+          <AiLimitForm limit={lim.limit} />
+        </div>
+      </Card>
       {!u.messages ? (
         <Empty>No Shop Agent messages in this period.</Empty>
       ) : (
@@ -100,7 +117,7 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
                     {r.heard ?? "—"}
                     {r.error ? <span className="text-danger"> · {r.error}</span> : null}
                   </td>
-                  <td><Tag tone={ROUTE[r.route ?? "old"]?.tone ?? "mute"}>{r.route === "ai" ? "Gemini" : r.route ? "No AI" : "—"}</Tag></td>
+                  <td><Tag tone={ROUTE[r.route ?? "old"]?.tone ?? "mute"}>{r.route === "ai" ? "Gemini" : r.route === "limit" ? "Limit" : r.route ? "No AI" : "—"}</Tag></td>
                   <td className="font-mono text-[12px]">{r.intent ?? "—"}</td>
                   <td className="num text-right">{int(r.inTokens + r.outTokens + r.thinkTokens)}</td>
                   <td className="num text-right">{usd(r.costUsd)}</td>

@@ -735,17 +735,85 @@ function voucherReply(lang: Lang, word: string, pr: Period, who: string | undefi
 
 // ---------- for Gemini ----------
 
-/** The operations as Gemini function declarations. Every one also takes 'heard' (the transcript, for voice) and 'lang'. */
-export function declarations(): FunctionDeclaration[] {
-  return Object.entries(OPS).map(([name, op]) => ({
-    name,
-    description: op.description,
-    parametersJsonSchema: {
-      type: "object",
-      properties: { ...(op.params ?? {}), heard: s("For voice: exactly what was said"), lang: e(["en", "hi"], "hi = Hindi or Hinglish") },
-      required: ["lang", ...(op.required ?? [])],
-    },
-  }));
+export const isEntry = (op: string) => OPS[op]?.kind === "entry";
+
+// ---------- the compact form sent to Gemini ----------
+// One function, "act", whose 'op' names the operation, instead of one declaration per operation:
+// the parameters operations share (party, items, amount, payment, period …) are declared once, and
+// each operation is one short line in the instruction. About a third of the tokens of the long form.
+
+type Schema = { type?: string; enum?: string[]; description?: string; items?: Schema; properties?: Record<string, Schema>; required?: string[] };
+// short hints for the shared fields (the operation lines say which fields each operation takes)
+const HINT: Record<string, string> = {
+  period: "or from/to",
+  from: "YYYY-MM-DD",
+  to: "YYYY-MM-DD",
+  date: "YYYY-MM-DD, only if not today",
+  payment: "only as said; credit = udhaar",
+  paid_amount: "for partial",
+  paid_by: "for partial",
+  account: "only if named",
+  items: "item as said, qty, price per unit as said",
+  qty: "+ add, − remove for stock_adjustment",
+  kind: "cash/bank/all for get_cash_bank; sale/purchase for create_return",
+  refund: "cash = money back now; account = adjusted in balance",
+  existing: "save_party: name of the party to change",
+  question: "clarify: one short question in the user's language",
+  reply: "chat: one short sentence",
+};
+
+/** The shared parameters of every operation, merged into one schema (enums joined). */
+function mergedParams(): Record<string, Schema> {
+  const out: Record<string, Schema> = {};
+  const merge = (a: Schema | undefined, b: Schema): Schema => {
+    if (!a) return structuredClone(b);
+    const m: Schema = { ...a };
+    if (a.enum && b.enum) m.enum = [...new Set([...a.enum, ...b.enum])];
+    if (a.items && b.items) m.items = merge(a.items, b.items);
+    if (a.properties && b.properties) m.properties = Object.fromEntries([...new Set([...Object.keys(a.properties), ...Object.keys(b.properties)])].map((k) => [k, merge(a.properties![k], b.properties![k] ?? a.properties![k])]));
+    return m;
+  };
+  for (const op of Object.values(OPS)) for (const [k, v] of Object.entries(op.params ?? {})) out[k] = merge(out[k], v as Schema);
+  const slim = (x: Schema, key: string): Schema => {
+    const r: Schema = { type: x.type };
+    if (x.enum) r.enum = x.enum;
+    if (HINT[key]) r.description = HINT[key];
+    if (x.items) r.items = slim(x.items, "");
+    if (x.properties) {
+      r.properties = Object.fromEntries(Object.entries(x.properties).map(([k, v]) => [k, slim(v, k)]));
+      r.required = ["item"];
+    }
+    return r;
+  };
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, slim(v, k)]));
 }
 
-export const isEntry = (op: string) => OPS[op]?.kind === "entry";
+/** The single function Gemini calls. */
+export function actDeclaration(): FunctionDeclaration {
+  return {
+    name: "act",
+    description: "Run one operation of the shop app with the values the user said.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { op: { type: "string", enum: Object.keys(OPS) }, lang: e(["en", "hi"], "hi = Hindi or Hinglish"), heard: s("voice: exact transcript"), ...mergedParams() },
+      required: ["op", "lang"],
+    },
+  };
+}
+
+/** One line per operation for the instruction: name(fields, * = needed): what it does. */
+export function opLines(): string {
+  return Object.entries(OPS)
+    .map(([name, op]) => {
+      const req = new Set(op.required ?? []);
+      const f = Object.keys(op.params ?? {}).filter((k) => !(k in period) || k === "period").map((k) => (req.has(k) ? k + "*" : k));
+      return `${name}(${f.join(",")}): ${op.description}`;
+    })
+    .join("\n");
+}
+
+/** The parameters an operation takes, from a compact call (drops anything that belongs to other operations). */
+export function paramsFor(op: string, args: Record<string, unknown>): Record<string, unknown> {
+  const keys = new Set(Object.keys(OPS[op]?.params ?? {}));
+  return Object.fromEntries(Object.entries(args).filter(([k, v]) => keys.has(k) && v !== null && v !== ""));
+}
