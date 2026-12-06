@@ -5,7 +5,7 @@
 // they start are still only prepared for Confirm, with the same permissions as any other message.
 import { db } from "../db";
 import { nameKey } from "../quick-add";
-import { rank } from "./data";
+import { fuzzyScore } from "./match";
 import { OPS } from "./ops";
 
 /** Names a placeholder can stand for, and what kind of record it must be. */
@@ -33,7 +33,7 @@ export function compile(pattern: string): { re: RegExp; slots: string[] } | null
   src += esc(pattern.slice(last));
   // a phrase needs real words besides its placeholders, or it would match almost anything
   const words = pattern.replace(/\{[a-z_]+\}/g, " ").trim().split(/\s+/).filter((w) => w.length > 1);
-  if (words.length < (slots.length ? 1 : 2) || pattern.length > 200) return null;
+  if (words.length < 2 || pattern.length > 200) return null;
   try {
     return { re: new RegExp(`^${src}$`), slots };
   } catch {
@@ -80,7 +80,9 @@ async function namesExist(values: Record<string, unknown>) {
           ? await db.product.findMany({ where: { active: true }, select: { id: true, name: true } })
           : await db.expenseCategory.findMany({ select: { id: true, name: true } });
     const alias = kind !== "category" ? await db.aiAlias.findUnique({ where: { kind_said: { kind, said: nameKey(String(v)) } } }) : null;
-    if (!alias && !rank(rows, String(v), 1).length) return false;
+    // the words must name a record closely (all of them found in it), not just share a word with one
+    const said = String(v);
+    if (!alias && !rows.some((r) => nameKey(r.name).includes(nameKey(said)) || fuzzyScore(r.name, said) >= 70)) return false;
   }
   return true;
 }

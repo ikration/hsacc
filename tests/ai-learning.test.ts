@@ -52,6 +52,8 @@ beforeAll(async () => {
   await db.product.createMany({ data: [{ name: "Commander Bag", groupId: g.id }, { name: "Lunch Box", groupId: g.id }] });
   await db.party.create({ data: { name: "Rahul", type: "CUSTOMER" } });
   await db.setting.create({ data: { key: "aiDailyLimit", value: "1000" } });
+  // the review flow is tested first; learning straight away is tested at the end
+  await db.setting.create({ data: { key: "aiInstantLearn", value: "0" } });
 });
 
 describe("Shop Agent learning", () => {
@@ -90,7 +92,7 @@ describe("Shop Agent learning", () => {
     await db.aiLearnRun.update({ where: { id: busy.id }, data: { startedAt: new Date(Date.now() - 20 * 60000) } });
 
     const r = await runLearningAction(undefined, new FormData());
-    expect(r?.ok).toMatch(/Analysis finished/);
+    expect(r?.ok).toMatch(/Analysis finished: \d+ messages/);
     expect((await db.aiLearnRun.findUniqueOrThrow({ where: { id: busy.id } })).status).toBe("failed");
     const run = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" } });
     expect(run.analysed).toBeGreaterThanOrEqual(6);
@@ -167,5 +169,42 @@ describe("Shop Agent learning", () => {
     // the setting itself defaults to 0 when not set
     await db.setting.delete({ where: { key: "aiLearnGapDays" } });
     expect((await learningStatus()).gap).toBe(0);
+  });
+
+  it("learns straight away: a question Gemini understood is answered without AI the next time, for any real item", async () => {
+    await db.setting.update({ where: { key: "aiInstantLearn" }, data: { value: "1" } });
+    script([fc("get_item", { item: "Commander Bag" })]);
+    const first = await turn("Commander Bag ki poori jaankari dikhao");
+    expect(first.body.route).toBe("ai");
+    const cmd = await db.aiCommand.findFirstOrThrow({ where: { pattern: "{item} ki poori jaankari dikhao" } });
+    expect(cmd).toMatchObject({ op: "get_item", source: "auto", active: true });
+    expect(await db.auditLog.count({ where: { summary: { contains: "learned a phrase" } } })).toBe(1);
+    script(); // no Gemini from here
+    const again = await turn("Lunch Box ki poori jaankari dikhao");
+    expect(again.body.route).toBe("learned");
+    expect(again.body.reply).toMatch(/^Lunch Box/);
+    // a name that isn't a real record doesn't go through the learned phrase
+    script([fc("clarify", { question: "Kaun sa?" })]);
+    expect((await turn("Zubair ki poori jaankari dikhao")).body.route).toBe("ai");
+    // entries are never learned straight away
+    script([fc("record_expense", { category: "Rent", amount: 500, payment: "cash" })]);
+    await turn("rent wala 500 ka bill cash me bhar diya");
+    expect(await db.aiCommand.count({ where: { op: "record_expense" } })).toBe(0);
+  });
+
+  it("analyses thousands of messages in a few seconds (well inside the portal's time limit)", async () => {
+    const items = ["Commander Bag", "Lunch Box"];
+    const rows = Array.from({ length: 3000 }, (_, i) => {
+      const item = items[i % 2];
+      const words = ["kitna pada hai", "ka stock dikhao", "ka rate batao", "kitne bache", "ki jaankari"][i % 5];
+      return { userId: 1, conversationId: `conv-bulk-${String(i % 400).padStart(12, "0")}`, input: "text", heard: `${item} ${words} ${["", "bhai", "zara"][i % 3]}`.trim(), reply: "ok", route: i % 4 ? "ai" : "rule", intent: "get_stock", tools: [{ name: "get_stock", args: { item } }], outcome: "answered", seq: 1, aiCalls: i % 4 ? 1 : 0 };
+    });
+    await db.aiTurn.createMany({ data: rows });
+    const t0 = Date.now();
+    const r = await runLearning(owner as never);
+    expect(r.ok).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(8000);
+    const run = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" }, orderBy: { id: "desc" } });
+    expect(run.analysed).toBeGreaterThanOrEqual(3000);
   });
 });
