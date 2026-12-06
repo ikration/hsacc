@@ -25,7 +25,7 @@ export async function learnGapDays() {
   return Number.isInteger(v) && v >= 0 && v <= 90 ? v : LEARN_GAP_DEFAULT;
 }
 /** A run that hasn't finished after this long is treated as failed, so a retry is possible. */
-const STALE_MINUTES = 15;
+const STALE_MINUTES = 3; // a run takes seconds; the page may run at most 60 s
 export const LEARN_AUTO_KEY = "aiLearnAuto";
 export const LOG_DAYS_KEY = "aiLogDays";
 export const LOG_DAYS_DEFAULT = 365;
@@ -230,31 +230,44 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
     groups.set(key, g);
   }
 
-  // keep the counts across runs (one row per pattern and operation)
+  // keep the counts across runs (one row per pattern and operation), in a few batched queries
+  type Ex = { text: string; args: Record<string, unknown> };
+  type Merged = { g: Group; fixed: Record<string, unknown>; total: number; viaAi: number; failed: number; corrected: number; examples: Ex[] };
+  const list = [...groups.values()];
+  const existingRows = list.length ? await db.aiLearnPattern.findMany({ where: { pattern: { in: [...new Set(list.map((g) => g.pattern))] } } }) : [];
+  const existing = new Map(existingRows.map((r) => [`${r.op}\u0000${r.pattern}`, r]));
   let patternsNew = 0, patternsUpdated = 0;
-  const touched: { id: number; g: Group; fixed: Record<string, unknown> }[] = [];
-  for (const g of groups.values()) {
+  const touched: Merged[] = [];
+  const creates: Prisma.AiLearnPatternCreateManyInput[] = [];
+  const updates: Prisma.PrismaPromise<unknown>[] = [];
+  for (const g of list) {
     const fixed = JSON.parse([...g.fixed.entries()].sort((x, y) => y[1] - x[1])[0][0]) as Record<string, unknown>;
-    const old = await db.aiLearnPattern.findUnique({ where: { pattern_op: { pattern: g.pattern, op: g.op } } });
-    const examples = [...((old?.examples as { text: string; args: Record<string, unknown> }[] | undefined) ?? []), ...g.examples].filter((e, i, arr) => arr.findIndex((x) => x.text === e.text) === i).slice(-5);
-    const row = await db.aiLearnPattern.upsert({
-      where: { pattern_op: { pattern: g.pattern, op: g.op } },
-      create: { pattern: g.pattern, op: g.op, total: g.total, viaAi: g.viaAi, viaRules: g.viaRules, failed: g.failed, corrected: g.corrected, cancelled: g.cancelled, examples: examples as Prisma.InputJsonValue, paramKeys: [...g.keys], firstSeenAt: g.first, lastSeenAt: g.last, lastRunId: runId },
-      update: { total: { increment: g.total }, viaAi: { increment: g.viaAi }, viaRules: { increment: g.viaRules }, failed: { increment: g.failed }, corrected: { increment: g.corrected }, cancelled: { increment: g.cancelled }, examples: examples as Prisma.InputJsonValue, paramKeys: [...new Set([...((old?.paramKeys as string[]) ?? []), ...g.keys])], lastSeenAt: g.last, lastRunId: runId },
-    });
-    if (old) patternsUpdated++;
-    else patternsNew++;
-    touched.push({ id: row.id, g, fixed });
+    const old = existing.get(`${g.op}\u0000${g.pattern}`);
+    const examples = [...((old?.examples as Ex[] | undefined) ?? []), ...g.examples].filter((e, i, arr) => arr.findIndex((x) => x.text === e.text) === i).slice(-5);
+    if (old) {
+      patternsUpdated++;
+      updates.push(
+        db.aiLearnPattern.update({
+          where: { id: old.id },
+          data: { total: { increment: g.total }, viaAi: { increment: g.viaAi }, viaRules: { increment: g.viaRules }, failed: { increment: g.failed }, corrected: { increment: g.corrected }, cancelled: { increment: g.cancelled }, examples: examples as Prisma.InputJsonValue, paramKeys: [...new Set([...((old.paramKeys as string[]) ?? []), ...g.keys])], lastSeenAt: g.last, lastRunId: runId },
+        }),
+      );
+    } else {
+      patternsNew++;
+      creates.push({ pattern: g.pattern, op: g.op, total: g.total, viaAi: g.viaAi, viaRules: g.viaRules, failed: g.failed, corrected: g.corrected, cancelled: g.cancelled, examples: examples as Prisma.InputJsonValue, paramKeys: [...g.keys], firstSeenAt: g.first, lastSeenAt: g.last, lastRunId: runId });
+    }
+    touched.push({ g, fixed, total: (old?.total ?? 0) + g.total, viaAi: (old?.viaAi ?? 0) + g.viaAi, failed: (old?.failed ?? 0) + g.failed, corrected: (old?.corrected ?? 0) + g.corrected, examples });
   }
+  if (creates.length) await db.aiLearnPattern.createMany({ data: creates, skipDuplicates: true });
+  for (let i = 0; i < updates.length; i += 100) await db.$transaction(updates.slice(i, i + 100));
 
   // proposals: phrases that keep needing Gemini for an operation the app already has
   const auto = (await db.setting.findUnique({ where: { key: LEARN_AUTO_KEY } }))?.value === "1";
   let suggestionsNew = 0, autoApproved = 0;
-  const kept = [...touched].sort((a, b) => b.g.viaAi - a.g.viaAi);
-  for (const { id, g, fixed } of kept) {
-    const p = await db.aiLearnPattern.findUniqueOrThrow({ where: { id } });
-    if (p.viaAi < 2 || !learnable(g.op)) continue;
-    const examples = p.examples as { text: string; args: Record<string, unknown> }[];
+  const kept = touched.filter((p) => p.viaAi >= 2 && learnable(p.g.op)).sort((a, b) => b.viaAi - a.viaAi).slice(0, 40);
+  for (const p of kept) {
+    const { g, fixed } = p;
+    const examples = p.examples;
     // already answered by the app's fixed patterns or an active phrase: nothing to add
     const r = await route(examples[0].text, { hasDraft: false, draftSensitive: false });
     if (r?.op === g.op) continue;
@@ -276,8 +289,7 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
   }
 
   // instructions Gemini couldn't map to any operation: these need a code change, said plainly
-  for (const [key, g] of notUnderstood) {
-    if (g.count < 2) continue;
+  for (const [key, g] of [...notUnderstood].filter(([, x]) => x.count >= 2).sort((x, y) => y[1].count - x[1].count).slice(0, 20)) {
     const existing = await db.aiSuggestion.findUnique({ where: { kind_pattern_op: { kind: "needs_code", pattern: key, op: "-" } } });
     if (existing && existing.status !== "pending") continue;
     const data = { count: (existing?.count ?? 0) + g.count, examples: g.examples, lastRunId: runId, reason: `Asked ${g.count} time${g.count === 1 ? "" : "s"} in this period and not understood.`, benefit: "Needs a new operation in the app (a code change); learning alone can't add one.", validation: { ok: false, checks: [{ name: "Needs a code change", ok: false, detail: "No existing operation does this." }] } };
@@ -305,6 +317,44 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
     nameVariations: names.map((n) => ({ kind: n.kind, said: n.said, targetId: n.targetId, uses: n.uses })),
   };
   return { toTurnId, analysed: turns.length, conversations, patternsNew, patternsUpdated, suggestionsNew, autoApproved, summary: summary as Prisma.InputJsonValue };
+}
+
+// ---------- learning straight away ----------
+
+/** On by default: a question Gemini understood is saved at once as a phrase, so the same wording needs no AI next time. */
+export const INSTANT_KEY = "aiInstantLearn";
+
+/**
+ * Called after Gemini understood a typed or spoken question and the app answered it. If the wording
+ * can be generalised safely and passes every check, it goes into the registry at once (source
+ * "auto"), so the next time the same wording (with any item, party …) is answered without Gemini.
+ * Only questions (read operations) are learned this way; entries wait for the owner's review.
+ */
+export async function learnFromAnswer(text: string, op: string, args: Record<string, unknown>, user: CurrentUser): Promise<number | null> {
+  if (!text || !learnable(op) || OPS[op].kind !== "read") return null;
+  const tp = templatize(text, args);
+  if (!tp) return null;
+  const [setting, active] = await Promise.all([db.setting.findUnique({ where: { key: INSTANT_KEY } }), db.aiCommand.findFirst({ where: { pattern: tp.pattern, active: true } })]);
+  if (setting?.value === "0" || active) return null;
+  // the recent messages Gemini handled, to make sure the phrase catches nothing else
+  const recent = await db.aiTurn.findMany({ where: { route: "ai", heard: { not: null } }, orderBy: { id: "desc" }, take: 300, select: { heard: true, tools: true } });
+  const others = recent.map((r) => ({ text: r.heard!, op: argsOf(r.tools)?.op ?? "" })).filter((o) => o.op);
+  const v = await validate(tp.pattern, op, tp.fixed, [{ text, args }], others);
+  if (!v.ok) return null;
+  const cmd = await db.$transaction(async (tx) => {
+    const prev = await tx.aiCommand.findFirst({ where: { pattern: tp.pattern }, orderBy: { version: "desc" } });
+    const sug = await tx.aiSuggestion.upsert({
+      where: { kind_pattern_op: { kind: "command", pattern: tp.pattern, op } },
+      create: { kind: "command", pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, examples: [text], count: 1, reason: "Understood by Gemini and answered; saved straight away.", benefit: "The same wording is now answered without AI.", validation: v, status: "auto", firstRunId: 0, lastRunId: 0, decidedById: user.id, decidedAt: new Date() },
+      update: { status: "auto", validation: v, decidedById: user.id, decidedAt: new Date() },
+    });
+    const c = await tx.aiCommand.create({ data: { pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, version: (prev?.version ?? 0) + 1, source: "auto", suggestionId: sug.id, createdById: user.id } });
+    await tx.aiSuggestion.update({ where: { id: sug.id }, data: { commandId: c.id } });
+    await audit(tx, user, "ai-command", c.id, "create", `Shop Agent learned a phrase: "${tp.pattern}" → ${op} (v${c.version})`, undefined, { pattern: c.pattern, op, params: tp.fixed, example: text });
+    return c;
+  });
+  registryChanged();
+  return cmd.id;
 }
 
 // ---------- decisions and the registry ----------

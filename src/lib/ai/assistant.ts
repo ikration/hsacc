@@ -29,6 +29,7 @@ import { clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
 import { matchCommand } from "./registry";
+import { learnFromAnswer } from "./learning";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -321,6 +322,14 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           outcomes.push("failed");
           if (isEntry(c.op)) nextState = { op: c.op, params: c.params, question: msg };
         } else throw e;
+      }
+    }
+    // a question Gemini understood is learned at once, so the same wording needs no AI next time
+    if (result.route === "ai" && calls.length === 1 && outcomes.includes("answered") && !outcomes.includes("not_understood")) {
+      try {
+        await learnFromAnswer(input.text ?? result.heard, calls[0].op, calls[0].params, user);
+      } catch (e) {
+        console.error("ai learn", e);
       }
     }
     result.reply = replies.filter(Boolean).join("\n\n") || HELP[lang];

@@ -1,9 +1,12 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { learningStatus, learningStats, LEARN_DAYS, LEARN_AUTO_KEY, LOG_DAYS_KEY, LOG_DAYS_DEFAULT } from "@/lib/ai/learning";
+import { learningStatus, learningStats, LEARN_DAYS, LEARN_AUTO_KEY, LOG_DAYS_KEY, LOG_DAYS_DEFAULT, INSTANT_KEY } from "@/lib/ai/learning";
 import { PageHead, Card, Stat, Stats, Table, th, thR, Tag, Empty, Notice } from "@/components/ui";
 import { RunLearningForm, DecideForms, CommandToggle, LearningSettingsForm } from "@/components/ai-learning-forms";
+
+// the learning run is a server action of this page: give it time to finish
+export const maxDuration = 60;
 
 const int = (n: number) => new Intl.NumberFormat("en-IN").format(n);
 const usd = (n: number) => "$" + (n > 0 && n < 0.01 ? n.toFixed(5) : n.toFixed(n < 1 ? 4 : 2));
@@ -33,8 +36,14 @@ export default async function AiLearningPage() {
     db.aiSuggestion.count({ where: { status: { in: ["approved", "auto", "rejected"] } } }),
     db.aiCommand.findMany({ orderBy: [{ pattern: "asc" }, { version: "desc" }], take: 100 }),
     db.aiLearnRun.findMany({ orderBy: { id: "desc" }, take: 6 }),
-    db.setting.findMany({ where: { key: { in: [LEARN_AUTO_KEY, LOG_DAYS_KEY] } } }),
+    db.setting.findMany({ where: { key: { in: [LEARN_AUTO_KEY, LOG_DAYS_KEY, INSTANT_KEY] } } }),
   ]);
+  // the latest conversations, from the phone app and the portal alike (one log for both)
+  const lastConvs = await db.aiTurn.groupBy({ by: ["conversationId"], _max: { at: true }, _count: true, orderBy: { _max: { at: "desc" } }, take: 25 });
+  const convTurns = lastConvs.length
+    ? await db.aiTurn.findMany({ where: { conversationId: { in: lastConvs.map((c) => c.conversationId) } }, orderBy: { id: "asc" }, select: { id: true, conversationId: true, userId: true, input: true, heard: true, reply: true, route: true, intent: true, outcome: true, at: true } })
+    : [];
+  const people = new Map((await db.user.findMany({ where: { id: { in: [...new Set(convTurns.map((t) => t.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const setting = (k: string) => settings.find((x) => x.key === k)?.value;
   const last = st.lastSuccess;
   const sum = (last?.summary ?? {}) as Summary;
@@ -200,6 +209,47 @@ export default async function AiLearningPage() {
           )}
         </Card>
 
+        <Card>
+          <h3 className="mb-1 text-[14px] font-semibold">Conversations</h3>
+          <p className="mb-2 text-[12.5px] text-mute">Every Shop Agent conversation, from the phone app and the portal, newest first. Open one to read it in order.</p>
+          {!lastConvs.length ? (
+            <Empty>No conversations yet.</Empty>
+          ) : (
+            <div className="divide-y divide-line">
+              {lastConvs.map((cv) => {
+                const ts = convTurns.filter((t) => t.conversationId === cv.conversationId);
+                const first = ts[0];
+                const ai = ts.filter((t) => t.route === "ai").length;
+                return (
+                  <details key={cv.conversationId} className="py-2">
+                    <summary className="cursor-pointer text-[13.5px]">
+                      <b>{when(cv._max.at)}</b> · {people.get(first?.userId ?? 0) ?? "—"} · {cv._count} message{cv._count === 1 ? "" : "s"} · {ai ? `${ai} needed Gemini` : "no Gemini"}
+                      <span className="text-mute"> · &ldquo;{(first?.heard ?? "").slice(0, 60) || (first?.input === "voice" ? "voice note" : "—")}&rdquo;</span>
+                    </summary>
+                    <div className="mt-2 space-y-2 pl-2 text-[13px]">
+                      {ts.map((t) => (
+                        <div key={t.id}>
+                          <div>
+                            <span className="font-semibold">{t.input === "voice" ? "🎤 " : ""}You:</span> {t.heard ?? "—"}
+                          </div>
+                          <div className="whitespace-pre-line text-ink/80">
+                            <span className="font-semibold">Agent:</span> {t.reply ?? "—"}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap gap-1 text-[11.5px]">
+                            <Tag tone={t.route === "ai" ? "navy" : t.route === "limit" ? "mute" : "good"}>{t.route === "ai" ? "Gemini" : t.route === "learned" ? "Learned phrase" : t.route === "limit" ? "Limit" : t.route ? "No AI" : "—"}</Tag>
+                            {t.intent && <Tag tone="mute">{t.intent}</Tag>}
+                            {t.outcome && <Tag tone={t.outcome === "not_understood" || t.outcome === "failed" || t.outcome === "error" ? "bad" : "mute"}>{t.outcome.replace("_", " ")}</Tag>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <h3 className="mb-2 text-[14px] font-semibold">Runs</h3>
@@ -220,7 +270,7 @@ export default async function AiLearningPage() {
           </Card>
           <Card>
             <h3 className="mb-2 text-[14px] font-semibold">Settings</h3>
-            <LearningSettingsForm auto={setting(LEARN_AUTO_KEY) === "1"} days={Number(setting(LOG_DAYS_KEY) ?? LOG_DAYS_DEFAULT)} gap={st.gap} />
+            <LearningSettingsForm auto={setting(LEARN_AUTO_KEY) === "1"} days={Number(setting(LOG_DAYS_KEY) ?? LOG_DAYS_DEFAULT)} gap={st.gap} instant={setting(INSTANT_KEY) !== "0"} />
             <p className="mt-2 text-[12.5px] text-mute">Only the transcript text is kept (never the voice recording), and text that looks like a password or key is removed before saving. Older transcripts are blanked at the next run; counts stay.</p>
           </Card>
         </div>

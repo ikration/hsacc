@@ -46,12 +46,16 @@ export function CommandToggle({ id, active }: { id: number; active: boolean }) {
   );
 }
 
-export function LearningSettingsForm({ auto, days, gap }: { auto: boolean; days: number; gap: number }) {
+export function LearningSettingsForm({ auto, days, gap, instant }: { auto: boolean; days: number; gap: number; instant: boolean }) {
   return (
     <ActionForm action={saveLearningSettings} className="flex flex-wrap items-end gap-3">
       <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" name="instant" defaultChecked={instant} className="h-5 w-5" />
+        Learn questions straight away: when Gemini understands a question, answer the same wording without AI next time
+      </label>
+      <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" name="auto" defaultChecked={auto} className="h-5 w-5" />
-        Approve question phrases automatically when they pass every check and were asked 3+ times
+        At each analysis, also approve question phrases that pass every check and were asked 3+ times
       </label>
       <Field label="Days between runs (0 = no wait)">
         <input name="gap" inputMode="numeric" defaultValue={gap} className={`${inputCls} w-28`} />
