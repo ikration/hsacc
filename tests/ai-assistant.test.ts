@@ -39,6 +39,7 @@ import { resetDb } from "./reset";
 import * as Assistant from "@/app/api/mobile/assistant/route";
 import * as Confirm from "@/app/api/mobile/assistant/confirm/route";
 import * as Discard from "@/app/api/mobile/assistant/discard/route";
+import * as History from "@/app/api/mobile/assistant/history/route";
 
 const base = "https://hsacc.test/api/mobile";
 const post = (path: string, body: unknown) => new Request(base + path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", origin: "https://localhost" } });
@@ -469,6 +470,7 @@ describe("Shop Agent", () => {
     script([fc("get_stock", { item: "fitler mdeium" })]);
     const b = await turn("fitler mdeium kitna pada hai bata");
     expect(b.body.reply).toMatch(/Did you mean:\n1\. Filter Sada Medium/);
+    expect(b.body.choices).toContain("Filter Sada Medium"); // shown as buttons to tap
     script();
     expect((await turn("1")).body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
     expect(await db.aiAlias.count({ where: { kind: "item", said: "fitlermdeium" } })).toBe(1);
@@ -476,6 +478,24 @@ describe("Shop Agent", () => {
     expect(c.body.route).toBe("rule");
     expect(c.body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
     expect(seen.length).toBe(0);
+  });
+
+  it("keeps every chat: the list of past chats and each chat in order, with its entries and open question", async () => {
+    const get = (q = "") => call(History.GET as never, new Request(base + "/assistant/history" + q, { headers: { origin: "https://localhost" } }));
+    const list = await get();
+    expect(list.status).toBe(200);
+    expect(list.body.chats.length).toBeGreaterThan(0);
+    const latest = list.body.chats[0];
+    expect(latest).toMatchObject({ id: expect.any(String), title: expect.any(String), messages: expect.any(Number) });
+    const chat = await get(`?id=${latest.id}`);
+    expect(chat.body.messages.length).toBe(latest.messages * 2);
+    expect(chat.body.messages[0].role).toBe("user");
+    expect(chat.body.messages[1].role).toBe("assistant");
+    // a chat that prepared an entry shows its card with the entry's state now
+    const withDraft = await db.aiTurn.findFirstOrThrow({ where: { outcome: "prepared", draftId: { not: null } } });
+    const d = await get(`?id=${withDraft.conversationId}`);
+    expect(d.body.messages.some((m: { draft?: { id: number; state: string } }) => m.draft?.id === withDraft.draftId)).toBe(true);
+    expect((await get("?id=bad id!")).status).toBe(400);
   });
 });
 

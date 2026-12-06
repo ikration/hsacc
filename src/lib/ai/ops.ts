@@ -206,7 +206,7 @@ async function named(model: "productGroup" | "expenseCategory", p: P, key: strin
   const said = str(p[key]);
   if (!said) {
     if (model === "productGroup" && rows.length === 1) return rows[0];
-    throw new NeedMore(say(lang, `Which ${what.en}? ` + rows.slice(0, 6).map((r) => r.name).join(", "), `Kaun sa ${what.hi}? ` + rows.slice(0, 6).map((r) => r.name).join(", ")), { missing: [key] });
+    throw new NeedMore(say(lang, `Which ${what.en}? ` + rows.slice(0, 6).map((r) => r.name).join(", "), `Kaun sa ${what.hi}? ` + rows.slice(0, 6).map((r) => r.name).join(", ")), { choose: { field: key, options: rows.slice(0, 6).map((r) => ({ id: r.id, name: r.name })) } });
   }
   return pickOne(rows, said, key, what, lang);
 }
