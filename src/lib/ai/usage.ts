@@ -22,7 +22,7 @@ export async function usageSummary(days: number) {
   ]);
   const users = new Map((await db.user.findMany({ where: { id: { in: [...new Set(recent.map((r) => r.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const messages = agg._count;
-  const noAi = byRoute.filter((r) => r.route === "rule" || r.route === "followup").reduce((t, r) => t + r._count, 0);
+  const noAi = byRoute.filter((r) => r.route === "rule" || r.route === "followup" || r.route === "learned").reduce((t, r) => t + r._count, 0);
   return {
     days,
     model: aiConfig().model,

@@ -9,6 +9,7 @@ import { PageHead, Card, Stat, Stats, Table, th, thR, Tag, Empty } from "@/compo
 const ROUTE: Record<string, { label: string; tone: "good" | "navy" | "mute" }> = {
   rule: { label: "Fixed pattern (no AI)", tone: "good" },
   followup: { label: "Follow-up answer (no AI)", tone: "good" },
+  learned: { label: "Learned phrase (no AI)", tone: "good" },
   ai: { label: "Gemini (1 call)", tone: "navy" },
   limit: { label: "Stopped by the daily limit", tone: "mute" },
   old: { label: "Before this log", tone: "mute" },
