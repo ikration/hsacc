@@ -26,7 +26,24 @@ export const clean = (t: string) =>
 
 // an entry being described (money or goods changing hands), which the rules never handle
 const ENTRY = /\b(diye|diya|de diye|de diya|dedo|de do|liye|liya|le liye|add|create|record|entry|banao|bana do|jama|mil gaya|mila|mile|received from|paid to|bech diye|becha hai|kharida hai|sold to|bought from|return|wapas|cancel karo|delete)\b/;
-const ASK = /\b(kitna|kitni|kitne|how much|how many|what|show|tell|check|batao|bata|bataiye|dikhao|dikha|list|total|report|summary|kya|status|balance|hisaab|hisab|kaisa)\b/;
+const ASK = /\b(kitna|kitni|kitne|how much|how many|what|show|tell|check|batao|bata|bataiye|dikhao|dikha|list|total|report|summary|kya|status|balance|hisaab|hisab|kaisa|kaun|kaunsa|konsa|kon|which|who)\b/;
+
+// Every word the shop-wide rules below understand. A shop-wide rule ("sale kitni", "kharcha", "udhaar")
+// only answers when the message has no other words: "Rahul ko kitni sale hui" or "chai ka kharcha" carry
+// a name the shop-wide total would ignore, so they go to the party / item rules or to Gemini instead.
+const KNOWN = new Set(
+  (
+    "kitna kitni kitne how much many what whats is are was were the a an hai hain hua hui huye hue huwa tha thi the batao bata bataiye bataye btao dikhao dikha dikhaye dikhaiye do de dena show tell me check give list total kya kaun kaunsa konsa kon sa which who whose " +
+    "aaj today today's kal yesterday parso is this us mahine mahina month monthly week weekly hafte hafta last pichhle pichle pichhla pichla previous din saat 7 abhi ab tak till now so far current " +
+    "please bhai ji zara jara sir yaar poora pura puri poori sab saara sara sare saare all overall dukaan dukan shop ka ki ke ko se ne mein me main in of for on my mera meri mere hamara hamari apna apni kul aur and or " +
+    "report hisaab hisab summary profit munafa munaafa fayda faayda margin collection collected vasooli wasooli vasuli expense expenses kharcha kharche kharch " +
+    "receivable receivables udhaar udhar baaki baki outstanding pending payment payments dues owes owe lena lene leni dene payable payables supplier suppliers customer customers grahak party parties " +
+    "cash nakad galla bank upi balance hand bacha bache available accounts account top best sabse zyada jyada most receipts receipt jama received mila mile aaya aaye paisa paise rupaye " +
+    "sale sales bikri becha bechi beche sold sell selling bika bike biki purchase purchases kharid khareed kharidi kharida bought stock value maal inventory worth low kam khatam out reorder item items " +
+    "raha rahe rahi ho gaya gaye gayi wala wale wali kitno diya diye bheja bheje liya liye"
+  ).split(" "),
+);
+const covered = (s: string) => !!s && s.split(" ").every((w) => KNOWN.has(w));
 
 function periodIn(t: string): string | undefined {
   if (/\b(yesterday|kal)\b/.test(t)) return "yesterday";
@@ -54,10 +71,17 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
   // simple typed entries ("Rahul ko 2 Commander bag 850 cash diye"): prepared for Confirm, like any entry
   const en = await entryRoute(t);
   if (en) return { ...en, lang };
-  if (ENTRY.test(t) || t.split(" ").length > 9) return null;
   const period = periodIn(t);
   const p = period ? { period } : {};
   const question = ASK.test(t);
+
+  // "<party> ko kitni sale hui", "Zubair ne kitna diya", "Rahul se kitna lena hai": one party's figures
+  if ((question || t.split(" ").length <= 5) && !/\d/.test(t)) {
+    const named = await namedQuestion(t, p);
+    if (named) return { ...named, lang };
+  }
+
+  if (ENTRY.test(t) || t.split(" ").length > 9) return null;
   if (!question && t.split(" ").length > 4) return null;
 
   // an entry number: "S-0012", "show P-3"
@@ -73,20 +97,11 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
     return null; // Gemini reads the name; the resolver then says if no such party exists
   }
 
-  if (/\b(stock value|stock ki value|maal ki value|inventory value|stock worth)\b/.test(t)) return { op: "get_stock_value", params: {}, lang };
-  if (/\b(low stock|stock kam|kam stock|khatam|out of stock|reorder)\b/.test(t)) return { op: "get_stock", params: { low_only: true }, lang };
-  if (/\b(report|hisaab|hisab|summary)\b/.test(t) && !/\b(sale|sales|purchase|profit)\b/.test(t)) return { op: "get_report", params: p, lang };
-  if (/\b(profit|munafa|munaafa|fayda|faayda|margin)\b/.test(t)) return { op: "get_profit", params: p, lang };
-  if (/\b(collection|collected|vasooli|wasooli|vasuli)\b/.test(t)) return { op: "get_collections", params: p, lang };
-  if (/\b(expense|expenses|kharcha|kharche|kharch)\b/.test(t)) return { op: "get_money", params: { ...p, type: "expenses" }, lang };
-  if (/\b(receivable|receivables|udhaar|udhar|baaki|baki|outstanding|pending payment|pending payments|dues|who owes|lena hai|lene hai)\b/.test(t) && !/\b(payable|dena)\b/.test(t)) return { op: "get_outstanding", params: { side: "receivable" }, lang };
-  if (/\b(payable|payables|dena hai|dene hai|supplier dues)\b/.test(t)) return { op: "get_outstanding", params: { side: "payable" }, lang };
-
-  // "cash kitna hai", "cash balance", "bank balance"
-  const balance = /\b(balance|kitna|kitne|hai|in hand|bacha|available)\b/.test(t) || t.split(" ").length <= 2;
-  if (/\b(cash|nakad|galla)\b/.test(t) && balance && !/\b(sale|sales|collection)\b/.test(t)) return { op: "get_cash_bank", params: { kind: "cash" }, lang };
-  if (/\b(bank|upi|account balance|accounts)\b/.test(t) && balance && !/\b(sale|sales)\b/.test(t)) return { op: "get_cash_bank", params: { kind: /\b(bank|upi)\b/.test(t) ? "bank" : "all" }, lang };
-
+  const shopWide = covered(t);
+  if (shopWide) {
+    const r = shopWideRule(t, p);
+    if (r) return { ...r, lang };
+  }
   // "<item> ka rate", "price of <item>": one item's details
   const pr = t.match(/^(?:what is the |check )?(?:price|rate) of (.+)$/) ?? t.match(/^(.+?) (?:ka|ki|ke) (?:rate|price|daam|dam|bhav|kimat|keemat)(?: kya hai| kitna hai| batao| hai)?$/);
   if (pr && (await itemNamed(pr[1]))) return { op: "get_item", params: { item: pr[1] }, lang };
@@ -103,16 +118,6 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
     if (!who) return { op: "get_sales_list", params: p, lang };
     if (await partyNamed(who)) return { op: "get_sales_list", params: { ...p, customer: who }, lang };
   }
-  if (/\b(top|best|sabse zyada)\b/.test(t) && /\b(customer|customers|grahak|party|parties)\b/.test(t)) return { op: "get_top_selling", params: { ...p, by: "party" }, lang };
-  if (/\b(payments|payment kitna|kitna payment|kitne payment|paid out|kitna diya|kitna diye)\b/.test(t) && !/\b(sale|sales|received|mila|mile)\b/.test(t)) return { op: "get_money", params: { ...p, type: "payments" }, lang };
-  if (/\b(receipts|kitna jama|kitni receipt|received kitna|kitna mila|kitne mile|kitna aaya|kitne aaye)\b/.test(t)) return { op: "get_money", params: { ...p, type: "receipts" }, lang };
-
-  if (/\b(sale|sales|bikri|becha|bechi|sold|sell|selling)\b/.test(t)) {
-    if (/\b(top|best|sabse zyada|most|zyada)\b/.test(t)) return { op: "get_top_selling", params: { ...p, by: "item" }, lang };
-    return { op: "get_sales_summary", params: p, lang };
-  }
-  if (/\b(purchase|purchases|kharid|khareed|kharidi|kharida|bought)\b/.test(t)) return { op: "get_purchases", params: p, lang };
-
   // "<party> ka balance", "balance of <party>", "<party>'s balance"
   const pb = t.match(/^(?:show |check )?(.+?)(?:'s| ka| ki| ke)? (?:balance|hisaab|hisab|khata)(?: kitna hai| batao| kya hai| hai)?$/) ?? t.match(/^(?:balance|hisaab|khata) (?:of )?(.+)$/);
   if (pb) {
@@ -124,10 +129,81 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
   const st = t.match(/^(?:check |show )?(.+?)(?: ka| ki| ke)? stock(?: kitna hai| kitne hai| kitna| batao| hai| left)?$/) ?? t.match(/^(?:check )?stock (?:of |for )?(.+)$/) ?? t.match(/^(?:how many )?(.+?) (?:kitne|kitna|kitni) (?:bache|bacha|bachi|hai|hain|left)(?: hai| hain)?$/) ?? t.match(/^how many (.+?) (?:are )?left$/);
   if (st) {
     const said = st[1].trim();
-    if (said && (await itemExists(said))) return { op: "get_stock", params: { item: said }, lang };
+    // not a name when it holds another question's words ("filter pe profit kitna hai")
+    const other = /\b(profit|munafa|sale|sales|bikri|kharcha|expense|udhaar|udhar|balance|hisaab|hisab|report|collection|purchase|payment|rate|price|paisa|cash|bank|upi)\b/.test(said);
+    if (said && ((await itemNamed(said)) || (!other && (await itemExists(said))))) return { op: "get_stock", params: { item: said }, lang };
   }
   // just an item's name ("filter sada med"): its details (stock, rates)
   if (t.split(" ").length <= 5 && !/\d/.test(t) && (await itemNamed(t))) return { op: "get_item", params: { item: t }, lang };
+  return null;
+}
+
+
+/** Shop-wide questions (totals for the whole shop), used only when every word is understood (KNOWN). */
+function shopWideRule(t: string, p: { period?: string }): { op: string; params: Record<string, unknown> } | null {
+  if (/\b(stock value|stock ki value|maal ki value|inventory value|stock worth)\b/.test(t)) return { op: "get_stock_value", params: {} };
+  if (/\b(low stock|stock kam|kam stock|maal kam|kam maal|khatam|out of stock|reorder)\b/.test(t)) return { op: "get_stock", params: { low_only: true } };
+  if (/\b(expense|expenses|kharcha|kharche|kharch)\b/.test(t)) return { op: "get_money", params: { ...p, type: "expenses" } };
+  if (/\b(report|hisaab|hisab|summary)\b/.test(t) && !/\b(sale|sales|purchase|purchases|profit|stock|maal|udhaar|udhar|collection)\b/.test(t)) return { op: "get_report", params: p };
+  if (/\b(profit|munafa|munaafa|fayda|faayda|margin)\b/.test(t)) return { op: "get_profit", params: p };
+  if (/\b(collection|collected|vasooli|wasooli|vasuli)\b/.test(t)) return { op: "get_collections", params: p };
+  if (/\b(expense|expenses|kharcha|kharche|kharch)\b/.test(t)) return { op: "get_money", params: { ...p, type: "expenses" } };
+  if (/\b(receivable|receivables|udhaar|udhar|baaki|baki|outstanding|pending payment|pending payments|dues|who owes|lena hai|lene hai)\b/.test(t) && !/\b(payable|dena)\b/.test(t)) return { op: "get_outstanding", params: { side: "receivable" } };
+  if (/\b(payable|payables|dena hai|dene hai|supplier dues)\b/.test(t)) return { op: "get_outstanding", params: { side: "payable" } };
+
+  // "cash kitna hai", "cash balance", "bank balance"
+  const balance = /\b(balance|kitna|kitne|hai|in hand|bacha|available)\b/.test(t) || t.split(" ").length <= 2;
+  const came = /\b(aaya|aaye|mila|mile|jama|received|receipts?|payments?|diya|diye)\b/.test(t);
+  if (/\b(cash|nakad|galla)\b/.test(t) && balance && !came && !/\b(sale|sales|collection|bikri)\b/.test(t)) return { op: "get_cash_bank", params: { kind: "cash" } };
+  if (/\b(bank|upi|account balance|accounts)\b/.test(t) && balance && !came && !/\b(sale|sales|bikri|collection)\b/.test(t)) return { op: "get_cash_bank", params: { kind: /\b(bank|upi)\b/.test(t) ? "bank" : "all" } };
+
+  if (/\b(top|best|sabse zyada)\b/.test(t) && /\b(customer|customers|grahak|party|parties)\b/.test(t)) return { op: "get_top_selling", params: { ...p, by: "party" } };
+  if (/\b(payments|payment kitna|kitna payment|kitne payment|paid out|kitna diya|kitna diye)\b/.test(t) && !/\b(sale|sales|received|mila|mile)\b/.test(t)) return { op: "get_money", params: { ...p, type: "payments" } };
+  if (/\b(receipts|kitna jama|kitni receipt|received kitna|kitna (?:paisa |paise |payment )?(?:mila|aaya|jama)|kitne (?:paise )?(?:mile|aaye))\b/.test(t) && !/\b(cash|upi|bank)\b/.test(t)) return { op: "get_money", params: { ...p, type: "receipts" } };
+
+  if (/\b(sale|sales|bikri|becha|bechi|beche|sold|sell|selling|bika|bike|biki)\b/.test(t)) {
+    if (/\b(top|best|sabse|most|zyada|jyada)\b/.test(t)) return { op: "get_top_selling", params: { ...p, by: "item" } };
+    return { op: "get_sales_summary", params: p };
+  }
+  if (/\b(purchase|purchases|kharid|khareed|kharidi|kharida|bought)\b/.test(t)) return { op: "get_purchases", params: p };
+
+  if (/^(?:sara |saara |pura |poora |total |kul )?(?:stock|maal)(?: kitna| kitna hai| batao| dikhao| list| hai| kitna bacha hai)?$/.test(t)) return { op: "get_stock", params: {} };
+  return null;
+}
+
+/**
+ * A question about one party or item: "<name> ko kitni sale hui", "<name> se kitna aaya", "<name> ko
+ * kitna dena hai", "<item> ki sale", "<item> kitne me becha". The words after the name must all be
+ * understood, and the name must be a real record; otherwise null (Gemini reads it).
+ */
+async function namedQuestion(t: string, p: { period?: string }): Promise<{ op: string; params: Record<string, unknown> } | null> {
+  // "<item> kitne me becha / bika": its rates
+  const rate = t.match(/^(.+?) (?:kitne|kitna|kis rate|kis bhav) (?:me|mein|main|pe|par) (?:becha|beche|bechi|bika|biki|bike|sold|liya|liye|kharida|aaya|aata|milta|bikta|jata)(?: hai| tha| hain)?$/);
+  if (rate && (await itemNamed(rate[1]))) return { op: "get_item", params: { item: rate[1] } };
+  const m = t.match(/^(?:(?:aaj|kal|is mahine|is hafte|pichhle mahine)\s+)?(.+?)(?: bhai| ji| saab| sahab| bhaiya)? (ko|se|ne|ka|ki|ke|pe|par) (.+)$/);
+  if (!m) return null;
+  const [, said, marker, rest] = m;
+  if (covered(said) || !covered(rest) || said.split(" ").length > 4) return null;
+  // "Rahul ko maal diya" without a question word is an entry being described, not a question
+  if (!ASK.test(t) && /\b(diya|diye|liya|liye|becha|beche|bechi|bheja|bheje|kharida|aaya|aaye|mila|mile)\b/.test(rest)) return null;
+  const sale = /\b(sale|sales|bikri|becha|bechi|beche|sold|bika|bike|biki|maal diya|maal diye)\b/.test(rest);
+  const purchase = /\b(purchase|purchases|kharid|khareed|kharidi|kharida|bought)\b/.test(rest) || (marker === "se" && /\bmaal\b/.test(rest) && /\b(liya|liye|aaya|aaye)\b/.test(rest));
+  const gotMoney = (marker === "ne" && /\b(diya|diye|bheja|bheje|payment)\b/.test(rest)) || (marker === "se" && /\b(aaya|aaye|mila|mile|jama|payment|collection|received)\b/.test(rest));
+  const paidMoney = marker === "ko" && /\b(diya|diye|bheja|bheje|payment)\b/.test(rest) && !/\bdena\b/.test(rest);
+  const account = /\b(balance|hisaab|hisab|khata|lena|leni|lene|dena|dene|baaki|baki|udhaar|udhar|outstanding)\b/.test(rest);
+  if (await partyNamed(said)) {
+    if (sale && !purchase) return { op: "get_sales_list", params: { ...p, customer: said } };
+    if (purchase) return { op: "get_purchases", params: { ...p, supplier: said } };
+    if (gotMoney) return { op: "get_money", params: { ...p, type: "receipts", party: said } };
+    if (paidMoney) return { op: "get_money", params: { ...p, type: "payments", party: said } };
+    if (account) return { op: "get_party_balance", params: { party: said } };
+    return null;
+  }
+  if (await itemNamed(said)) {
+    if (/\b(rate|price|daam|dam|bhav|kimat|keemat)\b/.test(rest)) return { op: "get_item", params: { item: said } };
+    if (sale) return { op: "get_stock_movement", params: { item: said, ...p } };
+    if (/\b(stock|bacha|bache|bachi|maal)\b/.test(rest)) return { op: "get_stock", params: { item: said } };
+  }
   return null;
 }
 

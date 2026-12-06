@@ -13,12 +13,18 @@ type DraftState = "open" | "saving" | "saved" | "failed" | "cancelled" | "replac
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: DraftState; reference?: string | null; message?: string };
 /** A voice note as sent: its length, a small waveform drawn from the loudness while recording, and the audio to play back (kept in memory only). */
 type VoiceNote = { seconds: number; bars: number[]; src: string };
-type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; error?: boolean; draft?: Draft };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; heardVoice?: boolean; error?: boolean; draft?: Draft; choices?: string[] };
+type ChatSummary = { id: string; title: string; at: string; messages: number };
+type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Omit<Draft, "state"> & { state: DraftState } }[]; choices: string[] };
 type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
-type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: Result | null; discarded: number | null };
+type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: Result | null; discarded: number | null; choices?: string[] };
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
 const SPEAK_KEY = "hs_ai_speak";
+// the chat that was open, so it is still there when Shop Agent is opened again
+const CONV_KEY = "hs_ai_conv";
+const langFor = (t: string) => (/[ऀ-ॿ]/.test(t) ? "hi-IN" : "en-IN");
+const whenText = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const STATE_TEXT: Record<DraftState, string> = { open: "Not saved yet", saving: "Saving…", saved: "Saved", failed: "Not saved", cancelled: "Discarded", replaced: "Replaced" };
 const stateOf = (r: Result): Partial<Draft> => ({ state: r.status === "SAVED" ? "saved" : r.status === "SAVING" ? "saving" : r.status === "CANCELLED" ? "cancelled" : "failed", reference: r.reference, message: r.message });
 
@@ -35,7 +41,10 @@ async function say(text: string, lang: string) {
 const hush = () => TextToSpeech.stop().catch(() => {});
 
 export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolean; onClose: () => void; onSaved: () => void }) {
-  const [conv, setConv] = useState(newId);
+  const [conv, setConv] = useState(() => localStorage.getItem(CONV_KEY) || newId());
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const loaded = useRef<string | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [hint, setHint] = useState("Type a message…");
@@ -67,6 +76,39 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs, busy, listening]);
+  useEffect(() => localStorage.setItem(CONV_KEY, conv), [conv]);
+
+  // the chat comes back from the server (every message is kept there), on this phone or any other
+  const loadChat = useCallback(async (id: string) => {
+    setLoading(true);
+    try {
+      const c = await api<SavedChat>(`/assistant/history?id=${encodeURIComponent(id)}`);
+      seq.current = 0;
+      const list: Msg[] = c.messages.map((m) => ({ id: ++seq.current, role: m.role, text: m.text, heardVoice: m.voice, draft: m.draft }));
+      const last = list[list.length - 1];
+      if (last?.role === "assistant" && c.choices.length) last.choices = c.choices;
+      setMsgs(list);
+      setConv(id);
+      loaded.current = id;
+    } catch {
+      // offline or not found: start empty, the next message still goes to this chat
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (open && loaded.current !== conv && !msgs.length) loadChat(conv);
+  }, [open, conv, msgs.length, loadChat]);
+  const showHistory = async () => {
+    hush();
+    setChats([]);
+    try {
+      setChats((await api<{ chats: ChatSummary[] }>("/assistant/history")).chats);
+    } catch (e) {
+      setChats(null);
+      add({ role: "assistant", text: (e as Error).message, error: true });
+    }
+  };
 
   const add = (m: Omit<Msg, "id">) => {
     const id = ++seq.current;
@@ -95,8 +137,10 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
         if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
-        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined }];
+        out = out.map((m) => (m.choices ? { ...m, choices: undefined } : m));
+        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined }];
       });
+      loaded.current = conv;
       setReady(true);
       if (r.saved?.status === "SAVED") onSaved();
       if (speak) say(r.speak || r.reply, r.language);
@@ -157,7 +201,9 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
     rec.current?.cancel();
     hush();
     setMsgs([]);
-    setConv(newId());
+    const id = newId();
+    loaded.current = id;
+    setConv(id);
   };
 
   if (!open) return null;
@@ -174,6 +220,9 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         <button type="button" className={"icon-btn" + (speak ? " on" : "")} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) hush(); }}>
           <SpeakerIcon off={!speak} />
         </button>
+        <button type="button" className="icon-btn" aria-label="Past chats" title="Past chats" disabled={busy} onClick={showHistory}>
+          <HistoryIcon />
+        </button>
         <button type="button" className="icon-btn ai-new" aria-label="New chat" title="New chat" disabled={!msgs.length || busy} onClick={restart}>
           <NewChatIcon />
         </button>
@@ -181,7 +230,26 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
 
       <div className="ai-body">
         {ready === false && <div className="ai-warn">The assistant is not set up yet. The owner needs to add GEMINI_API_KEY in the portal's hosting settings (Vercel → Settings → Environment Variables) and redeploy.</div>}
-        {msgs.length === 0 && (
+        {chats && (
+          <div className="ai-history">
+            <div className="ai-history-head">
+              <b>Past chats</b>
+              <button type="button" className="btn ghost" onClick={() => setChats(null)}>Close</button>
+            </div>
+            {!chats.length ? (
+              <p className="muted">No past chats yet.</p>
+            ) : (
+              chats.map((c) => (
+                <button key={c.id} type="button" className={"ai-history-row" + (c.id === conv ? " on" : "")} onClick={() => { setChats(null); setMsgs([]); loadChat(c.id); }}>
+                  <span>{c.title}</span>
+                  <small>{whenText(c.at)} · {c.messages} message{c.messages === 1 ? "" : "s"}</small>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+        {loading && <div className="ai-busy">Loading your chat…</div>}
+        {msgs.length === 0 && !loading && (
           <div className="ai-empty">
             <div className="ai-empty-mic"><span className="agent-orb big" aria-hidden><SparkIcon /></span></div>
             <b>Tap the mic and speak</b>
@@ -202,13 +270,26 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
                   {m.text ? <div className="ai-heard">{m.text}</div> : busy && msgs[msgs.length - 1]?.id === m.id && <div className="ai-heard wait">Listening to your voice note…</div>}
                 </div>
               ) : (
-                <div className="ai-bubble me">{m.text}</div>
+                <div className="ai-bubble-line me">
+                  <Listen text={m.text} />
+                  <div className="ai-bubble me">{m.heardVoice ? <><MicIcon size={14} /> </> : null}{m.text}</div>
+                </div>
               )}
             </div>
           ) : (
             <div key={m.id} className="ai-row">
-              <div className={"ai-bubble" + (m.error ? " err" : "")}>{m.text}</div>
+              <div className="ai-bubble-line">
+                <div className={"ai-bubble" + (m.error ? " err" : "")}>{m.text}</div>
+                {!m.error && <Listen text={m.text} />}
+              </div>
               {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
+              {m.choices && !busy && m.id === msgs[msgs.length - 1]?.id && (
+                <div className="ai-choices">
+                  {m.choices.map((c) => (
+                    <button key={c} type="button" onClick={() => send({ text: c })}>{c}</button>
+                  ))}
+                </div>
+              )}
             </div>
           ),
         )}
@@ -354,6 +435,28 @@ function VoicePlayer({ v }: { v: VoiceNote }) {
       </span>
       <span className="ai-dur num">{clock(playing || at ? at : v.seconds)}</span>
     </div>
+  );
+}
+
+/** The small speaker beside a message: reads that message out loud. */
+function Listen({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <button type="button" className="ai-listen" aria-label="Listen to this message" title="Listen" onClick={() => say(text.replace(/[*_#•]/g, " "), langFor(text))}>
+      <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden>
+        <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" />
+        <path d="M16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
+
+function HistoryIcon() {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" width={22} height={22} aria-hidden>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4h4" />
+      <path d="M12 7.5V12l3 2" />
+    </svg>
   );
 }
 

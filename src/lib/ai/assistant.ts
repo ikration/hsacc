@@ -87,7 +87,18 @@ export type TurnResult = {
   discarded: number | null;
   /** how the message was handled: fixed patterns, a follow-up answer, an approved learned phrase, one Gemini call, or stopped by the daily AI limit */
   route: "rule" | "followup" | "learned" | "ai" | "limit";
+  /** answers to the question just asked, shown as buttons (tapping one sends it as the next message) */
+  choices: string[];
 };
+
+/** The buttons for a question the agent asked: the names to pick from, or the ways of paying. */
+export function choicesFor(state: Pending | null | undefined): string[] {
+  if (!state) return [];
+  if (state.choose?.options.length) return state.choose.options.slice(0, 8).map((o) => o.name);
+  const want = state.missing?.length === 1 ? state.missing[0] : null;
+  if (want === "payment" || want === "account") return ["Cash", "UPI", "Bank"];
+  return [];
+}
 
 type Call = { op: string; params: Record<string, unknown>; command?: number };
 
@@ -195,7 +206,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   if (state?.draftId && state.draftId !== pending?.id) state = null;
 
   const usage: Usage & { calls: number; ms: number } = { calls: 0, prompt: 0, output: 0, thinking: 0, cached: 0, ms: 0 };
-  const result: TurnResult = { heard: input.text ?? "", reply: "", speak: "", language: "en-IN", draft: null, saved: null, discarded: null, route: "ai" };
+  const result: TurnResult = { heard: input.text ?? "", reply: "", speak: "", language: "en-IN", draft: null, saved: null, discarded: null, route: "ai", choices: [] };
   let lang: Lang = input.text ? langOf(input.text) : "en";
   let calls: Call[] = [];
   let nextState: Pending | null = null;
@@ -366,6 +377,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     result.language = /[ऀ-ॿ]/.test(result.reply) ? "hi-IN" : "en-IN";
     // a question in between keeps the entry on screen open for corrections
     if (!nextState && state?.draftId && pending?.id === state.draftId && !result.saved && !result.discarded) nextState = state;
+    if (!result.draft) result.choices = choicesFor(nextState);
     return result;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);

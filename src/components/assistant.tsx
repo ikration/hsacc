@@ -9,12 +9,25 @@ import { micError, micSupported, startRecording, type RecorderHandle } from "@/l
 
 type Preview = { title: string; fields: [string, string][]; lines?: { name: string; qty: string; rate: string; amount: string }[]; totals?: [string, string][]; notes?: string[] };
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: "open" | "saving" | "saved" | "failed" | "cancelled" | "replaced"; reference?: string | null; voucherId?: number | null; message?: string };
-type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft };
-type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string } | null; discarded: number | null };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft; choices?: string[] };
+type ChatSummary = { id: string; title: string; at: string; messages: number };
+type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Draft }[]; choices: string[] };
+type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string } | null; discarded: number | null; choices?: string[] };
 type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
 const SPEAK_KEY = "hs_ai_speak";
+// the chat that was open, so it is still there when Shop Agent is opened again (it is kept on the server)
+const CONV_KEY = "hs_ai_conv";
+const langFor = (t: string) => (/[ऀ-ॿ]/.test(t) ? "hi-IN" : "en-IN");
+const whenText = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+async function getJson<T>(path: string): Promise<T> {
+  const r = await fetch("/api/mobile/assistant" + path, { cache: "no-store" });
+  const data = await r.json().catch(() => ({ error: null }));
+  if (!r.ok) throw new Error(errorWords(data.error, r.status));
+  return data as T;
+}
 const LINK: Record<string, string> = { sale: "/sales/", dayend: "/sales/", purchase: "/purchases/", receipt: "/money/", payment: "/money/", expense: "/expenses/", transfer: "/accounts/transfer/", adjustment: "/stock/adjust/", "party-new": "/parties/", "party-update": "/parties/", item: "/stock/products/" };
 
 /**
@@ -80,7 +93,9 @@ export function SparkIcon({ size = 20 }: { size?: number }) {
 
 export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const [conv, setConv] = useState(newId);
+  const [conv, setConv] = useState("");
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [loading, setLoading] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -96,6 +111,9 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     setSpeak(localStorage.getItem(SPEAK_KEY) !== "0");
+    const last = localStorage.getItem(CONV_KEY);
+    if (last) loadChat(last);
+    else setConv(newId());
     fetch("/api/mobile/assistant").then((r) => r.json()).then((d) => setReady(!!d.ready)).catch(() => setReady(null));
     const k = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", k);
@@ -109,6 +127,38 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [msgs, busy, listening]);
+
+  useEffect(() => {
+    if (conv) localStorage.setItem(CONV_KEY, conv);
+  }, [conv]);
+
+  // a past chat comes back from the server, in order, with its entries and any open question
+  async function loadChat(id: string) {
+    setLoading(true);
+    setConv(id);
+    try {
+      const c = await getJson<SavedChat>(`/history?id=${encodeURIComponent(id)}`);
+      seq.current = 0;
+      const list: Msg[] = c.messages.map((m) => ({ id: ++seq.current, role: m.role, text: m.text, voice: m.voice, draft: m.draft }));
+      const lastMsg = list[list.length - 1];
+      if (lastMsg?.role === "assistant" && c.choices.length) lastMsg.choices = c.choices;
+      setMsgs(list);
+    } catch {
+      setMsgs([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+  const showHistory = async () => {
+    window.speechSynthesis?.cancel();
+    setChats([]);
+    try {
+      setChats((await getJson<{ chats: ChatSummary[] }>("/history")).chats);
+    } catch (e) {
+      setChats(null);
+      add({ role: "assistant", text: (e as Error).message, error: true });
+    }
+  };
 
   const close = () => {
     rec.current?.cancel();
@@ -137,7 +187,8 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
         if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
         if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
-        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined }];
+        out = out.map((m) => (m.choices ? { ...m, choices: undefined } : m));
+        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined }];
       });
       setReady(true);
       if (r.saved?.status === "SAVED") savedAny.current = true;
@@ -196,6 +247,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
     rec.current?.cancel();
     window.speechSynthesis?.cancel();
     setMsgs([]);
+    setChats(null);
     setConv(newId());
   };
 
@@ -216,6 +268,12 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) window.speechSynthesis?.cancel(); }} title={speak ? "Voice replies on" : "Voice replies off"} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} className={`flex size-9 items-center justify-center rounded-lg ${speak ? "text-navy" : "text-[#98a2b3]"} hover:bg-bg`}>
             <SpeakerIcon off={!speak} className="size-5" />
           </button>
+          <button type="button" onClick={showHistory} disabled={busy} title="Past chats" aria-label="Past chats" className="flex size-9 items-center justify-center rounded-lg text-navy hover:bg-bg disabled:text-[#c3cad5]">
+            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4h4" />
+              <path d="M12 7.5V12l3 2" />
+            </svg>
+          </button>
           <button type="button" onClick={restart} disabled={!msgs.length || busy} title="New chat" aria-label="New chat" className="flex size-9 items-center justify-center rounded-lg text-navy hover:bg-bg disabled:text-[#c3cad5] disabled:hover:bg-transparent">
             <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M20 12.5V18a2 2 0 0 1-2 2H8l-4 3v-5" />
@@ -230,7 +288,28 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
 
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {ready === false && <div className="rounded-xl bg-[#fff6e5] px-3 py-2.5 text-[13.5px] text-[#9a5b00]">The assistant is not set up yet: the owner needs to add GEMINI_API_KEY in the hosting settings (Vercel → Settings → Environment Variables) and redeploy.</div>}
-          {msgs.length === 0 && (
+          {chats && (
+            <div className="rounded-xl border border-line bg-white p-2">
+              <div className="flex items-center justify-between px-2 pb-1.5">
+                <span className="text-[14px] font-semibold">Past chats</span>
+                <button type="button" onClick={() => setChats(null)} className="rounded-md px-2 py-1 text-[13px] text-mute hover:bg-bg">Close</button>
+              </div>
+              {!chats.length ? (
+                <p className="px-2 pb-2 text-[13px] text-mute">No past chats yet.</p>
+              ) : (
+                <div className="max-h-[55dvh] divide-y divide-line overflow-y-auto">
+                  {chats.map((c) => (
+                    <button key={c.id} type="button" onClick={() => { setChats(null); loadChat(c.id); }} className={`block w-full rounded-lg px-2 py-2 text-left hover:bg-bg ${c.id === conv ? "bg-bg" : ""}`}>
+                      <span className="block truncate text-[14px]">{c.title}</span>
+                      <span className="block text-[12px] text-mute">{whenText(c.at)} · {c.messages} message{c.messages === 1 ? "" : "s"}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {loading && <div className="text-[13.5px] text-mute">Loading your chat…</div>}
+          {msgs.length === 0 && !loading && (
             <div className="pt-6 text-center">
               <div className="mb-4 flex justify-center isolate"><span className="agent-orb big" aria-hidden><SparkIcon size={32} /></span></div>
               <div className="text-[15px] font-semibold">Tap the mic and speak</div>
@@ -244,7 +323,8 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           )}
           {msgs.map((m) =>
             m.role === "user" ? (
-              <div key={m.id} className="flex justify-end">
+              <div key={m.id} className="flex items-end justify-end gap-1">
+                {m.text && <Listen text={m.text} />}
                 <div className="max-w-[85%] rounded-2xl rounded-br-md bg-navy px-3.5 py-2 text-[14.5px] text-white">
                   {m.voice && <MicIcon className="mr-1 inline size-3.5 align-[-2px] opacity-80" />}
                   {m.text || <span className="opacity-80">Voice message…</span>}
@@ -252,8 +332,18 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
               </div>
             ) : (
               <div key={m.id} className="space-y-2">
-                <div className={`max-w-[92%] whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2 text-[14.5px] ${m.error ? "bg-[#fef3f2] text-[#b42318]" : "bg-bg"}`}>{m.text}</div>
+                <div className="flex items-end gap-1">
+                  <div className={`max-w-[88%] whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2 text-[14.5px] ${m.error ? "bg-[#fef3f2] text-[#b42318]" : "bg-bg"}`}>{m.text}</div>
+                  {!m.error && <Listen text={m.text} />}
+                </div>
                 {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
+                {m.choices && !busy && m.id === msgs[msgs.length - 1]?.id && (
+                  <div className="flex flex-wrap gap-2">
+                    {m.choices.map((c) => (
+                      <button key={c} type="button" onClick={() => send({ text: c })} className="rounded-full border-[1.5px] border-navy bg-white px-3.5 py-1.5 text-[13.5px] font-semibold text-navy hover:bg-navy hover:text-white">{c}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             ),
           )}
@@ -350,6 +440,16 @@ function WaitWords() {
     return () => clearInterval(t);
   }, []);
   return WAIT_WORDS[i];
+}
+
+/** The small speaker beside a message: reads that message out loud. */
+function Listen({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <button type="button" onClick={() => speakOut(text.replace(/[*_#•]/g, " "), langFor(text))} title="Listen" aria-label="Listen to this message" className="flex size-7 shrink-0 items-center justify-center rounded-full text-mute hover:bg-bg hover:text-navy">
+      <SpeakerIcon className="size-4" />
+    </button>
+  );
 }
 
 const Dots = () => (

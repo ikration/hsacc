@@ -1125,3 +1125,19 @@ body.kb .fab { display: none; }
 .ai-heard.wait { font-style: italic; opacity: .75; }
 /* Sale details: change a sale saved as the wrong type (Retail / Wholesale) */
 .kv > b .type-change { display: block; margin-left: auto; padding: 4px 0 0; min-height: 0; font-size: 13.5px; font-weight: 650; }
+
+/* listen button beside each message, answer buttons, past chats */
+.ai-bubble-line { display: flex; align-items: flex-end; gap: 4px; max-width: 100%; }
+.ai-bubble-line.me { justify-content: flex-end; }
+.ai-bubble-line .ai-bubble { max-width: calc(88vw - 40px); }
+.ai-listen { flex: none; width: 30px; height: 30px; border: 0; border-radius: 99px; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.ai-listen:active { background: var(--soft); }
+.ai-choices { display: flex; flex-wrap: wrap; gap: 8px; max-width: 92%; }
+.ai-choices button { border: 1.5px solid var(--navy); color: var(--navy); background: #fff; border-radius: 99px; padding: 8px 14px; font-size: 14.5px; font-weight: 600; }
+.ai-choices button:active { background: var(--navy); color: #fff; }
+.ai-history { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+.ai-history-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 6px; }
+.ai-history-row { text-align: left; border: 0; background: transparent; padding: 10px 8px; border-radius: 10px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--line); }
+.ai-history-row span { font-size: 15px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-history-row small { color: var(--muted); font-size: 12.5px; }
+.ai-history-row.on { background: var(--soft); }
