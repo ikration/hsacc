@@ -257,7 +257,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
               </div>
             ),
           )}
-          {busy && <div className="flex items-center gap-2 text-[13.5px] text-mute"><Dots /> Understanding…</div>}
+          {busy && <div className="flex items-center gap-2 text-[13.5px] text-mute"><Dots /> <WaitWords /></div>}
           <div ref={end} />
         </div>
 
@@ -337,6 +337,19 @@ function DraftCard({ d, onConfirm, onEdit, onCancel }: { d: Draft; onConfirm: ()
       {d.sensitive && d.state === "open" && <div className="px-3 pb-2 text-[12px] text-mute">Sensitive change: only the Confirm button saves it.</div>}
     </div>
   );
+}
+
+// shown one after another while the answer is on its way
+const WAIT_WORDS = ["Understanding…", "Checking your books…", "Finding the records…", "Working it out…", "Almost ready…"];
+
+/** The waiting line: the words change every 1.5 s until the answer arrives. */
+function WaitWords() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % WAIT_WORDS.length), 1500);
+    return () => clearInterval(t);
+  }, []);
+  return WAIT_WORDS[i];
 }
 
 const Dots = () => (

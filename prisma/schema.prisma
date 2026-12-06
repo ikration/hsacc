@@ -566,3 +566,17 @@ model AiDraft {
   @@index([userId, createdAt])
   @@index([conversationId])
 }
+
+// Shop Agent: names the user has taught it. When the user picks a record from a "which one?" list,
+// the words they said are kept here, so the same words find that record directly next time.
+model AiAlias {
+  id       Int      @id @default(autoincrement())
+  kind     String   // "item" or "party"
+  said     String   // nameKey of the words said
+  targetId Int
+  uses     Int      @default(1)
+  userId   Int
+  at       DateTime @default(now())
+
+  @@unique([kind, said])
+}

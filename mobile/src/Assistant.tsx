@@ -214,7 +214,7 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         )}
         {busy && (
           <div className="ai-busy">
-            <span className="ai-dots"><i /><i /><i /></span> Understanding…
+            <span className="ai-dots"><i /><i /><i /></span> <WaitWords />
           </div>
         )}
         <div ref={end} />
@@ -423,4 +423,17 @@ export function SparkIcon() {
       <path d="M18 14.5c.25 1.9 1.1 2.75 3 3-1.9.25-2.75 1.1-3 3-.25-1.9-1.1-2.75-3-3 1.9-.25 2.75-1.1 3-3Z" fill="#fff" opacity=".85" />
     </svg>
   );
+}
+
+// shown one after another while the answer is on its way
+const WAIT_WORDS = ["Understanding…", "Checking your books…", "Finding the records…", "Working it out…", "Almost ready…"];
+
+/** The waiting line: the words change every 1.5 s until the answer arrives. */
+function WaitWords() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % WAIT_WORDS.length), 1500);
+    return () => clearInterval(t);
+  }, []);
+  return WAIT_WORDS[i];
 }

@@ -27,6 +27,7 @@ import { ToolError } from "./data";
 import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type Lang, type Pending } from "./ops";
 import { followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
+import { learnAlias } from "./alias";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -41,7 +42,7 @@ export const TOOLS = [actDeclaration()];
 export const SYSTEM = `You turn a shop owner's message (English, Hindi or Hinglish; typed or spoken) into ONE call of act for a shop accounts app. You never answer from your own knowledge: the app looks up every figure and writes the reply.
 Rules:
 - Call act once, with op = one operation below (twice only when the user clearly asks two different things).
-- Fill in only what the user said. Names exactly as spoken (the app finds the record). Numbers as digits. Never invent or work out prices, quantities, totals, balances, stock or payment.
+- Fill in only what the user said. Names exactly as spoken, in Roman (English) letters even for Hindi speech (the app finds the record). Numbers as digits. Never invent or work out prices, quantities, totals, balances, stock or payment.
 - Periods: use period (today, yesterday, this_week = last 7 days, this_month, last_month) when it fits, otherwise from / to as YYYY-MM-DD from the date given.
 - Payment: cash / nakad → cash; UPI, GPay, PhonePe, Paytm, online → upi; bank, NEFT, cheque → bank; udhaar, credit, baad mein → credit; part paid now → partial with paid_amount.
 - "Rahul ko 2 bag diye" / "Rahul ne 2 bag liye" = create_sale. "ABC se maal aaya / kharida" = create_purchase. "Rahul ne 5000 diye" = record_receipt. "ABC ko 5000 diye" = record_payment. A question ("Rahul ne kitna liya?", "how much did we sell") is a get_ operation.
@@ -135,6 +136,18 @@ const speakable = (reply: string) =>
     .replace(/\s+/g, " ")
     .slice(0, 400);
 
+/** A pick from a "which one?" list teaches the agent what those words mean (alias.ts). */
+async function learnPick(state: Pending, done: Record<string, unknown>, userId: number) {
+  const field = state.choose!.field;
+  const line = field.match(/^item:(\d+)$/);
+  const kind = line || field === "item" ? "item" : ["customer", "supplier", "party", "query"].includes(field) ? "party" : null;
+  if (!kind) return;
+  const said = line ? ((state.params.items as Record<string, unknown>[] | undefined)?.[Number(line[1])]?.item as string | undefined) : (state.params[field] as string | undefined);
+  const id = Number(line ? (done.items as Record<string, unknown>[] | undefined)?.[Number(line[1])]?.item_id : done[field + "_id"]);
+  const name = state.choose!.options.find((o) => o.id === id)?.name;
+  if (typeof said === "string" && name && Number.isInteger(id)) await learnAlias(kind, said, id, name, userId);
+}
+
 /** The answer once today's AI requests are used up: what still works, and where the owner changes it. */
 function limitReply(lang: Lang, limit: number) {
   return lang === "hi"
@@ -176,6 +189,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         if (done) {
           calls = [{ op: state.op, params: done }];
           result.route = "followup";
+          if (state.choose) await learnPick(state, done, user.id);
         }
       }
       if (!calls.length) {

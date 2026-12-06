@@ -454,6 +454,29 @@ describe("Shop Agent", () => {
     expect((await turn("ek kaam tha woh samjhao zara")).body.route).toBe("ai");
     expect(await db.auditLog.count({ where: { summary: { contains: "Shop Agent" } } })).toBeGreaterThanOrEqual(3);
   });
+  it("finds items by approximate names, offers the nearest when unsure, and learns from the pick", async () => {
+    await freshMinutes();
+    await db.setting.upsert({ where: { key: "aiDailyLimit" }, create: { key: "aiDailyLimit", value: "1000" }, update: { value: "1000" } });
+    await db.product.create({ data: { name: "Filter Sada Medium", groupId } });
+    script(); // all without Gemini
+    const a = await turn("filter sada med");
+    expect(a.body.route).toBe("rule");
+    expect(a.body.reply).toMatch(/^Filter Sada Medium/);
+    expect((await turn("saada medium stock")).body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
+
+    // too far to be sure: the nearest names, then the pick is remembered
+    expect((await turn("fltr sda mdm stock")).body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
+    script([fc("get_stock", { item: "fitler mdeium" })]);
+    const b = await turn("fitler mdeium kitna pada hai bata");
+    expect(b.body.reply).toMatch(/Did you mean:\n1\. Filter Sada Medium/);
+    script();
+    expect((await turn("1")).body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
+    expect(await db.aiAlias.count({ where: { kind: "item", said: "fitlermdeium" } })).toBe(1);
+    const c = await turn("fitler mdeium stock");
+    expect(c.body.route).toBe("rule");
+    expect(c.body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
+    expect(seen.length).toBe(0);
+  });
 });
 
 /** Earlier messages move back 10 minutes: past the per-minute rate limit and any unfinished request (still today). */
