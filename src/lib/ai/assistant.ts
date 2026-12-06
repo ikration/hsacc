@@ -31,6 +31,8 @@ import { learnAlias } from "./alias";
 import { matchCommand } from "./registry";
 import { learnFromAnswer, markBad } from "./learning";
 import { canTeach, reaction } from "./quality";
+import { activeQueries, matchQuery } from "./query-registry";
+import { knowledgeLines, noteInstruction, maybeLearnInBackground } from "./learning-centre";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -86,7 +88,7 @@ export type TurnResult = {
   /** the entry discarded in this turn */
   discarded: number | null;
   /** how the message was handled: fixed patterns, a follow-up answer, an approved learned phrase, one Gemini call, or stopped by the daily AI limit */
-  route: "rule" | "followup" | "learned" | "ai" | "limit";
+  route: "rule" | "followup" | "learned" | "query" | "ai" | "limit";
   /** answers to the question just asked, shown as buttons (tapping one sends it as the next message) */
   choices: string[];
 };
@@ -254,6 +256,14 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           result.route = "learned";
         }
       }
+      // 2c: a query the owner approved in the AI Learning Centre: no Gemini call
+      if (!calls.length && !pending) {
+        const q = await matchQuery(input.text);
+        if (q) {
+          calls = [{ op: "approved_report", params: { key: q.query.key, ...Object.fromEntries(Object.entries(q.values).filter(([, v]) => v)) } }];
+          result.route = "query";
+        }
+      }
     }
 
     // the daily AI limit: only messages that need Gemini count, and only they are stopped
@@ -271,7 +281,12 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     // 3: one Gemini call to pick the operation and fill in what was said
     if (!calls.length) {
       result.route = "ai";
-      const parts: Part[] = [{ text: context(user, state, pending) }];
+      const [queries, knowledge] = await Promise.all([activeQueries(), knowledgeLines()]);
+      const extra = [
+        queries.length ? "Saved queries (answer with op approved_report and its key when one fits the question):\n" + queries.slice(0, 30).map((q) => `${q.key}: ${q.title}${q.spec.params?.length ? ` (needs ${q.spec.params.join(", ")})` : ""}`).join("\n") : "",
+        knowledge.length ? "How this shop works (from the owner):\n" + knowledge.join("\n") : "",
+      ].filter(Boolean);
+      const parts: Part[] = [{ text: [context(user, state, pending), ...extra].join("\n") }];
       if (input.audio) parts.push({ inlineData: { mimeType: input.audio.mimeType, data: input.audio.data } }, { text: "Message: (the voice message above)" });
       if (input.text) parts.push({ text: `Message: ${input.text}` });
       const contents: Content[] = [{ role: "user", parts }];
@@ -384,7 +399,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     throw e;
   } finally {
     const cost = costUsd(usage);
-    await db.aiTurn
+    const logged = await db.aiTurn
       .create({
         data: {
           userId: user.id,
@@ -412,6 +427,18 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           draftId,
         },
       })
-      .catch((e) => console.error("ai log", e));
+      .catch((e) => {
+        console.error("ai log", e);
+        return null;
+      });
+    // an instruction about how the shop works ("always show wholesale separately") is kept as
+    // proposed knowledge for the owner to approve; the learning centre's background work is started
+    // after the answer when it is due (it never delays the reply)
+    try {
+      if (logged && input.text) await noteInstruction(input.text, logged.id, user);
+      maybeLearnInBackground();
+    } catch (e) {
+      console.error("ai centre", e);
+    }
   }
 }

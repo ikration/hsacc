@@ -46,7 +46,7 @@ const OWNER: NavItem[] = [
   { href: "/settings/import", label: "Import", icon: "import", match: ["/settings/import"] },
   { href: "/history", label: "History", icon: "history", match: ["/history"] },
   { href: "/settings/ai-usage", label: "Shop Agent usage", icon: "reports", match: ["/settings/ai-usage"] },
-    { href: "/settings/ai-learning", label: "Shop Agent Learning", icon: "reports", match: ["/settings/ai-learning"] },
+    { href: "/ai-learning-centre", label: "AI Learning Centre", icon: "reports", match: ["/ai-learning-centre", "/settings/ai-learning"] },
 ];
 
 // Phone bottom bar: only the everyday screens; everything else is under More
