@@ -55,7 +55,7 @@ export function parseWith(pattern: string, text: string): Record<string, unknown
   return out;
 }
 
-type Active = { id: number; pattern: string; op: string; params: Record<string, unknown> };
+type Active = { id: number; pattern: string; op: string; params: Record<string, unknown>; source: string };
 let cache: { at: number; rows: Active[] } | null = null;
 /** Forget the cached registry (after an approval, rollback or switch-off). */
 export const registryChanged = () => {
@@ -63,7 +63,7 @@ export const registryChanged = () => {
 };
 async function activeCommands(): Promise<Active[]> {
   if (cache && Date.now() - cache.at < 60000) return cache.rows;
-  const rows = await db.aiCommand.findMany({ where: { active: true }, select: { id: true, pattern: true, op: true, params: true }, orderBy: { id: "asc" } });
+  const rows = await db.aiCommand.findMany({ where: { active: true }, select: { id: true, pattern: true, op: true, params: true, source: true }, orderBy: { id: "asc" } });
   cache = { at: Date.now(), rows: rows.map((r) => ({ ...r, params: (r.params ?? {}) as Record<string, unknown> })) };
   return cache.rows;
 }
@@ -88,10 +88,10 @@ async function namesExist(values: Record<string, unknown>) {
 }
 
 /** An approved phrase that fits this message: the operation and its values, or null. */
-export async function matchCommand(cleanText: string): Promise<{ commandId: number; op: string; params: Record<string, unknown> } | null> {
+export async function matchCommand(cleanText: string, skip?: number | null, onlyCorrections = false): Promise<{ commandId: number; op: string; params: Record<string, unknown> } | null> {
   if (!cleanText) return null;
   for (const c of await activeCommands()) {
-    if (!learnable(c.op)) continue;
+    if (!learnable(c.op) || c.id === skip || (onlyCorrections && c.source !== "corrected")) continue;
     const vals = parseWith(c.pattern, cleanText);
     if (!vals) continue;
     if (!(await namesExist(vals))) continue;

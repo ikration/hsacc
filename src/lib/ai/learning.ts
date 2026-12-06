@@ -14,6 +14,7 @@ import { nameKey } from "../quick-add";
 import { OPS } from "./ops";
 import { clean, route } from "./router";
 import { NAME_SLOTS, compile, learnable, parseWith, registryChanged } from "./registry";
+import { canTeach, judge, reaction } from "./quality";
 
 /** The comparison window on the page (days). */
 export const LEARN_DAYS = 15;
@@ -104,7 +105,7 @@ const fmt = (d: Date) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", d
 
 // ---------- patterns ----------
 
-type Turn = { id: number; conversationId: string; route: string | null; intent: string | null; heard: string | null; tools: unknown; outcome: string | null; corrected: boolean; draftId: number | null; at: Date };
+type Turn = { id: number; conversationId: string; route: string | null; intent: string | null; heard: string | null; reply: string | null; tools: unknown; outcome: string | null; corrected: boolean; draftId: number | null; at: Date };
 
 /**
  * A message as a reusable phrase: the names and amounts the operation used become placeholders, and
@@ -144,6 +145,22 @@ const argsOf = (tools: unknown): { op: string; args: Record<string, unknown> } |
 };
 
 type Check = { name: string; ok: boolean; detail: string };
+const REGISTRY_CHECK = "No clash with the active registry";
+
+/** Wrong answers through one learned phrase before it switches itself off. */
+export const BAD_LIMIT = 2;
+
+/** A learned phrase gave an answer that looked wrong: counted, and switched off at BAD_LIMIT. Returns true if switched off. */
+export async function markBad(commandId: number, why: string, user: CurrentUser, times = 1): Promise<boolean> {
+  const c = await db.aiCommand.update({ where: { id: commandId }, data: { bad: { increment: times } } }).catch(() => null);
+  if (!c || !c.active || c.bad < BAD_LIMIT) return false;
+  await db.$transaction(async (tx) => {
+    await tx.aiCommand.update({ where: { id: c.id }, data: { active: false, retiredAt: new Date() } });
+    await audit(tx, user, "ai-command", c.id, "edit", `Shop Agent phrase switched off after ${c.bad} wrong answers: "${c.pattern}" → ${c.op} (v${c.version}). Last: ${why}`.slice(0, 500));
+  });
+  registryChanged();
+  return true;
+}
 
 /** The checks a proposed phrase must pass before it can be approved. */
 export async function validate(pattern: string, op: string, fixed: Record<string, unknown>, examples: { text: string; args: Record<string, unknown> }[], others: { text: string; op: string }[]) {
@@ -173,7 +190,7 @@ export async function validate(pattern: string, op: string, fixed: Record<string
   const clash = c ? others.filter((o) => o.op !== op && c.re.test(clean(o.text))) : [];
   checks.push({ name: "Doesn't catch other instructions", ok: !clash.length, detail: clash.length ? `Would also catch "${clash[0].text}" (${clash[0].op}).` : "No clash with other past messages." });
   const active = await db.aiCommand.findFirst({ where: { pattern, active: true } });
-  checks.push({ name: "No clash with the active registry", ok: !active || active.op === op, detail: active ? `Already active for ${active.op}.` : "Not in the registry yet." });
+  checks.push({ name: REGISTRY_CHECK, ok: !active || active.op === op, detail: active ? `Already active for ${active.op}.` : "Not in the registry yet." });
   checks.push({ name: "Keeps financial controls", ok: true, detail: kind === "read" ? "Only reads figures from the books." : "Only prepares an entry; it still needs Confirm and the user's permissions." });
   return { ok: checks.every((x) => x.ok), checks };
 }
@@ -182,7 +199,7 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
   const turns: Turn[] = await db.aiTurn.findMany({
     where: { id: { gt: fromTurnId } },
     orderBy: { id: "asc" },
-    select: { id: true, conversationId: true, route: true, intent: true, heard: true, tools: true, outcome: true, corrected: true, draftId: true, at: true },
+    select: { id: true, conversationId: true, route: true, intent: true, heard: true, reply: true, tools: true, outcome: true, corrected: true, draftId: true, at: true },
   });
   const toTurnId = turns.length ? turns[turns.length - 1].id : fromTurnId;
   const draftIds = [...new Set(turns.map((t) => t.draftId).filter((x): x is number => x != null))];
@@ -300,6 +317,8 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
     }
   }
 
+  const quality = await judgeAnswers(runId, turns, user);
+
   // retention: old transcripts are blanked (counts and outcomes are kept)
   const days = Number((await db.setting.findUnique({ where: { key: LOG_DAYS_KEY } }))?.value ?? LOG_DAYS_DEFAULT);
   if (Number.isInteger(days) && days >= 30) await db.aiTurn.updateMany({ where: { at: { lt: new Date(now.getTime() - days * DAY) }, heard: { not: null } }, data: { heard: null, reply: null } });
@@ -314,9 +333,87 @@ async function analyse(runId: number, fromTurnId: number, user: CurrentUser, now
     notUnderstood: [...notUnderstood.values()].reduce((s, g) => s + g.count, 0),
     corrected: turns.filter((t) => t.corrected).length,
     cancelled: turns.filter((t) => t.draftId && draftStatus.get(t.draftId) === "DISCARDED").length,
+    quality: quality.counts,
+    badAnswers: quality.bad,
+    switchedOff: quality.switchedOff,
+    corrections: quality.corrections,
     nameVariations: names.map((n) => ({ kind: n.kind, said: n.said, targetId: n.targetId, uses: n.uses })),
   };
-  return { toTurnId, analysed: turns.length, conversations, patternsNew, patternsUpdated, suggestionsNew, autoApproved, summary: summary as Prisma.InputJsonValue };
+  return { toTurnId, analysed: turns.length, conversations, patternsNew, patternsUpdated, suggestionsNew: suggestionsNew + quality.suggestionsNew, autoApproved: autoApproved + quality.corrections.filter((c) => c.saved).length, summary: summary as Prisma.InputJsonValue };
+}
+
+/**
+ * Compares what was asked with what was answered, for every message: each answer is judged from what
+ * happened next (quality.ts) and the verdict is kept on the message. Learned phrases that failed are
+ * counted and switched off after repeated mistakes, and when a wrong answer was followed by a
+ * rephrase that worked, the original wording is taught that answer (straight away for questions if
+ * instant learning is on, otherwise as a suggestion to approve).
+ */
+async function judgeAnswers(runId: number, turns: Turn[], user: CurrentUser) {
+  const byConv = new Map<string, Turn[]>();
+  for (const t of turns) byConv.set(t.conversationId, [...(byConv.get(t.conversationId) ?? []), t]);
+  const verdicts = new Map<string, number[]>();
+  const counts = { good: 0, bad: 0, empty: 0 };
+  const bad: { heard: string; reply: string; why: string; route: string | null; asked: string | null; next: string | null; nextOp: string | null; at: string }[] = [];
+  const failedCmd = new Map<number, number>();
+  const pairs: { prev: Turn; next: Turn; why: string }[] = [];
+  for (const list of byConv.values())
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i], next = list[i + 1] ?? null;
+      if (t.route === "limit" || !t.heard) continue;
+      const j = judge(t, next);
+      counts[j.quality]++;
+      const k = `${j.quality}\u0000${j.why}`;
+      verdicts.set(k, [...(verdicts.get(k) ?? []), t.id]);
+      if (j.quality !== "bad") continue;
+      if (bad.length < 30) bad.push({ heard: t.heard, reply: (t.reply ?? "").slice(0, 240), why: j.why, route: t.route, asked: t.intent, next: next?.heard ?? null, nextOp: next?.intent ?? null, at: t.at.toISOString() });
+      // a phrase whose answer failed outright (complaints were already counted as they happened)
+      const cmd = t.route === "learned" && Array.isArray(t.tools) ? Number((t.tools[0] as { command?: number })?.command) || null : null;
+      if (cmd && (t.outcome === "failed" || t.outcome === "error")) failedCmd.set(cmd, (failedCmd.get(cmd) ?? 0) + 1);
+      if (next && next.outcome === "answered" && argsOf(next.tools) && canTeach(t, argsOf(next.tools)!.op) && reaction(t, next)) pairs.push({ prev: t, next, why: j.why });
+    }
+  const writes = [...verdicts].map(([k, ids]) => {
+    const [q, why] = k.split("\u0000");
+    return db.aiTurn.updateMany({ where: { id: { in: ids } }, data: { quality: q, qualityWhy: why } });
+  });
+  if (writes.length) await db.$transaction(writes);
+
+  const switchedOff: { pattern: string; op: string; bad: number }[] = [];
+  for (const [id, n] of failedCmd)
+    if (await markBad(id, "The answer failed.", user, n)) {
+      const c = await db.aiCommand.findUnique({ where: { id } });
+      if (c) switchedOff.push({ pattern: c.pattern, op: c.op, bad: c.bad });
+    }
+  // phrases switched off as complaints came in (since the last run) are listed too
+  const since = turns[0]?.at;
+  if (since)
+    for (const c of await db.aiCommand.findMany({ where: { active: false, bad: { gte: BAD_LIMIT }, retiredAt: { gte: since } }, take: 20 }))
+      if (!switchedOff.some((x) => x.pattern === c.pattern && x.op === c.op)) switchedOff.push({ pattern: c.pattern, op: c.op, bad: c.bad });
+
+  // teach the original wording what worked after rephrasing
+  const instant = (await db.setting.findUnique({ where: { key: INSTANT_KEY } }))?.value !== "0";
+  const corrections: { said: string; op: string; why: string; saved: boolean; pattern: string | null }[] = [];
+  let suggestionsNew = 0;
+  for (const { prev, next, why } of pairs.slice(0, 20)) {
+    const a = argsOf(next.tools)!;
+    const tp = templatize(prev.heard!, a.args);
+    if (!tp || !learnable(a.op)) continue;
+    if (await db.aiCommand.findFirst({ where: { pattern: tp.pattern, op: a.op, active: true } })) continue; // already taught
+    const saved = instant && OPS[a.op].kind === "read" ? (await learnFromAnswer(prev.heard!, a.op, a.args, user, { why })) != null : false;
+    if (!saved) {
+      const existing = await db.aiSuggestion.findUnique({ where: { kind_pattern_op: { kind: "command", pattern: tp.pattern, op: a.op } } });
+      if (existing && existing.status !== "pending") continue;
+      const validation = await validate(tp.pattern, a.op, tp.fixed, [{ text: prev.heard!, args: a.args }], []);
+      const data = { params: tp.fixed as Prisma.InputJsonValue, examples: [prev.heard!], validation, reason: `Answered wrongly (${why}); after rephrasing as "${next.heard}", ${a.op} worked.`, benefit: "This wording gets the right answer next time, without AI." };
+      if (existing) await db.aiSuggestion.update({ where: { id: existing.id }, data: { ...data, count: existing.count + 1, lastRunId: runId } });
+      else {
+        await db.aiSuggestion.create({ data: { kind: "command", pattern: tp.pattern, op: a.op, count: 1, firstRunId: runId, lastRunId: runId, ...data } });
+        suggestionsNew++;
+      }
+    }
+    corrections.push({ said: prev.heard!, op: a.op, why, saved, pattern: tp.pattern });
+  }
+  return { counts, bad, switchedOff, corrections, suggestionsNew };
 }
 
 // ---------- learning straight away ----------
@@ -330,27 +427,33 @@ export const INSTANT_KEY = "aiInstantLearn";
  * "auto"), so the next time the same wording (with any item, party …) is answered without Gemini.
  * Only questions (read operations) are learned this way; entries wait for the owner's review.
  */
-export async function learnFromAnswer(text: string, op: string, args: Record<string, unknown>, user: CurrentUser): Promise<number | null> {
+export async function learnFromAnswer(text: string, op: string, args: Record<string, unknown>, user: CurrentUser, fix?: { why: string }): Promise<number | null> {
   if (!text || !learnable(op) || OPS[op].kind !== "read") return null;
   const tp = templatize(text, args);
   if (!tp) return null;
   const [setting, active] = await Promise.all([db.setting.findUnique({ where: { key: INSTANT_KEY } }), db.aiCommand.findFirst({ where: { pattern: tp.pattern, active: true } })]);
-  if (setting?.value === "0" || active) return null;
+  // a correction replaces a phrase that gave the wrong kind of answer; otherwise an active phrase is kept
+  if (setting?.value === "0" || (active && (!fix || active.op === op))) return null;
   // the recent messages Gemini handled, to make sure the phrase catches nothing else
   const recent = await db.aiTurn.findMany({ where: { route: "ai", heard: { not: null } }, orderBy: { id: "desc" }, take: 300, select: { heard: true, tools: true } });
   const others = recent.map((r) => ({ text: r.heard!, op: argsOf(r.tools)?.op ?? "" })).filter((o) => o.op);
   const v = await validate(tp.pattern, op, tp.fixed, [{ text, args }], others);
-  if (!v.ok) return null;
+  if (!v.checks.every((c) => c.ok || (fix && c.name === REGISTRY_CHECK))) return null;
+  const reason = fix ? `Answered wrongly (${fix.why}); after rephrasing, ${op} worked. Saved straight away.` : "Understood by Gemini and answered; saved straight away.";
   const cmd = await db.$transaction(async (tx) => {
     const prev = await tx.aiCommand.findFirst({ where: { pattern: tp.pattern }, orderBy: { version: "desc" } });
+    if (active) {
+      await tx.aiCommand.update({ where: { id: active.id }, data: { active: false, retiredAt: new Date() } });
+      await audit(tx, user, "ai-command", active.id, "edit", `Shop Agent phrase replaced after a wrong answer: "${active.pattern}" → ${active.op} (v${active.version})`);
+    }
     const sug = await tx.aiSuggestion.upsert({
       where: { kind_pattern_op: { kind: "command", pattern: tp.pattern, op } },
-      create: { kind: "command", pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, examples: [text], count: 1, reason: "Understood by Gemini and answered; saved straight away.", benefit: "The same wording is now answered without AI.", validation: v, status: "auto", firstRunId: 0, lastRunId: 0, decidedById: user.id, decidedAt: new Date() },
-      update: { status: "auto", validation: v, decidedById: user.id, decidedAt: new Date() },
+      create: { kind: "command", pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, examples: [text], count: 1, reason, benefit: "The same wording is now answered without AI.", validation: v, status: "auto", firstRunId: 0, lastRunId: 0, decidedById: user.id, decidedAt: new Date() },
+      update: { status: "auto", validation: v, reason, decidedById: user.id, decidedAt: new Date() },
     });
-    const c = await tx.aiCommand.create({ data: { pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, version: (prev?.version ?? 0) + 1, source: "auto", suggestionId: sug.id, createdById: user.id } });
+    const c = await tx.aiCommand.create({ data: { pattern: tp.pattern, op, params: tp.fixed as Prisma.InputJsonValue, version: (prev?.version ?? 0) + 1, source: fix ? "corrected" : "auto", suggestionId: sug.id, createdById: user.id } });
     await tx.aiSuggestion.update({ where: { id: sug.id }, data: { commandId: c.id } });
-    await audit(tx, user, "ai-command", c.id, "create", `Shop Agent learned a phrase: "${tp.pattern}" → ${op} (v${c.version})`, undefined, { pattern: c.pattern, op, params: tp.fixed, example: text });
+    await audit(tx, user, "ai-command", c.id, "create", `Shop Agent ${fix ? "corrected" : "learned"} a phrase: "${tp.pattern}" → ${op} (v${c.version})`, undefined, { pattern: c.pattern, op, params: tp.fixed, example: text, ...(fix ? { why: fix.why } : {}) });
     return c;
   });
   registryChanged();
@@ -366,7 +469,9 @@ export async function approveSuggestion(id: number, user: CurrentUser, source: "
   if (s.status !== "pending") throw new Error("This suggestion was already decided.");
   // checked again at approval time, against the registry as it is now
   const v = await validate(s.pattern, s.op, s.params as Record<string, unknown>, ((s.examples as string[]) ?? []).map((text) => ({ text, args: { ...(s.params as Record<string, unknown>), ...(parseWith(s.pattern, clean(text)) ?? {}) } })), []);
-  if (!v.ok) throw new Error(`It no longer passes the checks: ${v.checks.find((c) => !c.ok)?.detail}`);
+  // approving replaces the active version for this wording, so that clash alone doesn't block it
+  const failed = v.checks.find((c) => !c.ok && c.name !== REGISTRY_CHECK);
+  if (failed) throw new Error(`It no longer passes the checks: ${failed.detail}`);
   const cmd = await db.$transaction(async (tx) => {
     const prev = await tx.aiCommand.findFirst({ where: { pattern: s.pattern }, orderBy: { version: "desc" } });
     await tx.aiCommand.updateMany({ where: { pattern: s.pattern, active: true }, data: { active: false, retiredAt: new Date() } });

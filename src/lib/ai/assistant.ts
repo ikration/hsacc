@@ -29,7 +29,8 @@ import { clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
 import { matchCommand } from "./registry";
-import { learnFromAnswer } from "./learning";
+import { learnFromAnswer, markBad } from "./learning";
+import { canTeach, reaction } from "./quality";
 
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
@@ -88,7 +89,7 @@ export type TurnResult = {
   route: "rule" | "followup" | "learned" | "ai" | "limit";
 };
 
-type Call = { op: string; params: Record<string, unknown> };
+type Call = { op: string; params: Record<string, unknown>; command?: number };
 
 // ---------- helpers ----------
 
@@ -183,7 +184,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   const [recent, pending, prev] = await Promise.all([
     db.aiTurn.count({ where: { userId: user.id, at: { gt: since } } }),
     drafts.pendingDraft(user, input.conversationId),
-    db.aiTurn.findFirst({ where: { userId: user.id, conversationId: input.conversationId }, orderBy: { id: "desc" }, select: { state: true, seq: true, at: true } }),
+    db.aiTurn.findFirst({ where: { userId: user.id, conversationId: input.conversationId }, orderBy: { id: "desc" }, select: { id: true, state: true, seq: true, at: true, heard: true, reply: true, route: true, outcome: true, intent: true, tools: true } }),
   ]);
   if (recent >= RATE_LIMIT.turns) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
 
@@ -203,6 +204,9 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   const outcomes: string[] = [];
   let corrected = false;
   let draftId: number | null = pending?.id ?? null;
+  // the learned phrase that answered the previous message, if any (it is not used again if the user complains)
+  const prevCommand = prev?.route === "learned" && Array.isArray(prev.tools) ? Number((prev.tools[0] as { command?: number })?.command) || null : null;
+  const plainComplaint = !!(prev && input.text && reaction(prev, { heard: input.text, at: new Date(started) }));
 
   try {
     // 1 + 2: no Gemini for answers to our own question and for common questions
@@ -215,6 +219,14 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           if (state.choose) await learnPick(state, done, user.id);
         }
       }
+      // 2a: a wording the user once had to correct beats the fixed rules (it was a rule's wrong answer, or Gemini's)
+      if (!calls.length && !pending) {
+        const c = await matchCommand(clean(input.text), plainComplaint ? prevCommand : null, true);
+        if (c) {
+          calls = [{ op: c.op, params: c.params, command: c.commandId }];
+          result.route = "learned";
+        }
+      }
       if (!calls.length) {
         const r = await route(input.text, { hasDraft: !!pending, draftSensitive: !!pending?.sensitive });
         if (r) {
@@ -225,9 +237,9 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       }
       // 2b: a phrase the owner approved from the learning page (registry.ts): no Gemini call
       if (!calls.length) {
-        const c = await matchCommand(clean(input.text));
+        const c = await matchCommand(clean(input.text), plainComplaint ? prevCommand : null);
         if (c) {
-          calls = [{ op: c.op, params: c.params }];
+          calls = [{ op: c.op, params: c.params, command: c.commandId }];
           result.route = "learned";
         }
       }
@@ -324,6 +336,23 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         } else throw e;
       }
     }
+    // was this message a reaction to a wrong previous answer? Then the phrase that gave it is
+    // counted (and switched off after repeated mistakes), and the earlier wording learns this answer
+    const said = input.text ?? result.heard;
+    if (prev && said) {
+      const intent = calls.map((c) => c.op).join(",");
+      const why = reaction(prev, { heard: said, at: new Date(started), route: result.route, intent });
+      if (why) {
+        try {
+          await db.aiTurn.update({ where: { id: prev.id }, data: { quality: "bad", qualityWhy: why.slice(0, 300) } });
+          if (prevCommand) await markBad(prevCommand, why, user);
+          const answered = calls.length === 1 && outcomes.includes("answered") && !outcomes.includes("not_understood");
+          if (answered && canTeach(prev, calls[0].op)) await learnFromAnswer(prev.heard!, calls[0].op, calls[0].params, user, { why });
+        } catch (e) {
+          console.error("ai quality", e);
+        }
+      }
+    }
     // a question Gemini understood is learned at once, so the same wording needs no AI next time
     if (result.route === "ai" && calls.length === 1 && outcomes.includes("answered") && !outcomes.includes("not_understood")) {
       try {
@@ -351,7 +380,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           input: input.audio ? "voice" : "text",
           heard: redact(result.heard).slice(0, 2000) || null,
           reply: redact(result.reply).slice(0, 4000) || null,
-          tools: calls.map((c) => ({ name: c.op, args: strip(c.params) })) as Prisma.InputJsonValue,
+          tools: calls.map((c) => ({ name: c.op, args: strip(c.params), ...(c.command ? { command: c.command } : {}) })) as Prisma.InputJsonValue,
           error,
           model: usage.calls ? aiConfig().model : null,
           ms: Date.now() - started,

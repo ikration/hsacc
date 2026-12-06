@@ -539,6 +539,9 @@ model AiTurn {
   corrected      Boolean  @default(false)
   // the entry prepared or acted on in this message (AiDraft)
   draftId        Int?
+  // how good the answer looked, judged from what happened next: good, bad, empty (set by learning runs)
+  quality        String?
+  qualityWhy     String?
   at             DateTime @default(now())
 
   @@index([userId, at])
@@ -602,10 +605,13 @@ model AiCommand {
   params       Json      @default("{}")
   version      Int       @default(1)
   active       Boolean   @default(true)
-  // "learned" (approved suggestion), "auto" (auto-approved after validation) or "manual"
+  // "learned" (approved suggestion), "auto" (auto-approved after validation), "corrected" (learned from
+  // a rephrase after a wrong answer; checked before the fixed rules) or "manual"
   source       String    @default("learned")
   suggestionId Int?
   uses         Int       @default(0)
+  // answers through this phrase that looked wrong (the user rephrased or said it was wrong); switched off at 2
+  bad          Int       @default(0)
   lastUsedAt   DateTime?
   createdById  Int
   createdAt    DateTime  @default(now())

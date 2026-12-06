@@ -20,6 +20,7 @@ import { db } from "@/lib/db";
 import { setTestModel } from "@/lib/ai/gemini";
 import { runLearning, approveSuggestion, rejectSuggestion, setCommandActive, learningStats, learningStatus, templatize } from "@/lib/ai/learning";
 import { redact } from "@/lib/ai/assistant";
+import { registryChanged } from "@/lib/ai/registry";
 import { runLearningAction } from "@/lib/ai-learning-actions";
 import { resetDb } from "./reset";
 import * as Assistant from "@/app/api/mobile/assistant/route";
@@ -190,6 +191,68 @@ describe("Shop Agent learning", () => {
     script([fc("record_expense", { category: "Rent", amount: 500, payment: "cash" })]);
     await turn("rent wala 500 ka bill cash me bhar diya");
     expect(await db.aiCommand.count({ where: { op: "record_expense" } })).toBe(0);
+  });
+
+  it("a wrong learned answer followed by a rephrase that worked teaches the first wording the right answer", async () => {
+    const old = await db.aiCommand.create({ data: { pattern: "{item} ka lekha jokha batao", op: "get_stock_movement", source: "auto", createdById: 1 } });
+    registryChanged();
+    script();
+    const a = await turn("Lunch Box ka lekha jokha batao", "conv-quality-fix-0001");
+    expect(a.body.route).toBe("learned");
+    script([fc("get_item", { item: "Lunch Box" })]);
+    const b = await turn("Lunch Box ka poora lekha jokha dikhao yaar", "conv-quality-fix-0001");
+    expect(b.body.route).toBe("ai");
+    const first = await db.aiTurn.findFirstOrThrow({ where: { conversationId: "conv-quality-fix-0001" }, orderBy: { id: "asc" } });
+    expect(first.quality).toBe("bad");
+    expect(first.qualityWhy).toMatch(/get_item instead of get_stock_movement/);
+    expect(first.tools).toEqual([expect.objectContaining({ name: "get_stock_movement", command: old.id })]);
+    expect(await db.aiCommand.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ bad: 1, active: false });
+    const fixed = await db.aiCommand.findFirstOrThrow({ where: { pattern: "{item} ka lekha jokha batao", active: true } });
+    expect(fixed).toMatchObject({ op: "get_item", source: "corrected", version: 2 });
+    expect(await db.auditLog.count({ where: { summary: { contains: "corrected a phrase" } } })).toBe(1);
+    script(); // the corrected wording now gets the right answer without Gemini, for any real item
+    const c = await turn("Commander Bag ka lekha jokha batao", "conv-quality-fix-0002");
+    expect(c.body.route).toBe("learned");
+    expect(c.body.reply).toMatch(/^Commander Bag \(Bags\)/);
+  });
+
+  it("a learned phrase the user says is wrong twice switches itself off", async () => {
+    const cmd = await db.aiCommand.create({ data: { pattern: "{item} ki kundli chahiye", op: "get_stock_movement", source: "auto", createdById: 1 } });
+    registryChanged();
+    for (const [i, complaint] of ["galat hai bhai", "maine ye nahi pucha"].entries()) {
+      const conv = `conv-quality-bad-000${i}`;
+      script();
+      expect((await turn("Lunch Box ki kundli chahiye", conv)).body.route).toBe("learned");
+      script([fc("clarify", { question: "Kya chahiye?" })]);
+      await turn(complaint, conv);
+    }
+    expect(await db.aiCommand.findUniqueOrThrow({ where: { id: cmd.id } })).toMatchObject({ bad: 2, active: false });
+    expect(await db.auditLog.count({ where: { summary: { contains: "switched off after 2 wrong answers" } } })).toBe(1);
+    script([fc("clarify", { question: "Kaun si report?" })]);
+    expect((await turn("Lunch Box ki kundli chahiye", "conv-quality-bad-0009")).body.route).toBe("ai");
+  });
+
+  it("the analysis judges every answer and proposes the fix when learning straight away is off", async () => {
+    await db.setting.update({ where: { key: "aiInstantLearn" }, data: { value: "0" } });
+    script([fc("get_stock", { item: "Commander Bag" })]);
+    await turn("Commander Bag ka khata kholo", "conv-quality-run-0001");
+    script([fc("get_stock_movement", { item: "Commander Bag" })]);
+    await turn("Commander Bag ka khata dikhao na", "conv-quality-run-0001");
+    expect(await db.aiCommand.count({ where: { pattern: "{item} ka khata kholo" } })).toBe(0); // nothing changed straight away
+    const r = await runLearning(owner as never);
+    expect(r.ok).toBe(true);
+    const run = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" }, orderBy: { id: "desc" } });
+    const sum = run.summary as { quality: { good: number; bad: number }; badAnswers: { heard: string; next: string }[]; corrections: { said: string; op: string; saved: boolean }[] };
+    expect(sum.quality.bad).toBeGreaterThanOrEqual(1);
+    expect(sum.badAnswers.some((x) => x.heard === "Commander Bag ka khata kholo" && x.next === "Commander Bag ka khata dikhao na")).toBe(true);
+    expect(sum.corrections).toContainEqual(expect.objectContaining({ said: "Commander Bag ka khata kholo", op: "get_stock_movement", saved: false }));
+    const sug = await db.aiSuggestion.findFirstOrThrow({ where: { pattern: "{item} ka khata kholo", op: "get_stock_movement" } });
+    expect(sug).toMatchObject({ status: "pending", kind: "command" });
+    expect(sug.reason).toMatch(/Answered wrongly/);
+    expect(await db.aiTurn.count({ where: { conversationId: "conv-quality-run-0001", quality: { not: null } } })).toBe(2);
+    await approveSuggestion(sug.id, owner as never);
+    script();
+    expect((await turn("Lunch Box ka khata kholo", "conv-quality-run-0002")).body.route).toBe("learned");
   });
 
   it("analyses thousands of messages in a few seconds (well inside the portal's time limit)", async () => {

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { learningStatus, learningStats, LEARN_DAYS, LEARN_AUTO_KEY, LOG_DAYS_KEY, LOG_DAYS_DEFAULT, INSTANT_KEY } from "@/lib/ai/learning";
+import { learningStatus, learningStats, BAD_LIMIT, LEARN_DAYS, LEARN_AUTO_KEY, LOG_DAYS_KEY, LOG_DAYS_DEFAULT, INSTANT_KEY } from "@/lib/ai/learning";
 import { PageHead, Card, Stat, Stats, Table, th, thR, Tag, Empty, Notice } from "@/components/ui";
 import { RunLearningForm, DecideForms, CommandToggle, LearningSettingsForm } from "@/components/ai-learning-forms";
 
@@ -22,6 +22,9 @@ type Summary = {
   corrected?: number;
   cancelled?: number;
   nameVariations?: { kind: string; said: string; targetId: number; uses: number }[];
+  quality?: { good: number; bad: number; empty: number };
+  switchedOff?: { pattern: string; op: string; bad: number }[];
+  corrections?: { said: string; op: string; why: string; saved: boolean; pattern: string | null }[];
 };
 type Validation = { ok?: boolean; checks?: { name: string; ok: boolean; detail: string }[] };
 
@@ -41,8 +44,11 @@ export default async function AiLearningPage() {
   // the latest conversations, from the phone app and the portal alike (one log for both)
   const lastConvs = await db.aiTurn.groupBy({ by: ["conversationId"], _max: { at: true }, _count: true, orderBy: { _max: { at: "desc" } }, take: 25 });
   const convTurns = lastConvs.length
-    ? await db.aiTurn.findMany({ where: { conversationId: { in: lastConvs.map((c) => c.conversationId) } }, orderBy: { id: "asc" }, select: { id: true, conversationId: true, userId: true, input: true, heard: true, reply: true, route: true, intent: true, outcome: true, at: true } })
+    ? await db.aiTurn.findMany({ where: { conversationId: { in: lastConvs.map((c) => c.conversationId) } }, orderBy: { id: "asc" }, select: { id: true, conversationId: true, userId: true, input: true, heard: true, reply: true, route: true, intent: true, outcome: true, quality: true, qualityWhy: true, at: true } })
     : [];
+  // answers that looked wrong (judged as they happened, and at each analysis), with what the user asked next
+  const wrong = await db.aiTurn.findMany({ where: { quality: "bad" }, orderBy: { id: "desc" }, take: 20, select: { id: true, conversationId: true, heard: true, reply: true, route: true, intent: true, qualityWhy: true, at: true } });
+  const wrongNext = await Promise.all(wrong.map((w) => db.aiTurn.findFirst({ where: { conversationId: w.conversationId, id: { gt: w.id } }, orderBy: { id: "asc" }, select: { heard: true, intent: true, outcome: true } })));
   const people = new Map((await db.user.findMany({ where: { id: { in: [...new Set(convTurns.map((t) => t.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   const setting = (k: string) => settings.find((x) => x.key === k)?.value;
   const last = st.lastSuccess;
@@ -117,6 +123,13 @@ export default async function AiLearningPage() {
                 <li>New phrase patterns: <b>{int(last.patternsNew)}</b> · patterns seen again: <b>{int(last.patternsUpdated)}</b></li>
                 <li>New suggestions: <b>{int(last.suggestionsNew)}</b>{last.autoApproved ? ` · auto-approved: ${int(last.autoApproved)}` : ""}</li>
                 <li>Not understood: <b>{int(sum.notUnderstood ?? 0)}</b> · corrected: <b>{int(sum.corrected ?? 0)}</b> · cancelled: <b>{int(sum.cancelled ?? 0)}</b></li>
+                {sum.quality && (
+                  <li>
+                    Answers checked against what was asked: <b>{int(sum.quality.good)}</b> looked right · <b>{int(sum.quality.bad)}</b> looked wrong · <b>{int(sum.quality.empty)}</b> found nothing
+                  </li>
+                )}
+                {!!sum.corrections?.length && <li>Wordings taught the right answer: <b>{int(sum.corrections.filter((x) => x.saved).length)}</b> saved{sum.corrections.some((x) => !x.saved) ? ` · ${int(sum.corrections.filter((x) => !x.saved).length)} waiting for approval` : ""}</li>}
+                {!!sum.switchedOff?.length && <li>Phrases switched off after wrong answers: <b>{sum.switchedOff.map((x) => `"${x.pattern}"`).join(", ")}</b></li>}
               </ul>
               {!!sum.nameVariations?.length && (
                 <>
@@ -139,6 +152,34 @@ export default async function AiLearningPage() {
             </Card>
           </div>
         )}
+
+        <Card>
+          <h3 className="mb-1 text-[14px] font-semibold">Answers that looked wrong</h3>
+          <p className="mb-2 text-[12.5px] text-mute">What was asked against what came back. An answer counts as wrong when the user said so (&ldquo;galat&rdquo;, &ldquo;ye nahi pucha&rdquo;), asked again in other words and needed a different answer, or the agent didn&apos;t understand. When the rephrase worked, the first wording is taught that answer; a learned phrase that is wrong {BAD_LIMIT} times switches itself off.</p>
+          {!wrong.length ? (
+            <Empty>No wrong answers found so far.</Empty>
+          ) : (
+            <div className="divide-y divide-line">
+              {wrong.map((w, i) => {
+                const n = wrongNext[i];
+                return (
+                  <div key={w.id} className="py-2 text-[13px]">
+                    <div className="text-[12px] text-mute">{when(w.at)} · {w.route === "ai" ? "Gemini" : w.route === "learned" ? "Learned phrase" : w.route === "rule" ? "Fixed rule" : (w.route ?? "—")}{w.intent ? ` · ${w.intent}` : ""}</div>
+                    <div><span className="font-semibold">Asked:</span> {w.heard ?? "—"}</div>
+                    <div className="whitespace-pre-line text-ink/80"><span className="font-semibold">Answer:</span> {(w.reply ?? "—").slice(0, 240)}</div>
+                    <div className="mt-0.5"><Tag tone="bad">{w.qualityWhy ?? "Looked wrong"}</Tag></div>
+                    {n?.heard && (
+                      <div className="mt-0.5 text-[12.5px]">
+                        <span className="text-mute">Then asked:</span> {n.heard}
+                        {n.intent && <span className="text-mute"> → {n.intent}{n.outcome === "answered" ? " (answered)" : n.outcome ? ` (${n.outcome.replace("_", " ")})` : ""}</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
 
         <Card>
           <h3 className="mb-1 text-[14px] font-semibold">Suggestions to review</h3>
@@ -194,14 +235,15 @@ export default async function AiLearningPage() {
           {!commands.length ? (
             <Empty>No learned phrases yet. Approved suggestions appear here, with every version kept.</Empty>
           ) : (
-            <Table head={<tr><th className={th}>Phrase</th><th className={th}>Operation</th><th className={thR}>Version</th><th className={thR}>Used</th><th className={th}>Status</th><th className={th}></th></tr>}>
+            <Table head={<tr><th className={th}>Phrase</th><th className={th}>Operation</th><th className={thR}>Version</th><th className={thR}>Used</th><th className={thR}>Wrong</th><th className={th}>Status</th><th className={th}></th></tr>}>
               {commands.map((cmd) => (
                 <tr key={cmd.id}>
                   <td className="font-mono text-[12.5px]">{cmd.pattern}</td>
                   <td className="font-mono text-[12.5px]">{cmd.op}</td>
                   <td className="num text-right">v{cmd.version}</td>
                   <td className="num text-right">{int(cmd.uses)}</td>
-                  <td>{cmd.active ? <Tag tone="good">Active{cmd.source === "auto" ? " (auto)" : ""}</Tag> : <Tag tone="mute">Off</Tag>}</td>
+                  <td className="num text-right">{cmd.bad ? int(cmd.bad) : "—"}</td>
+                  <td>{cmd.active ? <Tag tone="good">Active{cmd.source === "auto" ? " (auto)" : cmd.source === "corrected" ? " (corrected)" : ""}</Tag> : <Tag tone={cmd.bad >= BAD_LIMIT ? "bad" : "mute"}>{cmd.bad >= BAD_LIMIT ? "Off (wrong answers)" : "Off"}</Tag>}</td>
                   <td><CommandToggle id={cmd.id} active={cmd.active} /></td>
                 </tr>
               ))}
@@ -239,6 +281,8 @@ export default async function AiLearningPage() {
                             <Tag tone={t.route === "ai" ? "navy" : t.route === "limit" ? "mute" : "good"}>{t.route === "ai" ? "Gemini" : t.route === "learned" ? "Learned phrase" : t.route === "limit" ? "Limit" : t.route ? "No AI" : "—"}</Tag>
                             {t.intent && <Tag tone="mute">{t.intent}</Tag>}
                             {t.outcome && <Tag tone={t.outcome === "not_understood" || t.outcome === "failed" || t.outcome === "error" ? "bad" : "mute"}>{t.outcome.replace("_", " ")}</Tag>}
+                            {t.quality === "bad" && <Tag tone="bad">Looked wrong{t.qualityWhy ? `: ${t.qualityWhy}` : ""}</Tag>}
+                            {t.quality === "empty" && <Tag tone="mute">Found nothing</Tag>}
                           </div>
                         </div>
                       ))}
