@@ -12,6 +12,7 @@ import { ensureStock, positionsAt } from "../stock";
 import { profitByItem, profitByParty, profitLines, profitTotals } from "../sale-profit";
 import { salesByGroup } from "../dashboard";
 import { isSimilar, nameKey } from "../quick-add";
+import { fuzzyScore } from "./match";
 import { ApiError, payStatus } from "../mobile-api";
 
 export const n2 = (d: Decimal | Prisma.Decimal | null | undefined) => (d == null ? null : Number(money(D(d)).toString()));
@@ -36,8 +37,13 @@ export function range(a: { from?: unknown; to?: unknown }) {
 
 const words = (q: string) => q.toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter((w) => w.length > 0).slice(0, 6);
 
-/** Scores how well a name matches what was said: every word found scores, a close spelling scores less. */
+/** How well a name matches what was said (0 = not at all): the word score below, or the approximate one (match.ts). */
 function score(name: string, q: string) {
+  return Math.max(wordScore(name, q), fuzzyScore(name, q));
+}
+
+/** Scores how well a name matches what was said: every word found scores, a close spelling scores less. */
+function wordScore(name: string, q: string) {
   const nk = nameKey(name), qk = nameKey(q);
   if (!qk) return 0;
   if (nk === qk) return 100;
@@ -56,10 +62,14 @@ function score(name: string, q: string) {
 
 /** Best matches for a spoken name among rows, best first (exact names first). */
 export function rank<T extends { name: string }>(rows: T[], q: string, take: number) {
-  return rows
+  const scored = rows
     .map((r) => ({ r, s: score(r.name, q) }))
     .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s || a.r.name.localeCompare(b.r.name))
+    .sort((a, b) => b.s - a.s || a.r.name.localeCompare(b.r.name));
+  // weak matches are dropped when a much better one exists, so a clear name isn't turned into a list
+  const best = scored[0]?.s ?? 0;
+  return scored
+    .filter((x) => x.s >= best * 0.6)
     .slice(0, take)
     .map((x) => x.r);
 }

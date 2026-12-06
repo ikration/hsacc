@@ -7,6 +7,8 @@ import "server-only";
 import { db } from "../db";
 import { nameKey } from "../quick-add";
 import { rank } from "./data";
+import { fuzzyScore } from "./match";
+import { aliasExists } from "./alias";
 import { PERIODS, type Lang, type Pending } from "./ops";
 
 export type Routed = { op: string; params: Record<string, unknown>; lang: Lang };
@@ -124,6 +126,8 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
     const said = st[1].trim();
     if (said && (await itemExists(said))) return { op: "get_stock", params: { item: said }, lang };
   }
+  // just an item's name ("filter sada med"): its details (stock, rates)
+  if (t.split(" ").length <= 5 && !/\d/.test(t) && (await itemNamed(t))) return { op: "get_item", params: { item: t }, lang };
   return null;
 }
 
@@ -257,25 +261,28 @@ async function entryRoute(t0: string): Promise<{ op: string; params: Record<stri
   return null;
 }
 
-// stricter checks for the new patterns: the words said must be part of a real name ("abc" → "ABC Suppliers"), no fuzzy guess
+// checks for the newer patterns: a name taught earlier, or every word said found in a real name
+// (roughly spelled is fine: "sada med" → "Sada Medium"), never a loose guess
 async function partyNamed(said: string) {
-  const k = nameKey(said);
-  if (k.length < 2) return false;
+  if (nameKey(said).length < 2) return false;
+  if (await aliasExists("party", said)) return true;
   const all = await db.party.findMany({ where: { active: true, mergedIntoId: null }, select: { name: true } });
-  return all.some((p) => nameKey(p.name).includes(k));
+  return all.some((p) => nameKey(p.name).includes(nameKey(said)) || fuzzyScore(p.name, said) >= 70);
 }
 async function itemNamed(said: string) {
-  const k = nameKey(said);
-  if (k.length < 2) return false;
+  if (nameKey(said).length < 2) return false;
+  if (await aliasExists("item", said)) return true;
   const all = await db.product.findMany({ where: { active: true }, select: { name: true } });
-  return all.some((p) => nameKey(p.name).includes(k));
+  return all.some((p) => nameKey(p.name).includes(nameKey(said)) || fuzzyScore(p.name, said) >= 70);
 }
 
 async function partyExists(said: string) {
+  if (await aliasExists("party", said)) return true;
   const all = await db.party.findMany({ where: { active: true, mergedIntoId: null }, select: { id: true, name: true } });
   return rank(all, said, 1).length > 0;
 }
 async function itemExists(said: string) {
+  if (await aliasExists("item", said)) return true;
   const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true } });
   return rank(all, said, 1).length > 0;
 }

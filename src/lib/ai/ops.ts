@@ -18,6 +18,8 @@ import { db } from "../db";
 import type { CurrentUser } from "../auth";
 import { addDays, isDateStr, monthStart, todayStr } from "../dates";
 import { nameKey } from "../quick-add";
+import { looseSimilarity } from "./match";
+import { aliasFor } from "./alias";
 import { canEdit, VIEW_ONLY } from "../roles";
 import * as data from "./data";
 import * as drafts from "./drafts";
@@ -112,7 +114,21 @@ function pickOne<T extends Rec>(rows: T[], said: string, field: string, what: { 
   const exact = hits.filter((h) => nameKey(h.name) === nameKey(said));
   if (exact.length === 1) return exact[0];
   if (hits.length === 1) return hits[0];
-  if (!hits.length) throw new NeedMore(say(lang, `I couldn't find "${said}" in ${what.en}s. Please check the name.`, `"${said}" naam ka ${what.hi} nahi mila. Naam check kar ke batayein.`), { missing: [field] });
+  if (!hits.length) {
+    // nothing close enough: offer the nearest names, if any, rather than a dead end
+    const near = rows
+      .map((r) => ({ r, s: looseSimilarity(r.name, said) }))
+      .filter((x) => x.s >= 0.35)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 3)
+      .map((x) => x.r);
+    if (near.length)
+      throw new NeedMore(
+        say(lang, `I couldn't find "${said}". Did you mean:`, `"${said}" nahi mila. Kya aapka matlab:`) + "\n" + near.map((o, i) => `${i + 1}. ${o.name}${o.extra ? ` (${o.extra})` : ""}`).join("\n"),
+        { choose: { field, options: near.map((o) => ({ id: o.id, name: o.name })) } },
+      );
+    throw new NeedMore(say(lang, `I couldn't find "${said}" in ${what.en}s. Please check the name.`, `"${said}" naam ka ${what.hi} nahi mila. Naam check kar ke batayein.`), { missing: [field] });
+  }
   const opts = (exact.length > 1 ? exact : hits).slice(0, 4);
   throw new NeedMore(
     say(lang, `Which ${what.en}?`, `Kaun sa ${what.hi}?`) + "\n" + opts.map((o, i) => `${i + 1}. ${o.name}${o.extra ? ` (${o.extra})` : ""}`).join("\n"),
@@ -139,6 +155,9 @@ async function party(p: P, key: "customer" | "supplier" | "party", lang: Lang, r
     const byPhone = all.filter((x) => [x.phone, x.whatsapp].some((ph) => ph && ph.replace(/\D/g, "").includes(digits)));
     if (byPhone.length === 1) return byPhone[0];
   }
+  const taught = await aliasFor("party", said);
+  const known = taught && all.find((x) => x.id === taught);
+  if (known) return known;
   return pickOne(all.map((x) => ({ ...x, extra: x.town })), said, key, PARTY_WORD[key], lang);
 }
 
@@ -152,6 +171,9 @@ async function item(said: string, id: unknown, field: string, lang: Lang) {
   const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true, unit: true, code: true, group: { select: { name: true } } } });
   const byCode = all.filter((x) => x.code && x.code.toLowerCase() === said.toLowerCase());
   if (byCode.length === 1) return byCode[0];
+  const taught = await aliasFor("item", said);
+  const known = taught && all.find((x) => x.id === taught);
+  if (known) return known;
   return pickOne(all.map((x) => ({ ...x, extra: x.group?.name })), said, field, { en: "item", hi: "item" }, lang);
 }
 
