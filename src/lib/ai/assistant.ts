@@ -24,7 +24,7 @@ import { nameKey } from "../quick-add";
 import { aiConfig, AiUnavailable, callModel, costUsd, type Usage } from "./gemini";
 import * as drafts from "./drafts";
 import { ToolError } from "./data";
-import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type Lang, type Pending } from "./ops";
+import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type ChatTable, type Lang, type Pending } from "./ops";
 import { clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
@@ -53,7 +53,7 @@ Rules:
 - "Rahul ko 2 bag diye" / "Rahul ne 2 bag liye" = create_sale. "ABC se maal aaya / kharida" = create_purchase. "Rahul ne 5000 diye" = record_receipt. "ABC ko 5000 diye" = record_payment. A question ("Rahul ne kitna liya?", "how much did we sell") is a get_ operation.
 - When an unfinished request or an entry on screen is given and the message adds to or changes it, call that same op again with ALL its values: the earlier ones plus the change.
 - Yes / save / haan kar do to the entry on screen → confirm_entry. No / cancel / rehne do → discard_entry.
-- If it is unclear what is wanted, call clarify with one short question in the user's language. Greetings, thanks or "what can you do" → chat.
+- If it is unclear what is wanted, call clarify with one short question in the user's language, and options (2-5 short answers to tap) when the answer is one of a few. Greetings, thanks or "what can you do" → chat.
 - Always set lang: "hi" for Hindi or Hinglish, "en" for English. For a voice message, put the exact transcript in heard.
 Operations (fields; * = needed):
 ${opLines()}`;
@@ -91,6 +91,10 @@ export type TurnResult = {
   route: "rule" | "followup" | "learned" | "query" | "ai" | "limit";
   /** answers to the question just asked, shown as buttons (tapping one sends it as the next message) */
   choices: string[];
+  /** a list answer as a compact table; when there is one, apps show 'brief' above it instead of 'reply' */
+  table: ChatTable | null;
+  /** the reply without the lines the table already shows */
+  brief: string;
 };
 
 /** The buttons for a question the agent asked: the names to pick from, or the ways of paying. */
@@ -208,7 +212,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   if (state?.draftId && state.draftId !== pending?.id) state = null;
 
   const usage: Usage & { calls: number; ms: number } = { calls: 0, prompt: 0, output: 0, thinking: 0, cached: 0, ms: 0 };
-  const result: TurnResult = { heard: input.text ?? "", reply: "", speak: "", language: "en-IN", draft: null, saved: null, discarded: null, route: "ai", choices: [] };
+  const result: TurnResult = { heard: input.text ?? "", reply: "", speak: "", language: "en-IN", draft: null, saved: null, discarded: null, route: "ai", choices: [], table: null, brief: "" };
   let lang: Lang = input.text ? langOf(input.text) : "en";
   let calls: Call[] = [];
   let nextState: Pending | null = null;
@@ -273,6 +277,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         result.route = "limit";
         outcomes.push("limit");
         result.reply = limitReply(lang, lim.limit);
+        result.brief = result.reply;
         result.speak = speakable(result.reply);
         return result;
       }
@@ -326,18 +331,33 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     // run the operations on the server
     const ctx = { user, conversationId: input.conversationId, lang };
     const replies: string[] = [];
+    // the short form of each reply (a table's head instead of its lines), and buttons an operation offered
+    const briefs: string[] = [];
+    let offered: string[] = [];
     for (const c of calls) {
       try {
         if (c.op === "chat" && !c.params.reply) {
           replies.push(HELP[lang]);
+          briefs.push(HELP[lang]);
           continue;
         }
         if (c.op === "confirm_entry" && pending?.sensitive) {
           replies.push(lang === "hi" ? "Is entry ko save karne ke liye Confirm dabaiye." : "Please tap Confirm to save this entry.");
+          briefs.push(replies[replies.length - 1]);
           continue;
         }
         const r = await OPS[c.op].run(ctx, c.params);
         replies.push(r.reply);
+        // one table per answer: a second list in the same message stays as text
+        if (r.table && !result.table) {
+          result.table = r.table;
+          briefs.push(r.table.head);
+        } else briefs.push(r.reply);
+        if (r.choices?.length) {
+          offered = r.choices;
+          // the next message may be just the tapped answer: keep the question for Gemini's context
+          if (c.op === "clarify" && !nextState) nextState = { op: "clarify", params: {}, question: r.reply };
+        }
         outcomes.push(c.op === "clarify" ? "not_understood" : r.saved ? (r.saved.status === "SAVED" ? "saved" : "failed") : r.discarded ? "cancelled" : r.draft ? "prepared" : "answered");
         if (r.draft) {
           // a new version of the entry already on screen, for the same operation: the user corrected it
@@ -352,11 +372,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       } catch (e) {
         if (e instanceof NeedMore) {
           replies.push(e.reply);
+          briefs.push(e.reply);
           outcomes.push("asked");
           if (isEntry(c.op) || OPS[c.op].kind === "read") nextState = { op: c.op, params: c.params, ...e.info, question: e.reply };
         } else if (e instanceof ToolError || e instanceof z.ZodError) {
           const msg = e instanceof z.ZodError ? (e.issues[0]?.message ?? "Invalid input") : e.message.replace(/\s*(Use|Find them with) find_\w+\.?/g, "").replace(/\s*Ask the user[^.]*\./g, "");
           replies.push(msg);
+          briefs.push(msg);
           outcomes.push("failed");
           if (isEntry(c.op)) nextState = { op: c.op, params: c.params, question: msg };
         } else throw e;
@@ -388,11 +410,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
       }
     }
     result.reply = replies.filter(Boolean).join("\n\n") || HELP[lang];
-    result.speak = speakable(result.reply);
+    result.brief = result.table ? briefs.filter(Boolean).join("\n\n") : result.reply;
+    // read aloud: the short form (a table is read as its head line, not row by row)
+    result.speak = speakable(result.brief);
     result.language = /[ऀ-ॿ]/.test(result.reply) ? "hi-IN" : "en-IN";
     // a question in between keeps the entry on screen open for corrections
     if (!nextState && state?.draftId && pending?.id === state.draftId && !result.saved && !result.discarded) nextState = state;
-    if (!result.draft) result.choices = choicesFor(nextState);
+    if (!result.draft) result.choices = offered.length ? offered : choicesFor(nextState);
     return result;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
@@ -425,6 +449,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           outcome: error ? "error" : outcomeOf(outcomes),
           corrected,
           draftId,
+          view: result.table || result.choices.length ? ({ ...(result.table ? { table: result.table, brief: result.brief } : {}), ...(result.choices.length ? { choices: result.choices } : {}) } as Prisma.InputJsonValue) : Prisma.DbNull,
         },
       })
       .catch((e) => {

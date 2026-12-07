@@ -542,6 +542,8 @@ model AiTurn {
   // how good the answer looked, judged from what happened next: good, bad, empty (set by learning runs)
   quality        String?
   qualityWhy     String?
+  // what the apps showed beside the reply: a compact table and its short head, answer buttons
+  view           Json?
   at             DateTime @default(now())
 
   @@index([userId, at])
