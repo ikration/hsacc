@@ -5,7 +5,7 @@ import "server-only";
 // dashboard.ts), so the figures are the same as the reports and nothing can be changed. The fields
 // of each dataset are fixed and checked before a query runs.
 import { db } from "../db";
-import { chatTable, type ChatTable } from "./chat-table";
+import { chatTable, hiddenRows, type ChatTable } from "./chat-table";
 import { D, ZERO, type Decimal } from "../num";
 import { addDays, fromDate, monthStart, todayStr, toDate } from "../dates";
 import { partyBalances, stockPosition, dailySummary } from "../ledger";
@@ -570,8 +570,9 @@ export function resultText(title: string, r: QueryResult, sort: { field: string 
 /** The plain-text form of a chat table (for older app versions, the log and reading aloud). */
 export function tableText(t: ChatTable): string {
   if (!t.rows.length) return t.head;
-  const lines = t.rows.map((row) => "• " + row[0] + (row.length > 1 ? ": " + row.slice(1).map((v, j) => `${t.columns[j + 1].label} ${v}`).join(" · ") : ""));
-  return `${t.head}:\n${lines.join("\n")}${t.more ? `\n…and ${t.more} more` : ""}`;
+  const lines = t.rows.slice(0, t.show ?? t.rows.length).map((row) => "• " + row[0] + (row.length > 1 ? ": " + row.slice(1).map((v, j) => `${t.columns[j + 1].label} ${v}`).join(" · ") : ""));
+  const hidden = hiddenRows(t);
+  return `${t.head}:\n${lines.join("\n")}${hidden ? `\n…and ${hidden} more` : ""}`;
 }
 
 const SHORT: Record<string, string> = { "Sold (qty)": "Sold", "Gross profit": "Profit", "Total sales": "Sales", "Last purchase rate": "Buy rate", "Last sale rate": "Sale rate", "Price margin %": "Margin %", "Days since sold": "Days unsold", "Days since payment": "Days unpaid", "Last payment from them": "Last paid", "Sales with cost": "Costed sales" };

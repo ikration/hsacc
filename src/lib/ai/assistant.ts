@@ -24,6 +24,7 @@ import { nameKey } from "../quick-add";
 import { aiConfig, AiUnavailable, callModel, costUsd, type Usage } from "./gemini";
 import * as drafts from "./drafts";
 import { ToolError } from "./data";
+import { wantsAll } from "./chat-table";
 import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type ChatTable, type Lang, type Pending } from "./ops";
 import { clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
@@ -411,6 +412,8 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     }
     result.reply = replies.filter(Boolean).join("\n\n") || HELP[lang];
     result.brief = result.table ? briefs.filter(Boolean).join("\n\n") : result.reply;
+    // "show all" / "sab dikhao": the list comes already open
+    if (result.table?.show && wantsAll(input.text ?? result.heard)) delete result.table.show;
     // read aloud: the short form (a table is read as its head line, not row by row)
     result.speak = speakable(result.brief);
     result.language = /[ऀ-ॿ]/.test(result.reply) ? "hi-IN" : "en-IN";

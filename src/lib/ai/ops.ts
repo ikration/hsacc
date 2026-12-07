@@ -24,7 +24,7 @@ import { canEdit, VIEW_ONLY } from "../roles";
 import * as data from "./data";
 import * as drafts from "./drafts";
 import { ToolError, rank } from "./data";
-import { chatTable, type ChatTable } from "./chat-table";
+import { chatTable, hiddenRows, type ChatTable } from "./chat-table";
 export type { ChatTable };
 
 export type Lang = "en" | "hi";
@@ -76,10 +76,11 @@ const qty = (x: number, unit?: string | null) => `${new Intl.NumberFormat("en-IN
 const dmy = (s: string) => s.split("-").reverse().join("-");
 const list = (rows: string[]) => rows.map((r) => "• " + r).join("\n");
 /** An answer that is a list: the text reply (head + bullet lines) and the same rows as a compact table. */
-const tabled = (head: string, columns: [string, boolean?][], rows: string[][], total = rows.length, max = 10): OpResult => {
-  const t = chatTable(head.replace(/:$/, ""), columns, rows, total, max);
-  const lines = t.rows.map(([first, ...rest]) => first + (rest.some((v) => v && v !== "—") ? ": " + rest.filter((v) => v && v !== "—").join(" · ") : ""));
-  return { reply: head + "\n" + list(lines) + (t.more ? `\n…and ${t.more} more` : ""), table: t };
+const tabled = (head: string, columns: [string, boolean?][], rows: string[][], total = rows.length, show = 10): OpResult => {
+  const t = chatTable(head.replace(/:$/, ""), columns, rows, total, show);
+  const lines = t.rows.slice(0, t.show ?? t.rows.length).map(([first, ...rest]) => first + (rest.some((v) => v && v !== "—") ? ": " + rest.filter((v) => v && v !== "—").join(" · ") : ""));
+  const hidden = hiddenRows(t);
+  return { reply: head + "\n" + list(lines) + (hidden ? `\n…and ${hidden} more` : ""), table: t };
 };
 const wholeInr = (x: number | null | undefined) => (x == null ? "—" : (x < 0 ? "−₹" : "₹") + new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(x)));
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
@@ -350,11 +351,12 @@ export const OPS: Record<string, Op> = {
     params: { ...period, by: e(["item", "group", "party"]), limit: n("How many, default 5") },
     async run(ctx, p) {
       const pr = periodOf(p);
-      const r = await data.topSelling({ ...pr, by: p.by, limit: p.limit });
+      const r = await data.topSelling({ ...pr, by: p.by, limit: 50 });
+      const show = Math.min(10, Number(p.limit) || 10);
       if (!r.rows.length) return { reply: say(ctx.lang, `No sales ${pr.en}.`, `${cap(pr.hi)} koi sale nahi hui.`) };
       const hasQty = r.rows.some((x) => "qty" in x && x.qty);
       const label = p.by === "group" ? "Group" : p.by === "party" ? "Customer" : "Item";
-      return tabled(say(ctx.lang, `Top sellers ${pr.en}:`, `${cap(pr.hi)} ke top sellers:`), hasQty ? [[label], ["Sales", true], ["Qty", true]] : [[label], ["Sales", true]], r.rows.map((x) => (hasQty ? [x.name, inr(x.sales), "qty" in x && x.qty ? qty(x.qty, x.unit as string | null) : "—"] : [x.name, inr(x.sales)])));
+      return tabled(say(ctx.lang, `Top sellers ${pr.en}:`, `${cap(pr.hi)} ke top sellers:`), hasQty ? [[label], ["Sales", true], ["Qty", true]] : [[label], ["Sales", true]], r.rows.map((x) => (hasQty ? [x.name, inr(x.sales), "qty" in x && x.qty ? qty(x.qty, x.unit as string | null) : "—"] : [x.name, inr(x.sales)])), r.rows.length, show);
     },
   },
 
@@ -421,10 +423,10 @@ export const OPS: Record<string, Op> = {
     params: { side: e(["receivable", "payable"]), limit: n("How many, default 5") },
     async run(ctx, p) {
       const side = p.side === "payable" ? "pay" : "receive";
-      const r = await data.outstanding({ side, limit: p.limit ?? 5 });
+      const r = await data.outstanding({ side, limit: 200 });
       const word = side === "receive" ? "Receivable (In)" : "Payable (Out)";
       if (!r.parties) return { reply: say(ctx.lang, `${word}: nothing.`, `${word}: kuch nahi.`) };
-      return tabled(say(ctx.lang, `${word}: ${inr(r.total)} from ${r.parties} parties.`, `${word}: ${inr(r.total)}, ${r.parties} parties.`), [["Party"], ["Amount", true]], r.top.map((x) => [x.name, inr(x.amount)]), r.parties);
+      return tabled(say(ctx.lang, `${word}: ${inr(r.total)} from ${r.parties} parties.`, `${word}: ${inr(r.total)}, ${r.parties} parties.`), [["Party"], ["Amount", true]], r.top.map((x) => [x.name, inr(x.amount)]), r.parties, Math.min(10, Number(p.limit) || 10));
     },
   },
   get_party_balance: {
@@ -467,7 +469,7 @@ export const OPS: Record<string, Op> = {
         if (!row) return { reply: say(ctx.lang, `No stock record for ${it.name}.`, `${it.name} ka stock record nahi hai.`) };
         return { reply: say(ctx.lang, `${row.name}: ${qty(row.qty, row.unit)} in stock${row.value ? ` (value ${inr(row.value)})` : ""}.${row.negative ? " Stock is below zero: please check." : row.low ? " Low stock." : ""}`, `${row.name}: ${qty(row.qty, row.unit)} stock mein hai${row.value ? ` (value ${inr(row.value)})` : ""}.${row.negative ? " Stock zero se kam hai, check karein." : row.low ? " Stock kam hai." : ""}`) };
       }
-      const r = await data.getStock({ group: p.group, lowOnly: !!p.low_only });
+      const r = await data.getStock({ group: p.group, lowOnly: !!p.low_only, limit: 200 });
       if (!r.items.length) return { reply: p.low_only ? say(ctx.lang, "No item is low on stock.", "Koi item kam stock mein nahi hai.") : say(ctx.lang, "No items found.", "Koi item nahi mila.") };
       const head = p.low_only ? say(ctx.lang, `${r.count} items low on stock:`, `${r.count} items ka stock kam hai:`) : say(ctx.lang, `Stock (${r.count} items):`, `Stock (${r.count} items):`);
       return tabled(head, [["Item"], ["Stock", true]], r.items.map((x) => [x.name, qty(x.qty, x.unit)]), Math.max(r.count ?? 0, r.items.length));

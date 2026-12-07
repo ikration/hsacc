@@ -9,7 +9,7 @@ import { micError, micSupported, startRecording, type RecorderHandle } from "@/l
 
 type Preview = { title: string; fields: [string, string][]; lines?: { name: string; qty: string; rate: string; amount: string }[]; totals?: [string, string][]; notes?: string[] };
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: "open" | "saving" | "saved" | "failed" | "cancelled" | "replaced"; reference?: string | null; voucherId?: number | null; message?: string };
-type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; more?: number };
+type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; show?: number; more?: number };
 type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft; choices?: string[]; picked?: string; table?: ChatTable; brief?: string };
 type ChatSummary = { id: string; title: string; at: string; messages: number };
 type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Draft; table?: ChatTable; brief?: string; choices?: string[] }[]; choices: string[] };
@@ -463,8 +463,12 @@ function WaitWords() {
 /** The small speaker beside a message: reads that message out loud. */
 /** A list answer as a compact table: name first, figures right-aligned, at most ten rows. */
 function DataTable({ t }: { t: ChatTable }) {
+  const [open, setOpen] = useState(false);
   if (!t.rows.length) return null;
   const ranked = t.rows.length > 2;
+  const folded = !!t.show && !open;
+  const rows = folded ? t.rows.slice(0, t.show) : t.rows;
+  const hidden = t.rows.length - rows.length;
   return (
     <div className="overflow-x-auto rounded-lg bg-white">
       <table className="w-full border-collapse text-[12.5px] tabular-nums">
@@ -477,7 +481,7 @@ function DataTable({ t }: { t: ChatTable }) {
           </tr>
         </thead>
         <tbody>
-          {t.rows.map((r, i) => (
+          {rows.map((r, i) => (
             <tr key={i} className="border-b border-line last:border-0 even:bg-[#fafbfc]">
               {ranked && <td className="w-px pl-2 text-[11px] text-mute">{i + 1}</td>}
               {r.map((v, j) => (
@@ -487,7 +491,17 @@ function DataTable({ t }: { t: ChatTable }) {
           ))}
         </tbody>
       </table>
-      {t.more ? <div className="border-t border-line px-2 py-1 text-[11.5px] text-mute">+{t.more} more</div> : null}
+      {hidden > 0 && (
+        <button type="button" onClick={() => setOpen(true)} className="w-full border-t border-line px-2 py-1.5 text-[12.5px] font-semibold text-navy hover:bg-bg">
+          Show {hidden} more ⌄
+        </button>
+      )}
+      {!folded && t.more ? <div className="border-t border-line px-2 py-1 text-[11.5px] text-mute">{t.more} more not shown: ask about fewer items, a group or a shorter period</div> : null}
+      {open && t.show ? (
+        <button type="button" onClick={() => setOpen(false)} className="w-full border-t border-line px-2 py-1.5 text-[12.5px] font-semibold text-navy hover:bg-bg">
+          Show less ⌃
+        </button>
+      ) : null}
     </div>
   );
 }

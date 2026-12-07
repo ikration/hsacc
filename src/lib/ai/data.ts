@@ -153,7 +153,7 @@ export async function partyBalance(a: { partyId?: unknown; from?: unknown; to?: 
 
 export async function outstanding(a: { side?: unknown; limit?: unknown }) {
   const side = a.side === "pay" ? "pay" : "receive";
-  const take = Math.min(20, Math.max(1, Number(a.limit) || 10));
+  const take = Math.min(200, Math.max(1, Number(a.limit) || 10));
   const all = await partyBalances();
   const rows = all.filter((b) => b[side].gt(0)).sort((x, y) => y[side].comparedTo(x[side]));
   return {
@@ -166,7 +166,7 @@ export async function outstanding(a: { side?: unknown; limit?: unknown }) {
 
 // ---------- stock ----------
 
-export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: unknown }) {
+export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: unknown; limit?: number }) {
   const q = String(a.query ?? "").trim();
   const group = String(a.group ?? "").trim();
   let groupId: number | undefined;
@@ -188,7 +188,7 @@ export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: 
   return {
     date: todayStr(),
     count: pick.length,
-    items: sorted.slice(0, 30).map((r) => ({ name: r.product.name, group: r.product.group?.name ?? null, qty: n(r.qty), unit: r.product.unit, value: n2(r.value), lowStockLevel: n(r.product.lowStockQty) || null, low: r.low, negative: r.negative })),
+    items: sorted.slice(0, a.limit ?? 30).map((r) => ({ name: r.product.name, group: r.product.group?.name ?? null, qty: n(r.qty), unit: r.product.unit, value: n2(r.value), lowStockLevel: n(r.product.lowStockQty) || null, low: r.low, negative: r.negative })),
     note: a.lowOnly ? "Low = at or below the item's low-stock level set in Stock; items without a level are not counted." : "Quantities change only with purchases, adjustments and item-wise sales; sales entered by value reduce the group's stock value, not item quantities.",
   };
 }
@@ -251,7 +251,7 @@ export async function salesReport(a: { from?: unknown; to?: unknown }) {
 
 export async function topSelling(a: { from?: unknown; to?: unknown; by?: unknown; limit?: unknown }) {
   const { from, to } = range(a);
-  const take = Math.min(15, Math.max(1, Number(a.limit) || 5));
+  const take = Math.min(100, Math.max(1, Number(a.limit) || 5));
   if (a.by === "group") {
     const g = await salesByGroup(from, to);
     return { from, to, by: "group", rows: g.slice(0, take).map((r) => ({ name: r.name, sales: n2(r.sales), profitOnCostedSales: n2(r.profit) })) };
