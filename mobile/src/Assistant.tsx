@@ -13,7 +13,7 @@ type DraftState = "open" | "saving" | "saved" | "failed" | "cancelled" | "replac
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: DraftState; reference?: string | null; message?: string };
 /** A voice note as sent: its length, a small waveform drawn from the loudness while recording, and the audio to play back (kept in memory only). */
 type VoiceNote = { seconds: number; bars: number[]; src: string };
-type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; more?: number };
+type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; show?: number; more?: number };
 type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; heardVoice?: boolean; error?: boolean; draft?: Draft; choices?: string[]; picked?: string; table?: ChatTable; brief?: string };
 type ChatSummary = { id: string; title: string; at: string; messages: number };
 type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Omit<Draft, "state"> & { state: DraftState }; table?: ChatTable; brief?: string; choices?: string[] }[]; choices: string[] };
@@ -459,8 +459,12 @@ function VoicePlayer({ v }: { v: VoiceNote }) {
 /** The small speaker beside a message: reads that message out loud. */
 /** A list answer as a compact table: name first, figures right-aligned, at most ten rows. */
 function DataTable({ t }: { t: ChatTable }) {
+  const [open, setOpen] = useState(false);
   if (!t.rows.length) return null;
   const ranked = t.rows.length > 2;
+  const folded = !!t.show && !open;
+  const rows = folded ? t.rows.slice(0, t.show) : t.rows;
+  const hidden = t.rows.length - rows.length;
   return (
     <div className="ai-twrap">
       <table className="ai-table">
@@ -473,7 +477,7 @@ function DataTable({ t }: { t: ChatTable }) {
           </tr>
         </thead>
         <tbody>
-          {t.rows.map((r, i) => (
+          {rows.map((r, i) => (
             <tr key={i}>
               {ranked && <td className="rk">{i + 1}</td>}
               {r.map((v, j) => (
@@ -483,7 +487,17 @@ function DataTable({ t }: { t: ChatTable }) {
           ))}
         </tbody>
       </table>
-      {t.more ? <div className="ai-tmore">+{t.more} more</div> : null}
+      {hidden > 0 && (
+        <button type="button" className="ai-tmore btn" onClick={() => setOpen(true)}>
+          Show {hidden} more <span aria-hidden>⌄</span>
+        </button>
+      )}
+      {!folded && t.more ? <div className="ai-tmore">{t.more} more not shown: ask about fewer items, a group or a shorter period</div> : null}
+      {open && t.show ? (
+        <button type="button" className="ai-tmore btn" onClick={() => setOpen(false)}>
+          Show less <span aria-hidden>⌃</span>
+        </button>
+      ) : null}
     </div>
   );
 }
