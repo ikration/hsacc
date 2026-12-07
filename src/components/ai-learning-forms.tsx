@@ -1,23 +1,7 @@
 "use client";
 import { ActionForm, Submit } from "./forms";
-import { runLearningAction, approveSuggestionAction, rejectSuggestionAction, setCommandAction, saveLearningSettings } from "@/lib/ai-learning-actions";
+import { approveSuggestionAction, rejectSuggestionAction, setCommandAction, saveLearningSettings } from "@/lib/ai-learning-actions";
 import { Field, inputCls, btnGhost, btnDanger, btnPrimary } from "./ui";
-
-/** The learning button: works only when a run is due (checked again on the server). */
-export function RunLearningForm({ eligible, label }: { eligible: boolean; label: string }) {
-  return (
-    <ActionForm action={runLearningAction} className="flex flex-col items-start gap-1">
-      {eligible ? (
-        <Submit className={btnPrimary}>Analyse &amp; Improve Shop Agent</Submit>
-      ) : (
-        <button type="button" disabled className={`${btnPrimary} opacity-50`}>
-          Analyse &amp; Improve Shop Agent
-        </button>
-      )}
-      <span className="text-[12.5px] text-mute">{label}</span>
-    </ActionForm>
-  );
-}
 
 export function DecideForms({ id, canApprove }: { id: number; canApprove: boolean }) {
   return (
@@ -46,7 +30,7 @@ export function CommandToggle({ id, active }: { id: number; active: boolean }) {
   );
 }
 
-export function LearningSettingsForm({ auto, days, gap, instant }: { auto: boolean; days: number; gap: number; instant: boolean }) {
+export function LearningSettingsForm({ auto, days, instant }: { auto: boolean; days: number; instant: boolean }) {
   return (
     <ActionForm action={saveLearningSettings} className="flex flex-wrap items-end gap-3">
       <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -55,11 +39,8 @@ export function LearningSettingsForm({ auto, days, gap, instant }: { auto: boole
       </label>
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <input type="checkbox" name="auto" defaultChecked={auto} className="h-5 w-5" />
-        At each analysis, also approve question phrases that pass every check and were asked 3+ times
+        In the background study, also approve wordings that pass every check and were asked 3+ times
       </label>
-      <Field label="Days between runs (0 = no wait)">
-        <input name="gap" inputMode="numeric" defaultValue={gap} className={`${inputCls} w-28`} />
-      </Field>
       <Field label="Keep transcripts for (days)">
         <input name="days" inputMode="numeric" defaultValue={days} className={`${inputCls} w-28`} />
       </Field>

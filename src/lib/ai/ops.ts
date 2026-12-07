@@ -489,6 +489,18 @@ export const OPS: Record<string, Op> = {
     },
   },
 
+  approved_report: {
+    kind: "read",
+    description: "Run an approved saved query from the list in the context (key), with a party, item, group or period if the question names one.",
+    params: { key: s("Saved query key from the list"), party: s("Party name, if the query needs one"), item: s("Item name, if the query needs one"), group: s("Group name, if the query needs one"), period: e([...PERIODS]) },
+    required: ["key"],
+    async run(ctx, p) {
+      const { runApproved } = await import("./query-registry");
+      const { reply } = await runApproved(ctx.user, str(p.key), { party: str(p.party) || undefined, item: str(p.item) || undefined, group: str(p.group) || undefined, period: (str(p.period) || null) as never });
+      return { reply };
+    },
+  },
+
   // ----- reports -----
   get_profit: {
     kind: "read",

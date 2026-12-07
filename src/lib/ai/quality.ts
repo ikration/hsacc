@@ -10,6 +10,9 @@ export const NEGATIVE = /\b(galat|galt|wrong|incorrect|not this|not that|not wha
 export const EMPTY_REPLY = /(couldn't find|could not find|nahi mila|no entries|0 entries|\(0\)|nothing (found|to show)|koi entry nahi|kuch nahi mila)/i;
 const FILL = new Set(["ka", "ki", "ke", "hai", "hain", "kya", "batao", "bata", "dikhao", "do", "please", "zara", "bhai", "ji", "the", "a", "is", "me", "mein", "se", "to", "of", "aur", "and", "abhi", "kitna", "kitne", "kitni", "how", "what", "much", "many", "show", "tell"]);
 
+/** The meaningful words of a message, roughly spelled (sound keys), without filler words. */
+export const wordsOf = (s: string) => new Set(clean(s).split(" ").filter((x) => x && !FILL.has(x)).map(sound).filter(Boolean));
+
 /** 0 to 1: how much two messages share the same words (roughly spelled, order ignored). */
 export function similarity(a: string, b: string): number {
   const w = (s: string) => new Set(clean(s).split(" ").filter((x) => x && !FILL.has(x)).map(sound).filter(Boolean));

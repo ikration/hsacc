@@ -21,7 +21,6 @@ import { setTestModel } from "@/lib/ai/gemini";
 import { runLearning, approveSuggestion, rejectSuggestion, setCommandActive, learningStats, learningStatus, templatize } from "@/lib/ai/learning";
 import { redact } from "@/lib/ai/assistant";
 import { registryChanged } from "@/lib/ai/registry";
-import { runLearningAction } from "@/lib/ai-learning-actions";
 import { resetDb } from "./reset";
 import * as Assistant from "@/app/api/mobile/assistant/route";
 
@@ -92,8 +91,8 @@ describe("Shop Agent learning", () => {
     // a run stuck for over 15 minutes is closed as failed, so a retry works
     await db.aiLearnRun.update({ where: { id: busy.id }, data: { startedAt: new Date(Date.now() - 20 * 60000) } });
 
-    const r = await runLearningAction(undefined, new FormData());
-    expect(r?.ok).toMatch(/Analysis finished: \d+ messages/);
+    const r = await runLearning(owner as never);
+    expect(r.ok).toBe(true);
     expect((await db.aiLearnRun.findUniqueOrThrow({ where: { id: busy.id } })).status).toBe("failed");
     const run = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" } });
     expect(run.analysed).toBeGreaterThanOrEqual(6);
@@ -109,8 +108,8 @@ describe("Shop Agent learning", () => {
     await expect(approveSuggestion(code.id, owner as never)).rejects.toThrow(/code change/);
 
     // clicking again before 15 days: refused on the server, with the date
-    const again = await runLearningAction(undefined, new FormData());
-    expect(again?.error).toMatch(/next learning run is allowed from/i);
+    const again = await runLearning(owner as never);
+    expect(again.ok ? "" : again.message).toMatch(/next learning run is allowed from/i);
     expect(await db.aiLearnRun.count({ where: { status: "success" } })).toBe(1);
     expect((await learningStatus()).due).toBe(false);
     expect((await learningStatus(new Date(Date.now() + 16 * DAY))).due).toBe(true);
@@ -161,12 +160,13 @@ describe("Shop Agent learning", () => {
   it("with no gap (the default for now) it can run again at once, but only when there are new messages", async () => {
     await db.setting.update({ where: { key: "aiLearnGapDays" }, data: { value: "0" } });
     expect((await learningStatus()).due).toBe(true);
-    const none = await runLearningAction(undefined, new FormData());
-    expect(none?.error).toMatch(/no new messages/);
+    const none = await runLearning(owner as never);
+    expect(none.ok ? "" : none.message).toMatch(/no new messages/);
     script();
     await turn("cash kitna hai");
-    expect((await runLearningAction(undefined, new FormData()))?.ok).toMatch(/Analysis finished/);
-    expect((await runLearningAction(undefined, new FormData()))?.error).toMatch(/no new messages/);
+    expect((await runLearning(owner as never)).ok).toBe(true);
+    const again = await runLearning(owner as never);
+    expect(again.ok ? "" : again.message).toMatch(/no new messages/);
     // the setting itself defaults to 0 when not set
     await db.setting.delete({ where: { key: "aiLearnGapDays" } });
     expect((await learningStatus()).gap).toBe(0);
