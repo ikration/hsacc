@@ -24,6 +24,8 @@ import { canEdit, VIEW_ONLY } from "../roles";
 import * as data from "./data";
 import * as drafts from "./drafts";
 import { ToolError, rank } from "./data";
+import { chatTable, type ChatTable } from "./chat-table";
+export type { ChatTable };
 
 export type Lang = "en" | "hi";
 export type OpCtx = { user: CurrentUser; conversationId: string; lang: Lang };
@@ -49,6 +51,10 @@ export type OpResult = {
   saved?: drafts.DraftResult;
   discarded?: number;
   pending?: Pending;
+  /** list answers: the same figures as a compact table (the reply keeps the text form) */
+  table?: ChatTable;
+  /** answers to a question the agent asked, shown as buttons */
+  choices?: string[];
 };
 
 /** Something is missing or unclear: ask the user, and remember the request for the next message. */
@@ -69,6 +75,13 @@ export const inr = (x: number | null | undefined) => (x == null ? "—" : (x < 0
 const qty = (x: number, unit?: string | null) => `${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(x)}${unit ? " " + unit : ""}`;
 const dmy = (s: string) => s.split("-").reverse().join("-");
 const list = (rows: string[]) => rows.map((r) => "• " + r).join("\n");
+/** An answer that is a list: the text reply (head + bullet lines) and the same rows as a compact table. */
+const tabled = (head: string, columns: [string, boolean?][], rows: string[][], total = rows.length, max = 10): OpResult => {
+  const t = chatTable(head.replace(/:$/, ""), columns, rows, total, max);
+  const lines = t.rows.map(([first, ...rest]) => first + (rest.some((v) => v && v !== "—") ? ": " + rest.filter((v) => v && v !== "—").join(" · ") : ""));
+  return { reply: head + "\n" + list(lines) + (t.more ? `\n…and ${t.more} more` : ""), table: t };
+};
+const wholeInr = (x: number | null | undefined) => (x == null ? "—" : (x < 0 ? "−₹" : "₹") + new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(x)));
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
 const num = (v: unknown) => {
   if (v === undefined || v === null || v === "") return null;
@@ -328,7 +341,7 @@ export const OPS: Record<string, Op> = {
       const pr = periodOf(p);
       const c = await party(p, "customer", ctx.lang, false);
       const r = await data.listSales({ ...pr, partyId: c?.id, limit: 5 });
-      return { reply: voucherReply(ctx.lang, say(ctx.lang, "Sales", "Sales"), pr, c?.name, r) };
+      return voucherReply(ctx.lang, say(ctx.lang, "Sales", "Sales"), pr, c?.name, r);
     },
   },
   get_top_selling: {
@@ -339,7 +352,9 @@ export const OPS: Record<string, Op> = {
       const pr = periodOf(p);
       const r = await data.topSelling({ ...pr, by: p.by, limit: p.limit });
       if (!r.rows.length) return { reply: say(ctx.lang, `No sales ${pr.en}.`, `${cap(pr.hi)} koi sale nahi hui.`) };
-      return { reply: say(ctx.lang, `Top sellers ${pr.en}:`, `${cap(pr.hi)} ke top sellers:`) + "\n" + list(r.rows.map((x) => `${x.name}: ${inr(x.sales)}${"qty" in x && x.qty ? ` (${qty(x.qty, x.unit as string | null)})` : ""}`)) };
+      const hasQty = r.rows.some((x) => "qty" in x && x.qty);
+      const label = p.by === "group" ? "Group" : p.by === "party" ? "Customer" : "Item";
+      return tabled(say(ctx.lang, `Top sellers ${pr.en}:`, `${cap(pr.hi)} ke top sellers:`), hasQty ? [[label], ["Sales", true], ["Qty", true]] : [[label], ["Sales", true]], r.rows.map((x) => (hasQty ? [x.name, inr(x.sales), "qty" in x && x.qty ? qty(x.qty, x.unit as string | null) : "—"] : [x.name, inr(x.sales)])));
     },
   },
 
@@ -352,7 +367,7 @@ export const OPS: Record<string, Op> = {
       const pr = periodOf(p);
       const c = await party(p, "supplier", ctx.lang, false);
       const r = await data.listPurchases({ ...pr, partyId: c?.id, limit: 5 });
-      return { reply: voucherReply(ctx.lang, say(ctx.lang, "Purchases", "Purchase"), pr, c?.name, r) };
+      return voucherReply(ctx.lang, say(ctx.lang, "Purchases", "Purchase"), pr, c?.name, r);
     },
   },
 
@@ -367,7 +382,7 @@ export const OPS: Record<string, Op> = {
       const rows = r.accounts.filter((a) => kind === "all" || (kind === "cash" ? a.type === "CASH" : a.type !== "CASH"));
       const total = kind === "cash" ? r.cashTotal : kind === "bank" ? r.bankAndUpiTotal : (r.cashTotal ?? 0) + (r.bankAndUpiTotal ?? 0);
       const head = kind === "cash" ? say(ctx.lang, `Cash in hand: ${inr(total)}.`, `Cash mein ${inr(total)} hai.`) : kind === "bank" ? say(ctx.lang, `Bank / UPI balance: ${inr(total)}.`, `Bank / UPI mein ${inr(total)} hai.`) : say(ctx.lang, `Cash ${inr(r.cashTotal)}, bank / UPI ${inr(r.bankAndUpiTotal)}.`, `Cash ${inr(r.cashTotal)}, bank / UPI ${inr(r.bankAndUpiTotal)}.`);
-      return { reply: rows.length > 1 ? head + "\n" + list(rows.map((a) => `${a.name}: ${inr(a.balance)}`)) : head };
+      return rows.length > 1 ? tabled(head, [["Account"], ["Balance", true]], rows.map((a) => [a.name, inr(a.balance)])) : { reply: head };
     },
   },
   get_collections: {
@@ -378,7 +393,11 @@ export const OPS: Record<string, Op> = {
       const pr = periodOf(p);
       const [sr, rc] = await Promise.all([data.salesReport(pr), data.moneyReport({ ...pr, type: "RECEIPT" })]);
       const total = (sr.receivedCash ?? 0) + (sr.receivedBankUpi ?? 0) + (rc.total ?? 0);
-      return { reply: say(ctx.lang, `Collected ${pr.en}: ${inr(total)}.`, `${cap(pr.hi)} ${inr(total)} collection hua.`) + "\n" + list([say(ctx.lang, `With sales, cash: ${inr(sr.receivedCash)}`, `Sale ke saath cash: ${inr(sr.receivedCash)}`), say(ctx.lang, `With sales, bank/UPI: ${inr(sr.receivedBankUpi)}`, `Sale ke saath bank/UPI: ${inr(sr.receivedBankUpi)}`), say(ctx.lang, `Receipts from parties: ${inr(rc.total)} (${rc.entries})`, `Parties se receipts: ${inr(rc.total)} (${rc.entries})`)]) };
+      return tabled(say(ctx.lang, `Collected ${pr.en}: ${inr(total)}.`, `${cap(pr.hi)} ${inr(total)} collection hua.`), [[say(ctx.lang, "From", "Kahan se")], ["Amount", true]], [
+        [say(ctx.lang, "Sales, cash", "Sale, cash"), inr(sr.receivedCash)],
+        [say(ctx.lang, "Sales, bank/UPI", "Sale, bank/UPI"), inr(sr.receivedBankUpi)],
+        [say(ctx.lang, `Receipts (${rc.entries})`, `Receipts (${rc.entries})`), inr(rc.total)],
+      ]);
     },
   },
   get_money: {
@@ -393,7 +412,7 @@ export const OPS: Record<string, Op> = {
       const r = await data.moneyReport({ ...pr, type, partyId: who?.id });
       const word = type === "RECEIPT" ? say(ctx.lang, "Receipts", "Receipts") : type === "PAYMENT" ? say(ctx.lang, "Payments", "Payments") : say(ctx.lang, "Expenses", "Kharche");
       const head = say(ctx.lang, `${word}${who ? ` (${who.name})` : ""} ${pr.en}: ${inr(r.total)} (${r.entries} entries).`, `${cap(pr.hi)} ${word}${who ? ` (${who.name})` : ""}: ${inr(r.total)} (${r.entries} entries).`);
-      return { reply: r.latest.length ? head + "\n" + list(r.latest.slice(0, 5).map((v) => `${v.number} ${v.party ?? ""} ${inr(v.amount)}${v.account ? ` · ${v.account}` : ""}`.replace(/\s+/g, " "))) : head };
+      return r.latest.length ? tabled(head, [["No."], [type === "EXPENSE" ? say(ctx.lang, "Account", "Account") : "Party"], ["Amount", true]], r.latest.slice(0, 5).map((v) => [v.number, (v.party ?? v.account ?? "—") as string, inr(v.amount)])) : { reply: head };
     },
   },
   get_outstanding: {
@@ -405,7 +424,7 @@ export const OPS: Record<string, Op> = {
       const r = await data.outstanding({ side, limit: p.limit ?? 5 });
       const word = side === "receive" ? "Receivable (In)" : "Payable (Out)";
       if (!r.parties) return { reply: say(ctx.lang, `${word}: nothing.`, `${word}: kuch nahi.`) };
-      return { reply: say(ctx.lang, `${word}: ${inr(r.total)} from ${r.parties} parties.`, `${word}: ${inr(r.total)}, ${r.parties} parties.`) + "\n" + list(r.top.map((x) => `${x.name}: ${inr(x.amount)}`)) };
+      return tabled(say(ctx.lang, `${word}: ${inr(r.total)} from ${r.parties} parties.`, `${word}: ${inr(r.total)}, ${r.parties} parties.`), [["Party"], ["Amount", true]], r.top.map((x) => [x.name, inr(x.amount)]), r.parties);
     },
   },
   get_party_balance: {
@@ -430,7 +449,8 @@ export const OPS: Record<string, Op> = {
     async run(ctx, p) {
       const r = await data.findParties({ query: p.query });
       if (!r.matches.length) return { reply: say(ctx.lang, `No party matches "${str(p.query)}".`, `"${str(p.query)}" naam ki koi party nahi mili.`) };
-      return { reply: list(r.matches.slice(0, 6).map((m) => `${m.name}${m.town ? ` (${m.town})` : ""}${m.phone ? ` · ${m.phone}` : ""}${m.toReceive ? ` · Receivable ${inr(m.toReceive)}` : ""}${m.toPay ? ` · Payable ${inr(m.toPay)}` : ""}`)) };
+      const bal = (m: (typeof r.matches)[number]) => (m.toReceive ? `In ${wholeInr(m.toReceive)}` : m.toPay ? `Out ${wholeInr(m.toPay)}` : "—");
+      return tabled(say(ctx.lang, `Parties matching "${str(p.query)}":`, `"${str(p.query)}" se milti parties:`), [["Party"], ["Mobile"], ["Balance", true]], r.matches.map((m) => [`${m.name}${m.town ? ` (${m.town})` : ""}`, m.phone ?? "—", bal(m)]), r.matches.length, 6);
     },
   },
 
@@ -450,7 +470,7 @@ export const OPS: Record<string, Op> = {
       const r = await data.getStock({ group: p.group, lowOnly: !!p.low_only });
       if (!r.items.length) return { reply: p.low_only ? say(ctx.lang, "No item is low on stock.", "Koi item kam stock mein nahi hai.") : say(ctx.lang, "No items found.", "Koi item nahi mila.") };
       const head = p.low_only ? say(ctx.lang, `${r.count} items low on stock:`, `${r.count} items ka stock kam hai:`) : say(ctx.lang, `Stock (${r.count} items):`, `Stock (${r.count} items):`);
-      return { reply: head + "\n" + list(r.items.slice(0, 10).map((x) => `${x.name}: ${qty(x.qty, x.unit)}`)) + (r.items.length > 10 ? "\n…" : "") };
+      return tabled(head, [["Item"], ["Stock", true]], r.items.map((x) => [x.name, qty(x.qty, x.unit)]), Math.max(r.count ?? 0, r.items.length));
     },
   },
   get_stock_movement: {
@@ -473,7 +493,8 @@ export const OPS: Record<string, Op> = {
     description: "Total stock value now, by group.",
     async run(ctx) {
       const r = await data.stockValue();
-      return { reply: say(ctx.lang, `Stock value: ${inr(r.total)}.`, `Stock ki value ${inr(r.total)} hai.`) + (r.byGroup.length > 1 ? "\n" + list(r.byGroup.slice(0, 8).map((g) => `${g.group}: ${inr(g.value)}`)) : "") };
+      const head = say(ctx.lang, `Stock value: ${inr(r.total)}.`, `Stock ki value ${inr(r.total)} hai.`);
+      return r.byGroup.length > 1 ? tabled(head, [["Group"], ["Value", true]], r.byGroup.map((g) => [g.group, wholeInr(g.value)]), r.byGroup.length, 8) : { reply: head };
     },
   },
   get_item: {
@@ -496,8 +517,8 @@ export const OPS: Record<string, Op> = {
     required: ["key"],
     async run(ctx, p) {
       const { runApproved } = await import("./query-registry");
-      const { reply } = await runApproved(ctx.user, str(p.key), { party: str(p.party) || undefined, item: str(p.item) || undefined, group: str(p.group) || undefined, period: (str(p.period) || null) as never });
-      return { reply };
+      const { reply, table } = await runApproved(ctx.user, str(p.key), { party: str(p.party) || undefined, item: str(p.item) || undefined, group: str(p.group) || undefined, period: (str(p.period) || null) as never });
+      return table.rows.length ? { reply, table } : { reply };
     },
   },
 
@@ -728,10 +749,12 @@ export const OPS: Record<string, Op> = {
   clarify: {
     kind: "meta",
     description: "Ask one short question when it is unclear what the user wants.",
-    params: { question: s("The question, in the user's language") },
+    params: { question: s("The question, in the user's language"), options: { type: "array", items: { type: "string" }, description: "2 to 5 short answers the user can tap" } },
     required: ["question"],
     async run(ctx, p) {
-      return { reply: str(p.question).slice(0, 300) || say(ctx.lang, "Sorry, could you say that again?", "Maaf kijiye, dobara bolenge?") };
+      const reply = str(p.question).slice(0, 300) || say(ctx.lang, "Sorry, could you say that again?", "Maaf kijiye, dobara bolenge?");
+      const choices = optionList(p.options);
+      return choices.length >= 2 ? { reply, choices } : { reply };
     },
   },
   chat: {
@@ -761,10 +784,21 @@ async function money(type: "RECEIPT" | "PAYMENT", ctx: OpCtx, p: P): Promise<OpR
   return { reply: preparedReply(d, ctx.lang), draft: d };
 }
 
-function voucherReply(lang: Lang, word: string, pr: Period, who: string | undefined, r: Awaited<ReturnType<typeof data.listSales>>) {
+function voucherReply(lang: Lang, word: string, pr: Period, who: string | undefined, r: Awaited<ReturnType<typeof data.listSales>>): OpResult {
   const head = say(lang, `${word}${who ? ` (${who})` : ""} ${pr.en}: ${r.entries} entries, ${inr(r.total)}${r.unpaid ? `, unpaid ${inr(r.unpaid)}` : ""}.`, `${cap(pr.hi)} ${word}${who ? ` (${who})` : ""}: ${r.entries} entries, ${inr(r.total)}${r.unpaid ? `, baaki ${inr(r.unpaid)}` : ""}.`);
-  if (!r.latest.length) return head;
-  return head + "\n" + list(r.latest.map((v) => `${v.number} ${v.party ?? ""} ${inr(v.amount)} (${v.status})${v.items ? ` · ${v.items}` : ""}`.replace(/\s+/g, " ")));
+  if (!r.latest.length) return { reply: head };
+  return tabled(head, who ? [["No."], ["Amount", true], ["Status"]] : [["No."], ["Party"], ["Amount", true], ["Status"]], r.latest.map((v) => (who ? [v.number, inr(v.amount), String(v.status)] : [v.number, (v.party ?? "—") as string, inr(v.amount), String(v.status)])));
+}
+
+/** Answers offered as buttons: short, distinct, at most five. */
+export function optionList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const x of v) {
+    const t = str(x).slice(0, 40);
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out.slice(0, 5);
 }
 
 // ---------- for Gemini ----------
@@ -793,6 +827,7 @@ const HINT: Record<string, string> = {
   refund: "cash = money back now; account = adjusted in balance",
   existing: "save_party: name of the party to change",
   question: "clarify: one short question in the user's language",
+  options: "clarify: 2-5 short answers to tap, when the answer is one of a few",
   reply: "chat: one short sentence",
 };
 

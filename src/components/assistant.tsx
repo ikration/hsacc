@@ -9,10 +9,11 @@ import { micError, micSupported, startRecording, type RecorderHandle } from "@/l
 
 type Preview = { title: string; fields: [string, string][]; lines?: { name: string; qty: string; rate: string; amount: string }[]; totals?: [string, string][]; notes?: string[] };
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: "open" | "saving" | "saved" | "failed" | "cancelled" | "replaced"; reference?: string | null; voucherId?: number | null; message?: string };
-type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft; choices?: string[] };
+type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; more?: number };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: boolean; error?: boolean; draft?: Draft; choices?: string[]; picked?: string; table?: ChatTable; brief?: string };
 type ChatSummary = { id: string; title: string; at: string; messages: number };
-type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Draft }[]; choices: string[] };
-type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string } | null; discarded: number | null; choices?: string[] };
+type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Draft; table?: ChatTable; brief?: string; choices?: string[] }[]; choices: string[] };
+type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string } | null; discarded: number | null; choices?: string[]; table?: ChatTable | null; brief?: string };
 type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
@@ -139,7 +140,11 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
     try {
       const c = await getJson<SavedChat>(`/history?id=${encodeURIComponent(id)}`);
       seq.current = 0;
-      const list: Msg[] = c.messages.map((m) => ({ id: ++seq.current, role: m.role, text: m.text, voice: m.voice, draft: m.draft }));
+      const list: Msg[] = c.messages.map((m, i) => {
+        const next = c.messages[i + 1];
+        const picked = m.choices && next?.role === "user" ? m.choices.find((x) => x.toLowerCase() === next.text.trim().toLowerCase()) : undefined;
+        return { id: ++seq.current, role: m.role, text: m.text, voice: m.voice, draft: m.draft, table: m.table, brief: m.brief, choices: m.choices, picked };
+      });
       const lastMsg = list[list.length - 1];
       if (lastMsg?.role === "assistant" && c.choices.length) lastMsg.choices = c.choices;
       setMsgs(list);
@@ -187,8 +192,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
         if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
         if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
-        out = out.map((m) => (m.choices ? { ...m, choices: undefined } : m));
-        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined }];
+        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined, table: r.table ?? undefined, brief: r.table ? r.brief : undefined }];
       });
       setReady(true);
       if (r.saved?.status === "SAVED") savedAny.current = true;
@@ -333,16 +337,30 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
             ) : (
               <div key={m.id} className="space-y-2">
                 <div className="flex items-end gap-1">
-                  <div className={`max-w-[88%] whitespace-pre-line rounded-2xl rounded-bl-md px-3.5 py-2 text-[14.5px] ${m.error ? "bg-[#fef3f2] text-[#b42318]" : "bg-bg"}`}>{m.text}</div>
-                  {!m.error && <Listen text={m.text} />}
+                  {m.table ? (
+                    <div className="w-full rounded-2xl rounded-bl-md bg-bg px-2 pb-1.5 pt-1.5">
+                      <div className="mb-1 flex items-start gap-1">
+                        <span className="min-w-0 flex-1 whitespace-pre-line pl-0.5 pt-1 text-[14px] font-semibold">{m.brief || m.table.head}</span>
+                        <Listen text={m.brief || m.table.head} />
+                      </div>
+                      <DataTable t={m.table} />
+                    </div>
+                  ) : (
+                    <div className={`max-w-[88%] whitespace-pre-line rounded-2xl rounded-bl-md px-3 py-1.5 text-[14px] leading-snug ${m.error ? "bg-[#fef3f2] text-[#b42318]" : "bg-bg"}`}>{m.text}</div>
+                  )}
+                  {!m.error && !m.table && <Listen text={m.text} />}
                 </div>
                 {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
-                {m.choices && !busy && m.id === msgs[msgs.length - 1]?.id && (
-                  <div className="flex flex-wrap gap-2">
-                    {m.choices.map((c) => (
-                      <button key={c} type="button" onClick={() => send({ text: c })} className="rounded-full border-[1.5px] border-navy bg-white px-3.5 py-1.5 text-[13.5px] font-semibold text-navy hover:bg-navy hover:text-white">{c}</button>
-                    ))}
-                  </div>
+                {m.choices && (
+                  <Choices
+                    options={m.choices}
+                    picked={m.picked}
+                    open={!busy && !m.picked && m.id === msgs[msgs.length - 1]?.id}
+                    onPick={(c) => {
+                      setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, picked: c } : y)));
+                      send({ text: c });
+                    }}
+                  />
                 )}
               </div>
             ),
@@ -443,6 +461,58 @@ function WaitWords() {
 }
 
 /** The small speaker beside a message: reads that message out loud. */
+/** A list answer as a compact table: name first, figures right-aligned, at most ten rows. */
+function DataTable({ t }: { t: ChatTable }) {
+  if (!t.rows.length) return null;
+  const ranked = t.rows.length > 2;
+  return (
+    <div className="overflow-x-auto rounded-lg bg-white">
+      <table className="w-full border-collapse text-[12.5px] tabular-nums">
+        <thead>
+          <tr className="border-b border-line">
+            {ranked && <th className="w-px" aria-label="Rank" />}
+            {t.columns.map((c, i) => (
+              <th key={i} className={`whitespace-nowrap px-1.5 pb-1 pt-1.5 text-[11px] font-semibold text-mute ${c.num ? "text-right" : "text-left"}`}>{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {t.rows.map((r, i) => (
+            <tr key={i} className="border-b border-line last:border-0 even:bg-[#fafbfc]">
+              {ranked && <td className="w-px pl-2 text-[11px] text-mute">{i + 1}</td>}
+              {r.map((v, j) => (
+                <td key={j} className={`px-1.5 py-1 ${t.columns[j]?.num ? "whitespace-nowrap text-right" : j === 0 ? "min-w-[80px] font-medium leading-tight" : "whitespace-nowrap"}`}>{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {t.more ? <div className="border-t border-line px-2 py-1 text-[11.5px] text-mute">+{t.more} more</div> : null}
+    </div>
+  );
+}
+
+/** Answers to the agent's question: tap one to send it. Once answered, the pick stays marked. */
+function Choices({ options, picked, open, onPick }: { options: string[]; picked?: string; open: boolean; onPick: (c: string) => void }) {
+  if (!open && !picked) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pick an answer">
+      {options.map((c) => (
+        <button
+          key={c}
+          type="button"
+          disabled={!open}
+          onClick={() => onPick(c)}
+          className={`rounded-full border-[1.5px] px-3 py-1 text-[13px] font-semibold ${open ? "border-navy bg-white text-navy hover:bg-navy hover:text-white" : c === picked ? "border-navy bg-navy text-white" : "border-line text-mute"}`}
+        >
+          {c === picked ? "✓ " : ""}
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Listen({ text }: { text: string }) {
   if (!text) return null;
   return (

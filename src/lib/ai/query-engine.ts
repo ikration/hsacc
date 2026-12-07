@@ -5,6 +5,7 @@ import "server-only";
 // dashboard.ts), so the figures are the same as the reports and nothing can be changed. The fields
 // of each dataset are fixed and checked before a query runs.
 import { db } from "../db";
+import { chatTable, type ChatTable } from "./chat-table";
 import { D, ZERO, type Decimal } from "../num";
 import { addDays, fromDate, monthStart, todayStr, toDate } from "../dates";
 import { partyBalances, stockPosition, dailySummary } from "../ledger";
@@ -561,15 +562,40 @@ export function fmtValue(v: string | number | boolean | null, type: FieldType): 
   return String(v);
 }
 
-/** A result as a short chat reply: the title, then one line per row. */
-export function resultText(title: string, r: QueryResult, max = 10): string {
-  if (!r.rows.length) return `${title}${r.period ? ` (${r.period.label})` : ""}: nothing found.`;
-  const lines = r.rows.slice(0, max).map((row, i) => {
-    const [first, ...rest] = row.map((v, j) => fmtValue(v, r.columns[j].type));
-    return `${r.rows.length > 1 ? `${i + 1}. ` : ""}${first}${rest.length ? " — " + rest.map((v, j) => `${r.columns[j + 1].label}: ${v}`).join(", ") : ""}`;
-  });
-  const more = r.total > max ? `\n…and ${r.total - max} more` : "";
-  return `${title}${r.period ? ` (${r.period.label})` : ""}:\n${lines.join("\n")}${more}`;
+/** A result as a short chat reply: the title, then one line per row with only the figures that matter. */
+export function resultText(title: string, r: QueryResult, sort: { field: string }[] = [], max = 10): string {
+  return tableText(resultTable(title, r, sort, max));
+}
+
+/** The plain-text form of a chat table (for older app versions, the log and reading aloud). */
+export function tableText(t: ChatTable): string {
+  if (!t.rows.length) return t.head;
+  const lines = t.rows.map((row) => "• " + row[0] + (row.length > 1 ? ": " + row.slice(1).map((v, j) => `${t.columns[j + 1].label} ${v}`).join(" · ") : ""));
+  return `${t.head}:\n${lines.join("\n")}${t.more ? `\n…and ${t.more} more` : ""}`;
+}
+
+const SHORT: Record<string, string> = { "Sold (qty)": "Sold", "Gross profit": "Profit", "Total sales": "Sales", "Last purchase rate": "Buy rate", "Last sale rate": "Sale rate", "Price margin %": "Margin %", "Days since sold": "Days unsold", "Days since payment": "Days unpaid", "Last payment from them": "Last paid", "Sales with cost": "Costed sales" };
+const whole = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+const cell = (v: string | number | boolean | null, type: FieldType) => (type === "money" && v != null && v !== "" ? (Number(v) < 0 ? "−₹" : "₹") + whole.format(Math.abs(Number(v))) : fmtValue(v, type));
+const isNum = (t: FieldType) => t === "money" || t === "number" || t === "percent";
+
+/**
+ * A result as a compact chat table: the first column (the name), the column(s) it is sorted by, then
+ * other figures up to three in all. Text columns after the first (group, unit …) and dates are left
+ * out unless the result has nothing else, so the answer shows what the question asked and no more.
+ */
+export function resultTable(title: string, r: QueryResult, sort: { field: string }[] = [], max = 10): ChatTable {
+  const head = `${title}${r.period ? ` (${r.period.label})` : ""}${r.rows.length ? "" : ": nothing found."}`;
+  const idx = r.columns.map((_, i) => i);
+  const keep = [0];
+  for (const o of sort) {
+    const i = r.columns.findIndex((c) => c.key === o.field);
+    if (i > 0 && !keep.includes(i) && keep.length < 4) keep.push(i);
+  }
+  for (const i of idx) if (keep.length < 4 && !keep.includes(i) && isNum(r.columns[i].type)) keep.push(i);
+  if (keep.length === 1) for (const i of idx) if (keep.length < 3 && !keep.includes(i)) keep.push(i);
+  const cols = keep.map((i) => r.columns[i]);
+  return chatTable(head, cols.map((c, j) => [SHORT[c.label] ?? c.label, j > 0 && isNum(c.type)]), r.rows.map((row) => keep.map((i) => cell(row[i], r.columns[i].type))), r.total, max);
 }
 
 /** The fields Gemini may use when it proposes a query (a compact catalogue, not the data). */

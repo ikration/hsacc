@@ -497,6 +497,33 @@ describe("Shop Agent", () => {
     expect(d.body.messages.some((m: { draft?: { id: number; state: string } }) => m.draft?.id === withDraft.draftId)).toBe(true);
     expect((await get("?id=bad id!")).status).toBe(400);
   });
+
+  it("lists come as a compact table, questions with options to tap, and both come back with the chat", async () => {
+    await freshMinutes();
+    const id = "conv-tables-0000000001";
+    const say = (text: string) => call(Assistant.POST, post("/assistant", { conversationId: id, text, history: [] }));
+    script();
+    const r = await say("payables");
+    expect(r.body.table).toEqual({ head: "Payable (Out): ₹10,000 from 1 parties.", columns: [{ label: "Party" }, { label: "Amount", num: true }], rows: [["ABC Suppliers", "₹10,000"]] });
+    expect(r.body.brief).toBe("Payable (Out): ₹10,000 from 1 parties.");
+    expect(r.body.speak).toBe("Payable (Out): ₹10,000 from 1 parties.");
+    expect(r.body.reply).toBe("Payable (Out): ₹10,000 from 1 parties.\n• ABC Suppliers: ₹10,000"); // older apps
+    // a one-line answer has no table
+    expect((await say("Rahul ka balance")).body.table).toBeNull();
+    // Gemini's question with answers to pick: they come as buttons, and the question stays as context
+    script([fc("clarify", { question: "Which report?", options: ["Sales", "Purchases", "sales", "Stock", ""] })]);
+    const q = await say("report dikhao kuch");
+    expect(q.body.reply).toBe("Which report?");
+    expect(q.body.choices).toEqual(["Sales", "Purchases", "Stock"]);
+    script([fc("get_sales_summary", { period: "today" })]);
+    await say("hmm zara sochke");
+    expect(promptText(seen[0])).toContain('The assistant asked: "Which report?"');
+    const chat = await call(History.GET as never, new Request(base + "/assistant/history?id=" + id, { headers: { origin: "https://localhost" } }));
+    const bot = chat.body.messages.filter((m: { role: string }) => m.role === "assistant");
+    expect(bot[0].table.rows).toEqual([["ABC Suppliers", "₹10,000"]]);
+    expect(bot[0].brief).toBe("Payable (Out): ₹10,000 from 1 parties.");
+    expect(bot[2].choices).toEqual(["Sales", "Purchases", "Stock"]);
+  });
 });
 
 /** Earlier messages move back 10 minutes: past the per-minute rate limit and any unfinished request (still today). */

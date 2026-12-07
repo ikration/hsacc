@@ -189,7 +189,14 @@ describe("AI Learning Centre", () => {
     const a = await turn("what did we buy from Zubair Supplies", "conv-centre-ask-000004");
     expect(a.body.route).toBe("query");
     expect(a.body.reply).toMatch(/Items bought from a supplier — Zubair Supplies/);
-    expect(a.body.reply).toMatch(/Lunch Box — Qty: 30/);
+    expect(a.body.reply).toMatch(/• Lunch Box: Qty 30/);
+    // the apps show a compact table: the name and the figures, no more than four columns
+    expect(a.body.table.head).toMatch(/^Items bought from a supplier — Zubair Supplies/);
+    expect(a.body.table.columns[0].label).toBe("Item");
+    expect(a.body.table.columns.length).toBeLessThanOrEqual(4);
+    expect(a.body.table.rows[0]).toContain("Lunch Box");
+    expect(a.body.brief).toBe(a.body.table.head);
+    expect(a.body.speak).toBe(a.body.table.head);
   });
 
   it("rejects suggestions for good, and keeps knowledge the owner approves", async () => {

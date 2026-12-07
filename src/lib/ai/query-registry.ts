@@ -7,8 +7,9 @@ import type { CurrentUser } from "../auth";
 import { nameKey } from "../quick-add";
 import { clean } from "./router";
 import { wordsOf } from "./quality";
-import { checkSpec, periodInText, resultText, runSpec, type QueryPeriod, type QueryResult, type QuerySpec } from "./query-engine";
+import { checkSpec, periodInText, resultTable, resultText, runSpec, type QueryPeriod, type QueryResult, type QuerySpec } from "./query-engine";
 import { ToolError } from "./data";
+import type { ChatTable } from "./chat-table";
 
 export type ActiveQuery = { id: number; key: string; title: string; description: string; spec: QuerySpec; phrases: string[] };
 let cache: { at: number; rows: ActiveQuery[] } | null = null;
@@ -90,7 +91,7 @@ export async function logRun(kind: "preview" | "activate" | "agent" | "generate"
 }
 
 /** Runs an approved query for Shop Agent's answer. */
-export async function runApproved(user: CurrentUser, key: string, values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null }): Promise<{ reply: string; result: QueryResult }> {
+export async function runApproved(user: CurrentUser, key: string, values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null }): Promise<{ reply: string; result: QueryResult; table: ChatTable }> {
   const q = (await activeQueries()).find((x) => x.key === key);
   if (!q) throw new ToolError("That saved query is not active any more.");
   const c = checkSpec(q.spec);
@@ -103,7 +104,7 @@ export async function runApproved(user: CurrentUser, key: string, values: { part
     const result = await runSpec(c.spec, values);
     await logRun("agent", { queryId: q.id, userId: user.id, ok: true, rows: result.total, ms: result.ms });
     const title = q.title + (values.party ? ` — ${values.party}` : values.item ? ` — ${values.item}` : values.group ? ` — ${values.group}` : "");
-    return { reply: resultText(title, result), result };
+    return { reply: resultText(title, result, c.spec.sort), result, table: resultTable(title, result, c.spec.sort) };
   } catch (e) {
     await logRun("agent", { queryId: q.id, userId: user.id, ok: false, error: e instanceof Error ? e.message : String(e) });
     throw e;

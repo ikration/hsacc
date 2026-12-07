@@ -13,11 +13,12 @@ type DraftState = "open" | "saving" | "saved" | "failed" | "cancelled" | "replac
 type Draft = { id: number; kind: string; preview: Preview; sensitive: boolean; state: DraftState; reference?: string | null; message?: string };
 /** A voice note as sent: its length, a small waveform drawn from the loudness while recording, and the audio to play back (kept in memory only). */
 type VoiceNote = { seconds: number; bars: number[]; src: string };
-type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; heardVoice?: boolean; error?: boolean; draft?: Draft; choices?: string[] };
+type ChatTable = { head: string; columns: { label: string; num?: boolean }[]; rows: string[][]; more?: number };
+type Msg = { id: number; role: "user" | "assistant"; text: string; voice?: VoiceNote; heardVoice?: boolean; error?: boolean; draft?: Draft; choices?: string[]; picked?: string; table?: ChatTable; brief?: string };
 type ChatSummary = { id: string; title: string; at: string; messages: number };
-type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Omit<Draft, "state"> & { state: DraftState } }[]; choices: string[] };
+type SavedChat = { id: string; messages: { role: "user" | "assistant"; text: string; voice?: boolean; at: string; draft?: Omit<Draft, "state"> & { state: DraftState }; table?: ChatTable; brief?: string; choices?: string[] }[]; choices: string[] };
 type Result = { draftId: number; status: string; reference: string | null; voucherId: number | null; message: string };
-type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: Result | null; discarded: number | null; choices?: string[] };
+type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN" | "hi-IN"; draft: Omit<Draft, "state"> | null; saved: Result | null; discarded: number | null; choices?: string[]; table?: ChatTable | null; brief?: string };
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
 const SPEAK_KEY = "hs_ai_speak";
@@ -84,7 +85,11 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
     try {
       const c = await api<SavedChat>(`/assistant/history?id=${encodeURIComponent(id)}`);
       seq.current = 0;
-      const list: Msg[] = c.messages.map((m) => ({ id: ++seq.current, role: m.role, text: m.text, heardVoice: m.voice, draft: m.draft }));
+      const list: Msg[] = c.messages.map((m, i) => {
+        const next = c.messages[i + 1];
+        const picked = m.choices && next?.role === "user" ? m.choices.find((x) => x.toLowerCase() === next.text.trim().toLowerCase()) : undefined;
+        return { id: ++seq.current, role: m.role, text: m.text, heardVoice: m.voice, draft: m.draft, table: m.table, brief: m.brief, choices: m.choices, picked };
+      });
       const last = list[list.length - 1];
       if (last?.role === "assistant" && c.choices.length) last.choices = c.choices;
       setMsgs(list);
@@ -137,8 +142,7 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         if (r.draft) out = out.map((m) => (m.draft && m.draft.state === "open" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m));
         if (r.discarded) out = out.map((m) => (m.draft?.id === r.discarded ? { ...m, draft: { ...m.draft!, state: "cancelled" as const } } : m));
         if (r.saved) out = out.map((m) => (m.draft?.id === r.saved!.draftId ? { ...m, draft: { ...m.draft!, ...stateOf(r.saved!) } } : m));
-        out = out.map((m) => (m.choices ? { ...m, choices: undefined } : m));
-        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined }];
+        return [...out, { id: ++seq.current, role: "assistant", text: r.reply, draft: r.draft ? { ...r.draft, state: "open" } : undefined, choices: r.choices?.length ? r.choices : undefined, table: r.table ?? undefined, brief: r.table ? r.brief : undefined }];
       });
       loaded.current = conv;
       setReady(true);
@@ -278,17 +282,31 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
             </div>
           ) : (
             <div key={m.id} className="ai-row">
-              <div className="ai-bubble-line">
-                <div className={"ai-bubble" + (m.error ? " err" : "")}>{m.text}</div>
-                {!m.error && <Listen text={m.text} />}
-              </div>
-              {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
-              {m.choices && !busy && m.id === msgs[msgs.length - 1]?.id && (
-                <div className="ai-choices">
-                  {m.choices.map((c) => (
-                    <button key={c} type="button" onClick={() => send({ text: c })}>{c}</button>
-                  ))}
+              {m.table ? (
+                <div className="ai-bubble ai-tcard">
+                  <div className="ai-thead">
+                    <span>{m.brief || m.table.head}</span>
+                    <Listen text={m.brief || m.table.head} />
+                  </div>
+                  <DataTable t={m.table} />
                 </div>
+              ) : (
+                <div className="ai-bubble-line">
+                  <div className={"ai-bubble" + (m.error ? " err" : "")}>{m.text}</div>
+                  {!m.error && <Listen text={m.text} />}
+                </div>
+              )}
+              {m.draft && <DraftCard d={m.draft} onConfirm={() => confirm(m.draft!)} onEdit={edit} onCancel={() => cancel(m.draft!)} />}
+              {m.choices && (
+                <Choices
+                  options={m.choices}
+                  picked={m.picked}
+                  open={!busy && !m.picked && m.id === msgs[msgs.length - 1]?.id}
+                  onPick={(c) => {
+                    setMsgs((x) => x.map((y) => (y.id === m.id ? { ...y, picked: c } : y)));
+                    send({ text: c });
+                  }}
+                />
               )}
             </div>
           ),
@@ -439,6 +457,52 @@ function VoicePlayer({ v }: { v: VoiceNote }) {
 }
 
 /** The small speaker beside a message: reads that message out loud. */
+/** A list answer as a compact table: name first, figures right-aligned, at most ten rows. */
+function DataTable({ t }: { t: ChatTable }) {
+  if (!t.rows.length) return null;
+  const ranked = t.rows.length > 2;
+  return (
+    <div className="ai-twrap">
+      <table className="ai-table">
+        <thead>
+          <tr>
+            {ranked && <th className="rk" aria-label="Rank" />}
+            {t.columns.map((c, i) => (
+              <th key={i} className={c.num ? "n" : undefined}>{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {t.rows.map((r, i) => (
+            <tr key={i}>
+              {ranked && <td className="rk">{i + 1}</td>}
+              {r.map((v, j) => (
+                <td key={j} className={t.columns[j]?.num ? "n" : j === 0 ? "nm" : undefined}>{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {t.more ? <div className="ai-tmore">+{t.more} more</div> : null}
+    </div>
+  );
+}
+
+/** Answers to the agent's question: tap one to send it. Once answered, the pick stays marked. */
+function Choices({ options, picked, open, onPick }: { options: string[]; picked?: string; open: boolean; onPick: (c: string) => void }) {
+  if (!open && !picked) return null;
+  return (
+    <div className={"ai-choices" + (open ? "" : " done")} role="group" aria-label="Pick an answer">
+      {options.map((c) => (
+        <button key={c} type="button" disabled={!open} className={c === picked ? "on" : undefined} onClick={() => onPick(c)}>
+          {c === picked && <span aria-hidden>✓ </span>}
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function Listen({ text }: { text: string }) {
   if (!text) return null;
   return (
