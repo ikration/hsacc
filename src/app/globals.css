@@ -114,3 +114,23 @@
 @keyframes agent-breathe { 0%, 100% { transform: scale(.9); opacity: .55; } 50% { transform: scale(1.18); opacity: 1; } }
 @keyframes agent-twinkle { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08) rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-orb::before, .agent-orb svg { animation: none; } }
+
+/* Login / setup page (src/components/auth-page.tsx): navy backdrop, the shop's goods drifting behind the card */
+.auth-scene { position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #135aa3 0%, var(--color-navy) 45%, #062a52 100%); }
+.auth-glow { position: absolute; inset: -20%; z-index: -1; pointer-events: none; background:
+  radial-gradient(28% 32% at 18% 78%, rgba(240, 140, 40, .20), transparent 70%),
+  radial-gradient(30% 34% at 84% 20%, rgba(90, 160, 240, .30), transparent 70%);
+  animation: auth-glow 22s ease-in-out infinite alternate; }
+.auth-goods { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.auth-good { position: absolute; color: rgba(255, 255, 255, .32); transform: rotate(var(--r)); animation: auth-drift ease-in-out infinite alternate; will-change: transform; }
+.auth-good.orange { color: rgba(250, 160, 70, .7); }
+@media (max-width: 640px) { .auth-good.wide { display: none; } .auth-good { opacity: .8; } }
+.auth-card { box-shadow: 0 24px 60px -18px rgba(3, 20, 45, .55), 0 2px 6px rgba(3, 20, 45, .15); animation: auth-card .6s cubic-bezier(.2, .8, .2, 1) both; }
+/* stitched edge, like the seam on a bag */
+.auth-card::before { content: ""; position: absolute; inset: 7px; border: 1.5px dashed rgba(11, 74, 139, .16); border-radius: 12px; pointer-events: none; }
+.auth-logo { animation: auth-logo .9s .15s cubic-bezier(.2, .9, .3, 1.3) both; }
+@keyframes auth-drift { from { transform: translate3d(0, 0, 0) rotate(var(--r)); } to { transform: translate3d(10px, -22px, 0) rotate(calc(var(--r) * -1)); } }
+@keyframes auth-glow { from { transform: translate3d(-3%, 2%, 0) scale(1); } to { transform: translate3d(3%, -2%, 0) scale(1.08); } }
+@keyframes auth-card { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes auth-logo { from { opacity: 0; transform: translateY(-8px) scale(.85); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .auth-glow, .auth-good, .auth-card, .auth-logo { animation: none; } }
