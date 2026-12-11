@@ -5,6 +5,11 @@
 //   Closing qty   = Opening qty + Purchased qty + Adjustment qty - Sold qty
 //   Cost of sales = Sold qty x Average cost
 //   Closing value = Opening value + Purchase value + Adjustment value - Cost of sales
+//
+// Selling before buying: pieces sold while there is no stock and no earlier cost get their cost from
+// the next purchase (its rate), and that earlier sale's cost and profit are corrected. Without this
+// they would count as free, and the next purchase's value would be spread over fewer pieces, pushing
+// the average cost up (e.g. 3 sold first, then 50 bought @72 showed an average of 76.60, not 72).
 
 import { D, Decimal, ZERO, money, sum } from "./num";
 
@@ -74,6 +79,8 @@ export function runProduct(events: StockEvent[], start?: StartState): ProductDay
   let q = start?.qty ?? ZERO;
   let v = start?.value ?? ZERO;
   let lastAvg = start?.lastAvg ?? ZERO;
+  // pieces sold below zero before any cost was known, waiting for the next purchase's rate
+  const pending: { day: ProductDay; line: SaleCalc; mode: InputModeT; input: Decimal; qty: Decimal }[] = [];
 
   for (const date of dates) {
     const evs = byDate.get(date)!;
@@ -83,6 +90,31 @@ export function runProduct(events: StockEvent[], start?: StartState): ProductDay
 
     const inQty = sum(ins.map((e) => e.qty));
     const inValue = sum(ins.map((e) => e.value));
+
+    // a purchase after selling below zero: the missing pieces cost the purchase rate
+    if (pending.length && inQty.gt(0)) {
+      const rate = inValue.div(inQty);
+      let left = Decimal.min(inQty, sum(pending.map((x) => x.qty)));
+      let added = ZERO;
+      while (left.gt(0) && pending.length) {
+        const x = pending[0];
+        const u = Decimal.min(left, x.qty);
+        const add = money(u.times(rate));
+        const oldSales = x.line.sales;
+        x.line.cost = x.line.cost.plus(add);
+        x.line.sales = salesFromInput(x.mode, x.input, x.line.cost);
+        x.line.profit = x.line.sales.minus(x.line.cost);
+        x.day.costOfSales = x.day.costOfSales.plus(add);
+        x.day.sales = x.day.sales.plus(x.line.sales.minus(oldSales));
+        x.day.profit = x.day.sales.minus(x.day.costOfSales);
+        added = added.plus(add);
+        left = left.minus(u);
+        x.qty = x.qty.minus(u);
+        if (x.qty.lte(0)) pending.shift();
+      }
+      // the stock below zero is now valued at that cost (it was carried at zero)
+      v = v.minus(added);
+    }
     const availQty = q.plus(inQty);
     const availValue = v.plus(inValue);
 
@@ -109,7 +141,7 @@ export function runProduct(events: StockEvent[], start?: StartState): ProductDay
     let closingValue = availValue.plus(adjValue).minus(costOfSales);
     if (closingQty.isZero()) closingValue = ZERO;
 
-    out.push({
+    const day: ProductDay = {
       date,
       openingQty: q,
       openingValue: v,
@@ -125,7 +157,18 @@ export function runProduct(events: StockEvent[], start?: StartState): ProductDay
       closingQty,
       closingValue,
       saleLines,
-    });
+    };
+    out.push(day);
+    // sold below zero with no cost known yet: the next purchase prices these pieces (last lines first)
+    if (avg.isZero()) {
+      let short = Decimal.max(ZERO, soldQty.minus(Decimal.max(ZERO, availQty.plus(adjQty))));
+      for (let i = saleLines.length - 1; i >= 0 && short.gt(0); i--) {
+        const u = Decimal.min(short, saleLines[i].qty);
+        if (u.lte(0)) continue;
+        pending.unshift({ day, line: saleLines[i], mode: sales[i].mode, input: sales[i].input, qty: u });
+        short = short.minus(u);
+      }
+    }
     q = closingQty;
     v = closingValue;
     if (!avg.isZero()) lastAvg = avg;
