@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Item } from "./api";
-import { money, nice, qtyText } from "./format";
+import { moneyShort, nice, qtyText } from "./format";
 import { Icon } from "./icons";
 import { Empty, PullScroll, Spinner, useBack } from "./ui";
 
@@ -22,8 +22,8 @@ type Sort = "name" | "qty";
 
 const isOut = (i: StockItem) => i.stock <= 0;
 const isLow = (i: StockItem) => i.low || i.stock < 0;
-/** red below zero, orange at or under the low-stock level, grey at zero */
-const level = (i: StockItem) => (i.stock < 0 ? "short" : i.low ? "low" : i.stock === 0 ? "zero" : "ok");
+/** red below zero or at zero (out of stock), orange at or under the item's low-stock level */
+const level = (i: StockItem) => (i.stock < 0 ? "short" : i.stock === 0 ? "zero" : i.low ? "low" : "ok");
 
 function readCache(): StockAnswer | null {
   try {
@@ -169,7 +169,7 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
               </button>
               <div>
                 <div className="fig-l">Stock value</div>
-                <div className="fig-v">{money(counts.value)}</div>
+                <div className="fig-v">{moneyShort(Math.round(counts.value))}</div>
               </div>
             </div>
           )}

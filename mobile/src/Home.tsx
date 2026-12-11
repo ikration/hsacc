@@ -223,7 +223,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 })}
               </Fold>
             )}
-            <div className="foot-note">Tap a section to open it, and a figure to see the entries behind it. Reports, inventory and edits are in More.</div>
+            <div className="foot-note">Tap a section to open it, and a figure to see the entries behind it. Stock is under Inventory at the top; reports and edits are in More. Pull down to refresh.</div>
           </>
         )}
       </PullScroll>
