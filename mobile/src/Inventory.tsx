@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Item } from "./api";
-import { moneyShort, nice, qtyText } from "./format";
+import { dateText, money, moneyShort, nice, qtyText } from "./format";
 import { Icon } from "./icons";
 import { Empty, PullScroll, Spinner, useBack } from "./ui";
 
@@ -48,9 +48,10 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
   const [group, setGroup] = useState<number | null>(null);
   const [sort, setSort] = useState<Sort>("name");
   const [limit, setLimit] = useState(STEP);
+  const [open, setOpen] = useState<StockItem | null>(null);
   const seq = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  useBack(active, onClose);
+  useBack(active && !open, onClose);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -226,7 +227,8 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
                 {shown.slice(0, limit).map((i) => {
                   const lv = level(i);
                   return (
-                    <li key={i.id} className={"inv-row lv-" + lv}>
+                    <li key={i.id}>
+                      <button type="button" className={"inv-row lv-" + lv} onClick={() => setOpen(i)}>
                       <div className="inv-main">
                         <b>{nice(i.name)}</b>
                         <small>
@@ -240,6 +242,10 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
                         <b>{qtyText(i.stock)}</b>
                         <small>{i.unit}</small>
                       </div>
+                      <span className="inv-chev" aria-hidden>
+                        <Icon name="chevron" size={16} />
+                      </span>
+                      </button>
                     </li>
                   );
                 })}
@@ -252,6 +258,146 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
                 </div>
               )}
               <div className="foot-note">Pull down to refresh. Low stock uses each item's low-stock level from the portal.</div>
+            </>
+          )}
+        </PullScroll>
+      </div>
+      {open && <ItemView item={open} active={active} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+/** One item, as /stock/:id sends it (portals from app 1.0.32). */
+type ItemDetail = {
+  id: number;
+  name: string;
+  code: string | null;
+  unit: string;
+  group: string;
+  stock: number;
+  value: number;
+  avgCost: number;
+  lowAt: number;
+  low: boolean;
+  lastPurchase: { rate: number; date: string; party: string | null } | null;
+  lastSale: { rate: number; date: string; party: string | null } | null;
+  entries: { id: number; number: string; type: string; label: string; date: string; party: string | null; change: number; rate: number | null }[];
+};
+
+/** Tapped item: stock now, value, prices and the latest entries that moved it. */
+function ItemView({ item, active, onClose }: { item: StockItem; active: boolean; onClose: () => void }) {
+  const [d, setD] = useState<ItemDetail | null>(null);
+  const [err, setErr] = useState("");
+  const [old, setOld] = useState(false);
+  useBack(active, onClose);
+  const load = useCallback(async () => {
+    setErr("");
+    try {
+      setD(await api<ItemDetail>(`/stock/${item.id}`));
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) setOld(true);
+      else setErr((e as Error).message);
+    }
+  }, [item.id]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // the list's figures show at once; the detail fills in the rest
+  const stock = d?.stock ?? item.stock;
+  const lowAt = d?.lowAt ?? item.lowAt;
+  const lv = level({ ...item, stock, low: d?.low ?? item.low });
+  const unit = item.unit;
+  return (
+    <div className="layer">
+      <div className="screen">
+        <header className="bar">
+          <button type="button" className="icon-btn" aria-label="Back" onClick={onClose}>
+            <Icon name="back" size={24} />
+          </button>
+          <div className="bar-t">
+            <h1 className="ellipsis">{nice(item.name)}</h1>
+            <small>{[item.code, nice(item.group)].filter(Boolean).join(" · ") || "Item"}</small>
+          </div>
+        </header>
+        <PullScroll onRefresh={load}>
+          <div className={"panel inv-hero lv-" + lv}>
+            <div className="fig-l">In stock now</div>
+            <div className="inv-hero-q">
+              <b>{qtyText(stock)}</b> <span>{unit}</span>
+            </div>
+            <div className="inv-hero-s">
+              {lv === "short" && <span className="inv-tag short">Below zero: count and adjust in the portal</span>}
+              {lv === "zero" && <span className="inv-tag zero">Out of stock</span>}
+              {lv === "low" && <span className="inv-tag low">Low stock</span>}
+              {lv === "ok" && <span className="inv-tag ok">In stock</span>}
+              <span>{lowAt > 0 ? `Low-stock level ${qtyText(lowAt)} ${unit}` : "No low-stock level set"}</span>
+            </div>
+          </div>
+
+          {d && (
+            <div className="panel figs" style={{ marginTop: 10 }}>
+              <div>
+                <div className="fig-l">Stock value</div>
+                <div className="fig-v">{moneyShort(Math.round(d.value))}</div>
+              </div>
+              <div>
+                <div className="fig-l">Avg cost / {unit}</div>
+                <div className="fig-v">{money(d.avgCost)}</div>
+              </div>
+              <div>
+                <div className="fig-l">Last purchase rate</div>
+                <div className="fig-v">{d.lastPurchase ? money(d.lastPurchase.rate) : "–"}</div>
+                {d.lastPurchase && <div className="fig-s">{[dateText(d.lastPurchase.date), d.lastPurchase.party && nice(d.lastPurchase.party)].filter(Boolean).join(" · ")}</div>}
+              </div>
+              <div>
+                <div className="fig-l">Last sale rate</div>
+                <div className="fig-v">{d.lastSale ? money(d.lastSale.rate) : "–"}</div>
+                {d.lastSale && <div className="fig-s">{[dateText(d.lastSale.date), d.lastSale.party && nice(d.lastSale.party)].filter(Boolean).join(" · ")}</div>}
+              </div>
+            </div>
+          )}
+
+          {err && (
+            <div className="pad" style={{ marginTop: 12 }}>
+              <div className="error-box">
+                {err}{" "}
+                <button type="button" className="link" onClick={load}>
+                  Try again
+                </button>
+              </div>
+            </div>
+          )}
+          {old && <div className="pad" style={{ marginTop: 12 }}><div className="hint">Update the portal to see this item's prices and entries.</div></div>}
+          {!d && !err && !old && <Spinner />}
+
+          {d && (
+            <>
+              <div className="inv-head">
+                <span>Latest entries</span>
+                <span>Stock change</span>
+              </div>
+              {d.entries.length === 0 ? (
+                <Empty title="No entries yet" text="Purchases, sales and adjustments of this item will show here." />
+              ) : (
+                <ul className="list inv-list">
+                  {d.entries.map((e, n) => (
+                    <li key={e.id + "-" + n} className="inv-entry">
+                      <div className="inv-main">
+                        <b>
+                          {e.label} <span className="inv-num">{e.number}</span>
+                        </b>
+                        <small>{[dateText(e.date), e.party && nice(e.party), e.rate != null && e.rate > 0 ? `@ ${money(e.rate)}` : null].filter(Boolean).join(" · ")}</small>
+                      </div>
+                      <div className={"inv-change " + (e.change > 0 ? "t-in" : e.change < 0 ? "t-out" : "")}>
+                        {e.change > 0 ? "+" : ""}
+                        {qtyText(e.change)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="foot-note">The latest 30 entries. The full day-by-day movement is on the portal's Stock page.</div>
             </>
           )}
         </PullScroll>

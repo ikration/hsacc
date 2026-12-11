@@ -1195,3 +1195,18 @@ body.kb .fab { display: none; }
 .lv-zero { box-shadow: inset 3px 0 0 var(--bad); }
 .lv-zero .inv-qty b { color: var(--bad); }
 .inv-search input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+/* Inventory: tappable rows and the item page (1.0.32) */
+button.inv-row { width: 100%; border: 0; background: #fff; text-align: left; font: inherit; color: inherit; }
+button.inv-row:active { background: var(--soft); }
+.inv-chev { color: var(--muted); display: flex; margin-left: -4px; margin-right: -4px; }
+.inv-hero { margin-top: 14px; padding: 16px; }
+.inv-hero-q { margin-top: 2px; }
+.inv-hero-q b { font-size: 38px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.inv-hero-q span { font-size: 16px; color: var(--muted); font-weight: 600; }
+.inv-hero-s { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.inv-hero.lv-low .inv-hero-q b { color: var(--warn); }
+.inv-hero.lv-short .inv-hero-q b, .inv-hero.lv-zero .inv-hero-q b { color: var(--bad); }
+.inv-tag.ok { background: var(--good-bg); color: var(--good); }
+.inv-entry { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+.inv-num { font-weight: 500; color: var(--muted); font-size: 13px; }
+.inv-change { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
