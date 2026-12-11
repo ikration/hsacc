@@ -15,7 +15,7 @@ type Tx = Prisma.TransactionClient;
 type AnyTx = Tx | typeof db;
 
 const STOCK_LOCK = 4821;
-const CALC_VERSION = "2"; // 2: sale invoices and retail sale entries
+const CALC_VERSION = "3"; // 2: sale invoices and retail sale entries. 3: pieces sold before buying cost the next purchase rate
 
 /** Purchases, opening stock, adjustments and sale lines per product, optionally from a date on. */
 export async function loadStockEvents(tx: AnyTx = db, productIds?: number[], from?: string | null) {
@@ -54,8 +54,31 @@ export async function loadStockEvents(tx: AnyTx = db, productIds?: number[], fro
  */
 export async function refreshStock(tx: Tx, productIds: number[] | "all", from: string | null) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${STOCK_LOCK})`;
-  const ids = productIds === "all" ? (await tx.product.findMany({ select: { id: true } })).map((p) => p.id) : [...new Set(productIds)];
+  let ids = productIds === "all" ? (await tx.product.findMany({ select: { id: true } })).map((p) => p.id) : [...new Set(productIds)];
   if (!ids.length) return;
+
+  // Stock below zero with no cost known yet is waiting for a purchase to price it, and that purchase
+  // corrects the earlier sales too: those products are recalculated from the start of their history.
+  if (from) {
+    const waiting = await tx.$queryRaw<{ productId: number }[]>`
+      SELECT p."productId" FROM (
+        SELECT DISTINCT ON ("productId") "productId", "closingQty" FROM "StockDay"
+        WHERE "productId" = ANY(${ids}::int[]) AND "date" < ${from}::date ORDER BY "productId", "date" DESC
+      ) p
+      WHERE p."closingQty" < 0 AND NOT EXISTS (
+        SELECT 1 FROM "StockDay" s WHERE s."productId" = p."productId" AND s."date" < ${from}::date AND s."avgCost" <> 0
+      )`;
+    if (waiting.length) {
+      const full = new Set(waiting.map((w) => w.productId));
+      await refreshStockFrom(tx, [...full], null);
+      ids = ids.filter((id) => !full.has(id));
+      if (!ids.length) return;
+    }
+  }
+  await refreshStockFrom(tx, ids, from);
+}
+
+async function refreshStockFrom(tx: Tx, ids: number[], from: string | null) {
 
   const start = new Map<number, StartState>();
   if (from) {

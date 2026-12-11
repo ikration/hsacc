@@ -342,4 +342,17 @@ describe("mobile API", () => {
     expect(r.body.week).toHaveLength(7);
     expect(r.body.recent.length).toBeGreaterThan(0);
   });
+  it("a purchase after selling below zero prices those pieces, even when saved later", async () => {
+    const g = (await db.productGroup.findFirst())!.id;
+    const denim = (await db.product.create({ data: { name: "Denim pocket", groupId: g } })).id;
+    const y = new Date(Date.parse(today + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
+    const s = await call(Sales.POST, post("/sales", { clientKey: key("dn-s"), date: y, partyId: cust, received: 0, lines: [{ productId: denim, qty: 3, rate: 80 }] }));
+    expect(s.status).toBe(200);
+    const p = await call(Purchases.POST, post("/purchases", { clientKey: key("dn-p"), date: today, partyId: sup, paid: 0, lines: [{ productId: denim, qty: 50, rate: 72 }] }));
+    expect(p.status).toBe(200);
+    const one = await call(StockOne.GET, get(`/stock/${denim}`), { params: Promise.resolve({ id: String(denim) }) });
+    expect(one.body).toMatchObject({ stock: 47, avgCost: 72, value: 3384 });
+    const line = await db.voucherLine.findFirst({ where: { productId: denim, voucher: { type: "SALE" } } });
+    expect(Number(line!.cost)).toBe(216);
+  });
 });

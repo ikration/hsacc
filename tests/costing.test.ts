@@ -52,6 +52,43 @@ describe("weighted average costing", () => {
     expect(days[1].costOfSales.toFixed(2)).toBe("450.00");
   });
 
+  it("costs pieces sold before any purchase at the next purchase rate, and corrects that sale", () => {
+    // the owner's case: 3 sold first, then 16 + 17 bought @72, then 3 sold and 17 more bought @72
+    const days = runProduct([
+      SALE("2026-12-07", 3, 240),
+      IN("2026-12-08", 16, 1152),
+      IN("2026-12-08", 17, 1224),
+      SALE("2026-12-09", 3, 240, "SALES", 2),
+      IN("2026-12-09", 17, 1224),
+    ]);
+    const [d7, d8, d9] = days;
+    expect(d7.costOfSales.toFixed(2)).toBe("216.00");
+    expect(d7.saleLines[0].cost.toFixed(2)).toBe("216.00");
+    expect(d7.profit.toFixed(2)).toBe("24.00");
+    expect(d8.avgCost.toString()).toBe("72");
+    expect(d9.avgCost.toString()).toBe("72");
+    expect(d9.closingQty.toString()).toBe("44");
+    expect(d9.closingValue.toFixed(2)).toBe("3168.00");
+  });
+
+  it("prices only the pieces that were short, and re-works sales typed as profit or markup", () => {
+    const days = runProduct([IN("2026-11-01", 2, 0), SALE("2026-11-02", 5, 20, "MARKUP_PCT"), IN("2026-11-03", 10, 100)]);
+    // 2 free pieces cost nothing; the 3 short pieces cost the purchase rate of 10
+    expect(days[1].saleLines[0].cost.toFixed(2)).toBe("30.00");
+    expect(days[1].saleLines[0].sales.toFixed(2)).toBe("36.00");
+    expect(days[2].avgCost.toString()).toBe("10");
+    expect(days[2].closingQty.toString()).toBe("7");
+    expect(days[2].closingValue.toFixed(2)).toBe("70.00");
+  });
+
+  it("spreads a short sale over several smaller purchases", () => {
+    const days = runProduct([SALE("2026-11-01", 5, 500), IN("2026-11-02", 2, 20), IN("2026-11-03", 10, 150)]);
+    expect(days[0].costOfSales.toFixed(2)).toBe("65.00"); // 2 @10 + 3 @15
+    expect(days[1].closingQty.toString()).toBe("-3");
+    expect(days[2].avgCost.toString()).toBe("15");
+    expect(days[2].closingValue.toFixed(2)).toBe("105.00");
+  });
+
   it("values adjustments at average cost and empties to exactly zero", () => {
     const days = runProduct([IN("2026-11-01", 3, 100), { date: "2026-11-01", kind: "ADJ", qty: D(-3) }]);
     expect(days[0].closingQty.toString()).toBe("0");
