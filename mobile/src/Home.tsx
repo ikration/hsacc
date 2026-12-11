@@ -6,6 +6,7 @@ import { Fold, PullScroll, Spinner } from "./ui";
 import { MoreButton } from "./nav";
 import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
+import { Inventory } from "./Inventory";
 
 /** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
 export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports", party?: Party) => void;
@@ -62,10 +63,11 @@ function short(n: number) {
 export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
   const [s, setS] = useState<Summary | null>(null);
   const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [, setBusy] = useState(false);
   // a figure tapped: the entries behind it, or the parties behind To receive / To pay
   const [today, setToday] = useState<TodayKind | null>(null);
   const [owed, setOwed] = useState<"receivable" | "payable" | null>(null);
+  const [stock, setStock] = useState(false);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -96,8 +98,10 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
         <div className="home-head">
           <img src="hs-logo.png" alt="Husaini Shop" />
           <span className="grow" />
-          <button type="button" className="icon-btn" aria-label="Refresh" disabled={busy} onClick={load}>
-            <Icon name="refresh" size={21} />
+          {/* Inventory where Refresh used to be; Home still refreshes when pulled down */}
+          <button type="button" className="inv-btn" aria-label="Inventory: stock in hand" onClick={() => setStock(true)}>
+            <Icon name="stock" size={19} />
+            <span>Inventory</span>
           </button>
           <MoreButton label />
         </div>
@@ -219,10 +223,11 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 })}
               </Fold>
             )}
-            <div className="foot-note">Tap a section to open it, and a figure to see the entries behind it. Reports, inventory and edits are in More.</div>
+            <div className="foot-note">Tap a section to open it, and a figure to see the entries behind it. Stock is under Inventory at the top; reports and edits are in More. Pull down to refresh.</div>
           </>
         )}
       </PullScroll>
+      {stock && <Inventory active={active} onClose={() => setStock(false)} />}
       {today && <TodayList kind={today} active={active} editor={canEdit(me)} onClose={() => setToday(null)} />}
       {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     </div>

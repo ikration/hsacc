@@ -33,6 +33,8 @@ import { resetDb } from "./reset";
 import * as Login from "@/app/api/mobile/login/route";
 import * as Me from "@/app/api/mobile/me/route";
 import * as Items from "@/app/api/mobile/items/route";
+import * as Stock from "@/app/api/mobile/stock/route";
+import * as StockOne from "@/app/api/mobile/stock/[id]/route";
 import * as Parties from "@/app/api/mobile/parties/route";
 import * as Sales from "@/app/api/mobile/sales/route";
 import * as SaleOne from "@/app/api/mobile/sales/[id]/route";
@@ -141,6 +143,27 @@ describe("mobile API", () => {
     const again = await call(Purchases.POST, post("/purchases", { clientKey: key("p1"), date: today, partyId: sup, paid: 1000, accountId: cash, lines: [{ productId: bags, qty: 10, rate: 200 }] }));
     expect(again.body.number).toBe("P-0001");
     expect(await db.voucher.count({ where: { type: "PURCHASE" } })).toBe(1);
+  });
+
+  it("lists stock in hand for the Inventory screen, with low-stock flags", async () => {
+    await db.product.update({ where: { id: duffle }, data: { lowStockQty: 5 } });
+    const r = await call(Stock.GET, get("/stock"));
+    expect(r.status).toBe(200);
+    expect(r.body.groups.map((g: { name: string }) => g.name)).toEqual(["Bags"]);
+    const by = Object.fromEntries(r.body.items.map((i: { name: string }) => [i.name, i]));
+    expect(by["Bags assorted"]).toMatchObject({ stock: 10, unit: "pcs", group: "Bags", low: false, value: 2000 });
+    expect(by["Duffle bag 18in"]).toMatchObject({ stock: 5, code: "DF18", lowAt: 5, low: true });
+    expect(by["Pitto bag"]).toMatchObject({ stock: 0, low: false });
+    await db.product.update({ where: { id: duffle }, data: { lowStockQty: 0 } });
+  });
+
+  it("opens one item with stock, last purchase price and its entries", async () => {
+    const r = await call(StockOne.GET, get(`/stock/${duffle}`), { params: Promise.resolve({ id: String(duffle) }) });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ name: "Duffle bag 18in", code: "DF18", stock: 5, avgCost: 300, value: 1500, lastPurchase: { rate: 300, party: "Pradeep bhai Jhole" }, lastSale: null });
+    expect(r.body.entries).toEqual([expect.objectContaining({ number: "P-0001", label: "Purchase", change: 5, rate: 300 })]);
+    const none = await call(StockOne.GET, get("/stock/99999"), { params: Promise.resolve({ id: "99999" }) });
+    expect(none.status).toBe(404);
   });
 
   it("saves a multi-item sale with discount: stock down, customer outstanding, bank up", async () => {
