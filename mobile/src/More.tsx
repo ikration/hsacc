@@ -6,12 +6,13 @@ import { Icon, type IconName } from "./icons";
 import { Fold, useUi } from "./ui";
 import { PartyList } from "./Parties";
 import { Reports } from "./Reports";
+import { Inventory } from "./Inventory";
 
 declare const __APP_VERSION__: string;
 
 // Pages that live in the web portal; tapping opens them in the phone's browser
 const PORTAL: { path: string; label: string; icon: IconName }[] = [
-  { path: "/stock", label: "Inventory", icon: "stock" },
+  { path: "/stock", label: "Stock (portal)", icon: "stock" },
   { path: "/reports", label: "All reports (portal)", icon: "reports" },
   { path: "/accounts", label: "Cash & Bank", icon: "bank" },
   { path: "/expenses", label: "Expenses", icon: "expense" },
@@ -22,6 +23,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
   const ui = useUi();
   const [parties, setParties] = useState(false);
   const [reports, setReports] = useState(false);
+  const [stock, setStock] = useState(false);
   // "Reports & PDFs" on Home opens the reports screen straight away
   const seen = useRef(reportsSignal);
   useEffect(() => {
@@ -45,6 +47,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
     seenReset.current = resetSignal;
     setParties(false);
     setReports(false);
+    setStock(false);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [resetSignal]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -86,6 +89,18 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
               <Icon name="customers" />
               <span className="grow">Parties</span>
               <small className="menu-sub">Receivable (In) · Payable (Out) · Statements</small>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+        </ul>
+
+        <div className="cap">Stock</div>
+        <ul className="menu">
+          <li>
+            <button type="button" onClick={() => setStock(true)}>
+              <Icon name="stock" />
+              <span className="grow">Inventory</span>
+              <small className="menu-sub">Stock in hand · Low stock · Search</small>
               <Icon name="chevron" size={16} />
             </button>
           </li>
@@ -140,6 +155,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
       </div>
     </div>
     {parties && <PartyList active={active} onClose={() => setParties(false)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
+    {stock && <Inventory active={active} onClose={() => setStock(false)} />}
     {reports && <Reports active={active} onClose={() => setReports(false)} />}
     </>
   );
