@@ -42,6 +42,8 @@ import * as Purchases from "@/app/api/mobile/purchases/route";
 import * as Money from "@/app/api/mobile/money/route";
 import * as Summary from "@/app/api/mobile/summary/route";
 import * as DaySales from "@/app/api/mobile/day-sales/route";
+import * as SalesByDate from "@/app/api/mobile/sales-by-date/route";
+import * as Pdf from "@/app/api/mobile/pdf/route";
 import * as Statement from "@/app/api/mobile/statement/[id]/route";
 import * as StatementPdf from "@/app/api/mobile/statement/[id]/pdf/route";
 
@@ -313,6 +315,31 @@ describe("mobile API", () => {
     const none = await call(DaySales.POST, post("/day-sales", { clientKey: key("day3"), date: today, groupId: g, sales: 500 }));
     expect(none.body.error).toMatch(/margin/);
     await db.voucher.delete({ where: { id: r.body.id } }); // keep later balance checks as they were
+  });
+
+  it("date-wise sales: retail, wholesale, profit, share % and margin % per day, with a date filter", async () => {
+    const day = (d: string, channel: "RETAIL" | "WHOLESALE", sales: number, profit: number) => db.dailySalesTotal.create({ data: { date: new Date(d + "T00:00:00Z"), channel, sales, profit, sourceKey: `dw-${d}-${channel}` } });
+    await day("2025-03-10", "RETAIL", 6000, 900);
+    await day("2025-03-10", "WHOLESALE", 4000, 400);
+    await day("2025-03-12", "RETAIL", 2000, 500);
+    const r = await call(SalesByDate.GET, get("/sales-by-date?from=2025-03-01&to=2025-03-31"));
+    expect(r.status).toBe(200);
+    expect(r.body.rows.map((x: { date: string }) => x.date)).toEqual(["2025-03-12", "2025-03-10"]); // latest first, only days with sales
+    const d10 = r.body.rows[1];
+    expect(d10.retail).toMatchObject({ sales: 6000, profit: 900, marginPct: 15, sharePct: 60 });
+    expect(d10.wholesale).toMatchObject({ sales: 4000, profit: 400, marginPct: 10, sharePct: 40 });
+    expect(d10.total).toMatchObject({ sales: 10000, profit: 1300, marginPct: 13, pending: 0 });
+    expect(r.body.total).toMatchObject({ days: 2, total: { sales: 12000, profit: 1800, marginPct: 15 }, retail: { sales: 8000, sharePct: 66.7 }, wholesale: { sales: 4000, sharePct: 33.3 } });
+    // the filter: one day only, and From / To typed the wrong way round
+    const one = await call(SalesByDate.GET, get("/sales-by-date?from=2025-03-12&to=2025-03-11"));
+    expect(one.body).toMatchObject({ from: "2025-03-11", to: "2025-03-12" });
+    expect(one.body.rows).toHaveLength(1);
+    // the day's 4-page Daily Report PDF is downloadable from the app
+    const pdf = await call(Pdf.GET, get("/pdf?doc=dailyreport&date=2025-03-10"));
+    expect(pdf.status).toBe(200);
+    expect(pdf.body.filename).toMatch(/DailyReport_2025-03-10\.pdf$/);
+    expect(Buffer.from(pdf.body.base64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
+    await db.dailySalesTotal.deleteMany({ where: { sourceKey: { startsWith: "dw-" } } });
   });
 
   it("three taps at once still save one sale, and all get its number", async () => {

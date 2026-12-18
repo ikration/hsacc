@@ -7,6 +7,7 @@ import { Fold, useUi } from "./ui";
 import { PartyList } from "./Parties";
 import { Reports } from "./Reports";
 import { Inventory } from "./Inventory";
+import { DailySales } from "./DailySales";
 
 declare const __APP_VERSION__: string;
 
@@ -24,6 +25,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
   const [parties, setParties] = useState(false);
   const [reports, setReports] = useState(false);
   const [stock, setStock] = useState(false);
+  const [dateWise, setDateWise] = useState(false);
   // "Reports & PDFs" on Home opens the reports screen straight away
   const seen = useRef(reportsSignal);
   useEffect(() => {
@@ -48,6 +50,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
     setParties(false);
     setReports(false);
     setStock(false);
+    setDateWise(false);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [resetSignal]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -109,6 +112,14 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
         <div className="cap">Reports</div>
         <ul className="menu">
           <li>
+            <button type="button" onClick={() => setDateWise(true)}>
+              <Icon name="calendar" />
+              <span className="grow">Date-wise sales</span>
+              <small className="menu-sub">Retail · Wholesale · Profit %</small>
+              <Icon name="chevron" size={16} />
+            </button>
+          </li>
+          <li>
             <button type="button" onClick={() => setReports(true)}>
               <Icon name="reports" />
               <span className="grow">Reports &amp; PDFs</span>
@@ -156,6 +167,7 @@ export function More({ me, onLogout, go, active, reportsSignal = 0, partiesSigna
     </div>
     {parties && <PartyList active={active} onClose={() => setParties(false)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     {stock && <Inventory active={active} onClose={() => setStock(false)} />}
+    {dateWise && <DailySales active={active} onClose={() => setDateWise(false)} />}
     {reports && <Reports active={active} onClose={() => setReports(false)} />}
     </>
   );

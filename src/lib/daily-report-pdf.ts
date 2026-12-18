@@ -3,7 +3,7 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { getShopProfile, type ShopProfile } from "./pdf/profile";
 import { drawShopHeader, drawFooter, embedFonts, embedLogo, footerHeight, nowStamp } from "./pdf/template";
 import type { DailyReport, FlowSide } from "./daily-report";
-import { fmtMoney, type Decimal } from "./num";
+import { fmtMoney, ZERO, type Decimal } from "./num";
 
 const W = 595.28, H = 841.89, M = 40;
 const NAVY = rgb(9 / 255, 70 / 255, 125 / 255), INK = rgb(0.12, 0.14, 0.18), MUTE = rgb(0.42, 0.45, 0.5), LINE = rgb(0.85, 0.87, 0.9), TINT = rgb(0.93, 0.95, 0.98), BAD = rgb(0.75, 0.1, 0.1);
@@ -148,12 +148,37 @@ function wholesalePage(p: Pg, d: DailyReport["wholesale"]) {
   const t = d.total;
   table(
     p,
-    [{ title: "Customer", w: 78 }, { title: "Group", w: 54 }, { title: "Item", w: 70 }, { title: "Qty × price", w: 66 }, { title: "Narration", w: 74 }, { title: "Sales value", w: 62, right: true }, { title: "Cost", w: 58, right: true }, { title: "Profit", w: 58, right: true }, { title: "Received", w: 58, right: true }, { title: "Due", w: 62, right: true }],
-    d.rows.map((x) => [x.customer, x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "Pending" : r(x.cost), x.profit === null ? "–" : r(x.profit), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
-    d.rows.length ? ["Total", "", "", "", "", r(t.sales), t.profit === null ? "Pending" : r(t.cost), t.profit === null ? "–" : r(t.profit), r(t.received), r(t.outstanding)] : null,
+    [{ title: "Customer", w: 70 }, { title: "Group", w: 44 }, { title: "Item", w: 54 }, { title: "Qty × price", w: 50 }, { title: "Narration", w: 58 }, { title: "Sales value", w: 64, right: true }, { title: "Cost", w: 62, right: true }, { title: "Profit", w: 58, right: true }, { title: "Margin", w: 40, right: true }, { title: "Received", w: 60, right: true }, { title: "Due", w: 58, right: true }],
+    d.rows.map((x) => [x.customer, x.group, x.item, x.qtyPrice, x.narration, r(x.sales), x.cost === null ? "Pending" : r(x.cost), x.profit === null ? "–" : r(x.profit), pctOf(x.profit, x.sales), x.received === null ? "" : r(x.received), x.outstanding === null ? "" : r(x.outstanding)]),
+    d.rows.length ? ["Total", "", "", "", "", r(t.sales), t.profit === null ? "Pending" : r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.costedSales), r(t.received), r(t.outstanding)] : null,
     "No wholesale sales recorded for this date.",
   );
   pendingNote(p, t.pendingSales);
+}
+
+/**
+ * The day's sales at a glance, at the top of page 1: retail and wholesale sales with their share of
+ * the day (%), cost, gross profit and margin % (profit ÷ sales with a cost entered).
+ */
+function daySummary(p: Pg, d: DailyReport) {
+  const day = d.retail.total.sales.plus(d.wholesale.total.sales);
+  const share = (v: Decimal) => (day.isZero() ? "–" : v.div(day).times(100).toFixed(1) + "%");
+  const line = (label: string, t: DailyReport["retail"]["total"]) => [label, r(t.sales), share(t.sales), t.profit === null ? (t.sales.isZero() ? "–" : "Pending") : r(t.cost), t.profit === null ? "–" : r(t.profit), pctOf(t.profit, t.costedSales)];
+  const rt = d.retail.total, wt = d.wholesale.total;
+  const profit = rt.profit === null && wt.profit === null ? null : (rt.profit ?? ZERO).plus(wt.profit ?? ZERO);
+  const costed = rt.costedSales.plus(wt.costedSales);
+  p.text("Day summary", M, p.y - 2, 11, { bold: true, color: NAVY });
+  p.y -= 10;
+  table(
+    p,
+    [{ title: "Sales", w: 110 }, { title: "Sales value", w: 90, right: true }, { title: "Share of day", w: 72, right: true }, { title: "Cost", w: 84, right: true }, { title: "Gross profit", w: 84, right: true }, { title: "Margin %", w: 64, right: true }],
+    [line("Retail", rt), line("Wholesale", wt)],
+    ["Total", r(day), day.isZero() ? "–" : "100%", profit === null ? (day.isZero() ? "–" : "Pending") : r(rt.cost.plus(wt.cost)), profit === null ? "–" : r(profit), pctOf(profit, costed)],
+    "",
+  );
+  p.y -= 10;
+  p.text("Retail sales lines", M, p.y - 2, 11, { bold: true, color: NAVY });
+  p.y -= 10;
 }
 
 /** Under a sales table: how much of the day's sales has no cost entered yet. */
@@ -233,7 +258,8 @@ export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
   const pages = [0, 1, 2, 3].map(() => new Pg(doc.addPage([W, H]), f, b));
 
   // 1. Retail
-  header(pages[0], d.date, "Retail Sales", "The day's retail (counter) sales as entered, by group, item and narration.", shop, logo);
+  header(pages[0], d.date, "Retail Sales", "The day's retail (counter) sales as entered, by group, item and narration. Share = part of the day's total sales; margin % = gross profit ÷ sales with a cost entered.", shop, logo);
+  daySummary(pages[0], d);
   retailPage(pages[0], d.retail);
 
   // 2. Wholesale
