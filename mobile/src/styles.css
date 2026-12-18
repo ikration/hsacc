@@ -1210,3 +1210,57 @@ button.inv-row:active { background: var(--soft); }
 .inv-entry { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
 .inv-num { font-weight: 500; color: var(--muted); font-size: 13px; }
 .inv-change { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+/* Date-wise sales (1.0.33): period chips, summary with retail / wholesale share, day chart and day list */
+.dw-custom { margin-top: 12px; }
+.dw-period { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13.5px; font-weight: 600; color: var(--navy); }
+.dw-grow { flex: 1; min-width: 0; }
+.dw-count { color: var(--muted); font-size: 13px; }
+.dw-sum { margin-top: 12px; }
+.dw-total { padding: 14px 14px 10px; }
+.dw-profit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 6px; font-size: 14px; color: var(--muted); }
+.dw-profit b { font-variant-numeric: tabular-nums; margin-left: 2px; }
+.dw-badge { display: inline-block; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: var(--good-bg); color: var(--good); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dw-badge.bad { background: var(--bad-bg); color: var(--bad); }
+.dw-badge.muted { background: var(--soft); color: var(--muted); }
+.dw-split { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--soft); margin: 0 14px 12px; }
+.dw-split.thin { height: 5px; margin: 8px 0 6px; }
+.dw-split i { display: block; height: 100%; }
+.dw-split i.r, .dw-sw.r, .dw-stack i.r { background: #7aa7f7; }
+.dw-split i.w, .dw-sw.w, .dw-stack i.w { background: #1d4ed8; }
+.dw-sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 3px; vertical-align: 0; }
+.dw-warn { background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 600; padding: 9px 14px; border-top: 1px solid var(--line); }
+.dw-chart { display: flex; align-items: stretch; gap: 4px; height: 150px; padding: 10px 10px 6px; overflow-x: auto; }
+.dw-col { flex: 1 0 18px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; border: 0; background: none; padding: 0; font: inherit; color: var(--muted); }
+.dw-chart.dense .dw-col { flex-basis: 12px; }
+.dw-col small { font-size: 10px; line-height: 1; }
+.dw-chart.dense .dw-col small { font-size: 9px; }
+.dw-col:disabled small { opacity: .45; }
+.dw-col:active .dw-stack { opacity: .7; }
+.dw-stack { display: flex; flex-direction: column; width: 100%; max-width: 26px; border-radius: 5px 5px 2px 2px; overflow: hidden; }
+.dw-stack i { display: block; min-height: 0; }
+.dw-list { list-style: none; margin: 0 16px; padding: 0; display: grid; gap: 8px; }
+.dw-list li > button { width: 100%; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 14px; padding: 10px 14px 10px 10px; font: inherit; color: inherit; display: block; }
+.dw-list li > button:active { background: var(--soft); }
+.dw-top { display: flex; align-items: center; gap: 10px; }
+.dw-top b { font-weight: 650; }
+.dw-sub { display: block; font-size: 12.5px; color: var(--muted); }
+.dw-date { flex: none; width: 42px; height: 42px; border-radius: 12px; background: var(--sale-bg); color: var(--sale); display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.dw-date b { font-size: 17px; }
+.dw-date small { font-size: 10.5px; font-weight: 650; text-transform: uppercase; }
+.dw-amt { flex: none; display: grid; justify-items: end; gap: 3px; font-variant-numeric: tabular-nums; }
+.dw-amt b { font-size: 16px; }
+.dw-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+.dw-grid > span { display: grid; min-width: 0; }
+.dw-grid > span:last-child { text-align: right; }
+.dw-grid small { font-size: 12.5px; color: var(--muted); }
+.dw-grid b { font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dw-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dw-table th { font-size: 12px; color: var(--muted); font-weight: 600; text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.dw-table td { text-align: right; padding: 9px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.dw-table td:first-child, .dw-table th:first-child { text-align: left; }
+.dw-table tfoot td { font-weight: 700; border-bottom: 0; }
+.dw-link { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--line); background: #fff; padding: 11px 14px; font: inherit; color: var(--navy); text-align: left; }
+.dw-link:active { background: var(--soft); }
+.dw-link span { flex: 1; min-width: 0; display: grid; }
+.dw-link b { font-weight: 650; font-size: 14.5px; }
+.dw-link small { color: var(--muted); font-size: 12px; }

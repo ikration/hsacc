@@ -7,6 +7,7 @@ import { MoreButton } from "./nav";
 import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
 import { Inventory } from "./Inventory";
+import { DailySales } from "./DailySales";
 
 /** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
 export type Go = (where: "sales" | "purchase" | "receipt" | "payment" | "parties" | "reports", party?: Party) => void;
@@ -68,6 +69,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
   const [today, setToday] = useState<TodayKind | null>(null);
   const [owed, setOwed] = useState<"receivable" | "payable" | null>(null);
   const [stock, setStock] = useState(false);
+  const [dateWise, setDateWise] = useState(false);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -152,6 +154,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                 <Fig onClick={() => setToday("in")} label="Money in" value={money(s.moneyIn)} tone="t-in" sub={(s.returns?.refundsIn ?? 0) > 0 ? `Receipts ${money(s.receipts)} · refunds ${money(s.returns!.refundsIn)}` : `Receipts ${money(s.receipts)}`} />
                 <Fig onClick={() => setToday("out")} label="Money out" value={money(s.moneyOut)} tone="t-out" sub={(s.returns?.refundsOut ?? 0) > 0 ? `Incl. refunds ${money(s.returns!.refundsOut)}` : "Payments + expenses"} />
               </div>
+              <DateWiseLink onClick={() => setDateWise(true)} />
             </Fold>
 
             <Fold id="home-balances" title="Balances" tone="bg-in" icon={<Icon name="bank" />} summary={`Cash ${short(s.cash)} · Bank ${short(s.bank)}`}>
@@ -199,6 +202,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
                   Wholesale {short(s.week.reduce((a, w) => a + (w.wholesale ?? 0), 0))}
                 </span>
               </div>
+              <DateWiseLink onClick={() => setDateWise(true)} />
             </Fold>
 
             {s.recent.length > 0 && (
@@ -228,6 +232,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
         )}
       </PullScroll>
       {stock && <Inventory active={active} onClose={() => setStock(false)} />}
+      {dateWise && <DailySales active={active} onClose={() => setDateWise(false)} />}
       {today && <TodayList kind={today} active={active} editor={canEdit(me)} onClose={() => setToday(null)} />}
       {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     </div>
@@ -252,5 +257,19 @@ function Fig({ label, value, sub, tone, wide, onClick }: { label: string; value:
     </button>
   ) : (
     <div className={wide ? "wide" : undefined}>{inner}</div>
+  );
+}
+
+/** Opens Date-wise sales: retail, wholesale and profit day by day, with a date filter and percentages. */
+function DateWiseLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="dw-link" onClick={onClick}>
+      <Icon name="calendar" size={18} />
+      <span>
+        <b>Date-wise sales &amp; profit</b>
+        <small>Retail · Wholesale · Profit · % by date</small>
+      </span>
+      <Icon name="chevron" size={16} />
+    </button>
   );
 }

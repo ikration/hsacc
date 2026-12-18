@@ -16,6 +16,9 @@ export type Col = { key: string; label: string; kind?: "money" | "qty" | "pct" |
 export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null>; summary?: { label: string; value: string; tone?: "good" | "bad" | "warn" }[]; note?: string };
 
 const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
+/** Each channel's share of the day's (or period's) sales, in %. */
+const shares = (retail: Decimal, wholesale: Decimal, total: Decimal) =>
+  total.isZero() ? { retailShare: null, wholesaleShare: null } : { retailShare: pct(retail.div(total).times(100)), wholesaleShare: pct(wholesale.div(total).times(100)) };
 
 export const REPORTS = {
   salesmonthly: "Monthly sales & margin",
@@ -107,8 +110,12 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "date", label: "Date", kind: "date" },
           { key: "retailSales", label: "Retail sales", kind: "money" },
           { key: "retailProfit", label: "Retail profit", kind: "money" },
+          { key: "retailMargin", label: "Retail margin", kind: "pct" },
+          { key: "retailShare", label: "Retail share", kind: "pct" },
           { key: "wholesaleSales", label: "Wholesale sales", kind: "money" },
           { key: "wholesaleProfit", label: "Wholesale profit", kind: "money" },
+          { key: "wholesaleMargin", label: "Wholesale margin", kind: "pct" },
+          { key: "wholesaleShare", label: "Wholesale share", kind: "pct" },
           { key: "sales", label: "Total sales", kind: "money" },
           { key: "profit", label: "Gross profit", kind: "money" },
           { key: "margin", label: "Margin %", kind: "pct" },
@@ -118,8 +125,8 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "status", label: "Day", kind: "text" },
         ],
         // profit and margin % only from sales with a cost entered; the rest is shown as Cost pending
-        rows: rows.map((r) => ({ ...r, pendingSales: r.pendingSales.isZero() ? null : r.pendingSales, margin: pct(marginPct(r.profit, r.costedSales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
-        total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costedSales"))), pendingSales: t("pendingSales"), purchases: t("purchases"), expenses: t("expenses") },
+        rows: rows.map((r) => ({ ...r, ...shares(r.retailSales, r.wholesaleSales, r.sales), retailMargin: pct(marginPct(r.retailProfit, r.retailCosted)), wholesaleMargin: pct(marginPct(r.wholesaleProfit, r.wholesaleCosted)), pendingSales: r.pendingSales.isZero() ? null : r.pendingSales, margin: pct(marginPct(r.profit, r.costedSales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
+        total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), retailMargin: pct(marginPct(t("retailProfit"), t("retailCosted"))), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), wholesaleMargin: pct(marginPct(t("wholesaleProfit"), t("wholesaleCosted"))), ...shares(t("retailSales"), t("wholesaleSales"), t("sales")), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costedSales"))), pendingSales: t("pendingSales"), purchases: t("purchases"), expenses: t("expenses") },
         note: t("pendingSales").isZero() ? undefined : incompleteNote(t("pendingSales")),
       };
     }

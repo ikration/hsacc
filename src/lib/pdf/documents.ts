@@ -566,7 +566,7 @@ function reportCell(c: Col, v: unknown) {
 function colWidth(c: Col) {
   if (c.kind === "money") return 72;
   if (c.kind === "qty") return 50;
-  if (c.kind === "pct") return 46;
+  if (c.kind === "pct") return /^wholesale/.test(c.key) ? 54 : 46;
   if (c.kind === "date") return 62;
   if (/narration|details|text|customer|product|name|item|party/i.test(c.key)) return 120;
   return 75;

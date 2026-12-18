@@ -605,6 +605,9 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     retailProfit: Decimal;
     wholesaleSales: Decimal;
     wholesaleProfit: Decimal;
+    /** of each channel's sales: the part with a cost entered (its profit is worked out on this) */
+    retailCosted: Decimal;
+    wholesaleCosted: Decimal;
     sales: Decimal;
     /** sales with a cost entered, and the rest (Cost pending) */
     costedSales: Decimal;
@@ -618,7 +621,7 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
   const get = (date: string) => {
     let r = map.get(date);
     if (!r) {
-      r = { date, status: "-", holiday: false, retailSales: ZERO, retailProfit: ZERO, wholesaleSales: ZERO, wholesaleProfit: ZERO, sales: ZERO, costedSales: ZERO, pendingSales: ZERO, cost: ZERO, profit: ZERO, purchases: ZERO, expenses: ZERO };
+      r = { date, status: "-", holiday: false, retailSales: ZERO, retailProfit: ZERO, wholesaleSales: ZERO, wholesaleProfit: ZERO, retailCosted: ZERO, wholesaleCosted: ZERO, sales: ZERO, costedSales: ZERO, pendingSales: ZERO, cost: ZERO, profit: ZERO, purchases: ZERO, expenses: ZERO };
       map.set(date, r);
     }
     return r;
@@ -641,9 +644,11 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
     if (x.channel === "RETAIL") {
       r.retailSales = r.retailSales.plus(sa);
       r.retailProfit = r.retailProfit.plus(pr);
+      r.retailCosted = r.retailCosted.plus(cs);
     } else {
       r.wholesaleSales = r.wholesaleSales.plus(sa);
       r.wholesaleProfit = r.wholesaleProfit.plus(pr);
+      r.wholesaleCosted = r.wholesaleCosted.plus(cs);
     }
     r.sales = r.sales.plus(sa);
     r.costedSales = r.costedSales.plus(cs);

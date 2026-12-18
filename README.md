@@ -83,7 +83,7 @@ Purchases aren't complete enough to work out profit, so the cost is typed when t
 
 ## Daily report
 
-Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day.
+Dashboard → **Download Daily Report** → pick a date. The PDF always has 4 pages: retail sales (group, ledger, narration, value, cost, profit, margin), wholesale sales (customer, group, narration, value, cost, profit, received, outstanding), payment receipts, and the cash & bank flow (opening + in − out = closing, transfers shown apart). It is built from database totals for that one day. Page 1 opens with a **Day summary**: retail and wholesale sales with their share of the day (%), cost, gross profit and margin %, and the total; the retail and wholesale tables both have a Margin column (gross profit ÷ sales with a cost entered). The app downloads the same PDF (`/api/mobile/pdf?doc=dailyreport&date=`).
 
 ## PDF export
 
@@ -144,6 +144,8 @@ Settings → **Import WhatsApp** (owner). Pick the exported Purchase, Sales and 
 - An unsaved invoice is kept on the phone until it is saved or discarded.
 
 Screen sizes: the app adapts to Android Display size and Font size (rows wrap instead of cutting text, grids drop to one column, buttons grow with their text, the bottom bar grows). Tapping the app icon again, or More while on More, opens More's main menu; portal links open in the browser's own task so reopening the app never lands on a portal page.
+
+**Date-wise sales** (app 1.0.33; Home → Today → Date-wise sales & profit, also More → Reports): pick Today, Yesterday, Last 7 days, This month, Last month or a Custom From / To date (remembered). Shows total sales, gross profit and margin %, retail and wholesale with their share of sales (%) and profit, average a day, best day, a day-by-day bar chart (retail / wholesale), and one card per day with retail %, wholesale % and margin %. Tap a day for its retail / wholesale / total table and its Daily Report PDF; the period's Daily sales & profit PDF is at the bottom. Profit and margin only count sales with a cost entered (Cost pending is flagged). Server: `src/lib/daily-sales.ts`, `GET /api/mobile/sales-by-date?from=&to=`. Reports → Daily sales & profit (portal and PDF) also shows retail / wholesale margin and share.
 
 Build: GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push that changes `mobile/` and puts it on the `android-latest` release. Locally: `cd mobile && npm ci && npm run android`, then open `mobile/android` in Android Studio. `VITE_API_URL` sets the server (default `https://hsacc.vercel.app`).
 
