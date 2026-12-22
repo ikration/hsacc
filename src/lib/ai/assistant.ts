@@ -26,7 +26,7 @@ import * as drafts from "./drafts";
 import { ToolError } from "./data";
 import { wantsAll } from "./chat-table";
 import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type ChatTable, type Lang, type Pending } from "./ops";
-import { clean, followUp, langOf, route } from "./router";
+import { DAY_WISE, SPLIT, clean, followUp, langOf, route } from "./router";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
 import { matchCommand } from "./registry";
@@ -53,6 +53,7 @@ Rules:
 - Payment: cash / nakad → cash; UPI, GPay, PhonePe, Paytm, online → upi; bank, NEFT, cheque → bank; udhaar, credit, baad mein → credit; part paid now → partial with paid_amount.
 - "Rahul ko 2 bag diye" / "Rahul ne 2 bag liye" = create_sale. "ABC se maal aaya / kharida" = create_purchase. "Rahul ne 5000 diye" = record_receipt. "ABC ko 5000 diye" = record_payment. A question ("Rahul ne kitna liya?", "how much did we sell") is a get_ operation.
 - When an unfinished request or an entry on screen is given and the message adds to or changes it, call that same op again with ALL its values: the earlier ones plus the change.
+- Sales received / pending → get_sales_summary; date-wise / day-wise → get_sales_by_day; a follow-up on the previous question keeps its op and period.
 - Yes / save / haan kar do to the entry on screen → confirm_entry. No / cancel / rehne do → discard_entry.
 - If it is unclear what is wanted, call clarify with one short question in the user's language, and options (2-5 short answers to tap) when the answer is one of a few. Greetings, thanks or "what can you do" → chat.
 - Always set lang: "hi" for Hindi or Hinglish, "en" for English. For a voice message, put the exact transcript in heard.
@@ -133,9 +134,10 @@ function keepIds(prev: Record<string, unknown>, next: Record<string, unknown>) {
 }
 
 /** The short context Gemini needs: today, and the unfinished request or entry on screen. Nothing else. */
-function context(user: CurrentUser, state: Pending | null, pending: Awaited<ReturnType<typeof drafts.pendingDraft>>) {
+function context(user: CurrentUser, state: Pending | null, pending: Awaited<ReturnType<typeof drafts.pendingDraft>>, last?: string | null) {
   const today = todayStr();
   const lines = [`Today: ${fmtDateLong(today)} (${today}). User role: ${user.role}.`];
+  if (last) lines.push(last);
   if (state && (state.missing || state.choose || state.question) && !state.draftId) lines.push(`Unfinished request: ${state.op} ${JSON.stringify(strip(state.params))}${state.missing?.length ? `; still needed: ${state.missing.join(", ")}` : ""}. The assistant asked: "${state.question ?? ""}"`);
   if (pending) {
     if (state?.draftId === pending.id) lines.push(`Entry on screen, not saved yet: ${state.op} ${JSON.stringify(strip(state.params))}.`);
@@ -182,6 +184,31 @@ async function learnPick(state: Pending, done: Record<string, unknown>, userId: 
   const id = Number(line ? (done.items as Record<string, unknown>[] | undefined)?.[Number(line[1])]?.item_id : done[field + "_id"]);
   const name = state.choose!.options.find((o) => o.id === id)?.name;
   if (typeof said === "string" && name && Number.isInteger(id)) await learnAlias(kind, said, id, name, userId);
+}
+
+/** The question just answered (a read, in the last half hour), so "and how much of that was received?" can follow it. */
+function previousQuestion(prev: { at: Date; tools: unknown; heard: string | null; outcome: string | null } | null, now: number) {
+  if (!prev?.heard || prev.outcome !== "answered" || prev.at.getTime() < now - STATE_MINUTES * 60000 || !Array.isArray(prev.tools) || !prev.tools.length) return null;
+  const t = prev.tools[0] as { name?: string; args?: Record<string, unknown> };
+  if (!t.name || OPS[t.name]?.kind !== "read") return null;
+  return `Previous question: "${prev.heard.slice(0, 200)}" → ${t.name} ${JSON.stringify(t.args ?? {})}`;
+}
+
+const SALES_OPS = new Set(["get_sales_summary", "get_sales_by_day"]);
+/** A short follow-up asking for received / pending of the sales just shown (no other subject): the same operation and period. */
+export function salesSplitFollowUp(text: string, prev: { at: Date; tools: unknown; intent: string | null } | null, now: number): Call | null {
+  if (!prev || prev.at.getTime() < now - STATE_MINUTES * 60000 || !Array.isArray(prev.tools)) return null;
+  const last = prev.tools[0] as { name?: string; args?: Record<string, unknown> } | undefined;
+  if (!last?.name || !SALES_OPS.has(last.name) || prev.tools.length !== 1) return null;
+  const t = clean(text);
+  if (!t || /\d/.test(t) || t.split(" ").length > 14 || !SPLIT.test(t)) return null;
+  // another subject means another question ("Rahul se kitna mila", "purchase kitna baaki")
+  if (/\b(purchase|purchases|kharid|supplier|suppliers|stock|maal|expense|expenses|kharcha|profit|munafa|payable|dena)\b/.test(t)) return null;
+  // a whole sales question of its own ("aaj ki sale me kitna mila") goes to the rules, with its own period
+  if (/\b(sale|sales|bikri)\b/.test(t)) return null;
+  if (/\b(se|ne|ko)\b/.test(t) && !/\b(usme|usmein|isme|ismein|jisme|jismein|unme|out of)\b/.test(t)) return null;
+  const params = { ...(last.args ?? {}) };
+  return { op: DAY_WISE.test(t) ? "get_sales_by_day" : last.name, params };
 }
 
 /** The answer once today's AI requests are used up: what still works, and where the owner changes it. */
@@ -235,6 +262,15 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           calls = [{ op: state.op, params: done }];
           result.route = "followup";
           if (state.choose) await learnPick(state, done, user.id);
+        }
+      }
+      // 1b: "out of which how much received and pending?" right after a sales total: the same sales,
+      // now with received and pending (get_sales_summary and get_sales_by_day give both)
+      if (!calls.length && !pending) {
+        const again = salesSplitFollowUp(input.text, prev, started);
+        if (again) {
+          calls = [again];
+          result.route = "followup";
         }
       }
       // 2a: a wording the user once had to correct beats the fixed rules (it was a rule's wrong answer, or Gemini's)
@@ -292,7 +328,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         queries.length ? "Saved queries (answer with op approved_report and its key when one fits the question):\n" + queries.slice(0, 30).map((q) => `${q.key}: ${q.title}${q.spec.params?.length ? ` (needs ${q.spec.params.join(", ")})` : ""}`).join("\n") : "",
         knowledge.length ? "How this shop works (from the owner):\n" + knowledge.join("\n") : "",
       ].filter(Boolean);
-      const parts: Part[] = [{ text: [context(user, state, pending), ...extra].join("\n") }];
+      const parts: Part[] = [{ text: [context(user, state, pending, previousQuestion(prev, started)), ...extra].join("\n") }];
       if (input.audio) parts.push({ inlineData: { mimeType: input.audio.mimeType, data: input.audio.data } }, { text: "Message: (the voice message above)" });
       if (input.text) parts.push({ text: `Message: ${input.text}` });
       const contents: Content[] = [{ role: "user", parts }];

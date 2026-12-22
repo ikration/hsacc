@@ -259,13 +259,36 @@ describe("Shop Agent", () => {
 
   it("business questions are answered from the app's own figures", async () => {
     script();
-    expect((await turn("aaj ki sale kitni hui")).body.reply).toMatch(/^Aaj ki sale ₹3,050 hui \(2 entries\)\. Cash ₹2,550, bank\/UPI ₹0, udhaar ₹500\./);
+    const sale = await turn("aaj ki sale kitni hui");
+    expect(sale.body.reply).toMatch(/^Aaj ki sale ₹3,050 hui \(2 entries\)\. Mila ₹2,550, baaki ₹500\./);
+    expect(sale.body.table.rows).toEqual([["Mila cash", "₹2,550"], ["Mila bank/UPI", "₹0"], ["Baaki (udhaar)", "₹500"]]);
     expect((await turn("who owes us? receivables")).body.reply).toBe("Receivable (In): ₹200 from 1 parties.\n• Rahul: ₹200");
     expect((await turn("payables")).body.reply).toBe("Payable (Out): ₹10,000 from 1 parties.\n• ABC Suppliers: ₹10,000");
     expect((await turn("cash balance")).body.reply).toBe(`Cash in hand: ₹${(1000 + 2550 - 5000).toLocaleString("en-IN")}.`.replace("₹-", "−₹"));
     expect((await turn("today's profit")).body.reply).toMatch(/Incomplete: ₹3,050 of sales have no cost entered/);
     expect((await turn("Rahul ka balance")).body.reply).toMatch(/^Rahul: Net Receivable \(In\) ₹200\./);
     expect((await turn("S-1")).body.reply).toMatch(/^S-0001 · SALE/);
+    expect(seen.length).toBe(0);
+  });
+
+  it("sales answers say how much was received and how much is pending, for a period or day by day", async () => {
+    await freshMinutes();
+    script();
+    await turn("aaj ki sale kitni hui");
+    // received and pending of those sales, asked as a follow-up or in one go, and day by day
+    const split = await turn("out of which how much received and pending");
+    expect(split.body.route).toBe("followup");
+    expect(split.body.reply).toMatch(/^Sales today: ₹3,050 \(2 entries\)\. Received ₹2,550, pending ₹500\./);
+    expect((await turn("aaj ki sale me kitna mila kitna baaki")).body.reply).toMatch(/Mila ₹2,550, baaki ₹500/);
+    const days = await turn("total sales date wise out of which how much received and pending");
+    expect(days.body.route).toBe("rule");
+    expect(days.body.table.columns.map((c: { label: string }) => c.label)).toEqual(["Date", "Sales", "Received", "Pending"]);
+    expect(days.body.table.rows[0].slice(1)).toEqual(["₹3,050", "₹2,550", "₹500"]);
+    expect(days.body.brief).toMatch(/day by day: ₹3,050, received ₹2,550, pending ₹500/);
+    // the days add up to the period's totals
+    const month = (await turn("is mahine ki sale me kitna mila kitna baaki")).body.reply.match(/sale (₹[\d,]+) hui.*Mila (₹[\d,]+), baaki (−?₹[\d,]+)/);
+    const byDay = (await turn("is mahine ki sale day wise")).body.brief.match(/: (₹[\d,]+), mila (₹[\d,]+), baaki (−?₹[\d,]+)/);
+    expect(byDay.slice(1)).toEqual(month.slice(1));
     expect(seen.length).toBe(0);
   });
 

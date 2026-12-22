@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { D, ZERO, money, type Decimal } from "../num";
 import { addDays, fromDate, isDateStr, toDate, todayStr } from "../dates";
-import { accountBalances, partyBalances, partyStatement, salesSummary, stockPosition } from "../ledger";
+import { accountBalances, partyBalances, partyStatement, salesSummary, salesSummaryByDay, stockPosition } from "../ledger";
 import { groupStockValues, totalStockValue } from "../group-stock";
 import { ensureStock, positionsAt } from "../stock";
 import { profitByItem, profitByParty, profitLines, profitTotals } from "../sale-profit";
@@ -246,6 +246,19 @@ export async function salesReport(a: { from?: unknown; to?: unknown }) {
     entries: count,
     profit: { grossProfit: n2(s.profit), onSalesWithCost: n2(s.costedSales), salesWithoutCost: n2(s.pendingSales), complete: s.pendingSales.isZero() },
     note: "Sales are net of returns. Profit counts only sales with a cost entered; when salesWithoutCost > 0 the profit is incomplete (say so).",
+  };
+}
+
+/** Sales day by day with what was received and what is pending (at most 62 days, latest first). */
+export async function salesByDay(a: { from?: unknown; to?: unknown }) {
+  const r = range(a);
+  const to = r.to;
+  const from = addDays(r.from, 61) < to ? addDays(to, -61) : r.from;
+  const days = await salesSummaryByDay(from, to);
+  return {
+    from,
+    to,
+    days: days.reverse().map((d) => ({ date: d.date, sales: n2(d.sales), received: n2(d.received), cash: n2(d.cash), bankUpi: n2(d.bank), pending: n2(d.pending) })),
   };
 }
 
