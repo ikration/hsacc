@@ -40,7 +40,8 @@ const KNOWN = new Set(
     "receivable receivables udhaar udhar baaki baki outstanding pending payment payments dues owes owe lena lene leni dene payable payables supplier suppliers customer customers grahak party parties " +
     "cash nakad galla bank upi balance hand bacha bache available accounts account top best sabse zyada jyada most receipts receipt jama received mila mile aaya aaye paisa paise rupaye " +
     "sale sales bikri becha bechi beche sold sell selling bika bike biki purchase purchases kharid khareed kharidi kharida bought stock value maal inventory worth low kam khatam out reorder item items " +
-    "raha rahe rahi ho gaya gaye gayi wala wale wali kitno diya diye bheja bheje liya liye"
+    "raha rahe rahi ho gaya gaye gayi wala wale wali kitno diya diye bheja bheje liya liye " +
+    "date dates day days daily wise datewise daywise date-wise day-wise roz rozana har each per by tarikh tareekh din-wise usme usmein isme ismein jisme jismein unme out recived recieved recevied pendng paid unpaid credit along with"
   ).split(" "),
 );
 const covered = (s: string) => !!s && s.split(" ").every((w) => KNOWN.has(w));
@@ -81,6 +82,11 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
     if (named) return { ...named, lang };
   }
 
+  // a longer shop-wide sales question ("total sales date wise, out of which how much received and pending")
+  if (covered(t) && /\b(sale|sales|bikri)\b/.test(t) && (DAY_WISE.test(t) || SPLIT.test(t))) {
+    const r = shopWideRule(t, p);
+    if (r) return { ...r, lang };
+  }
   if (ENTRY.test(t) || t.split(" ").length > 9) return null;
   if (!question && t.split(" ").length > 4) return null;
 
@@ -139,8 +145,19 @@ export async function route(text: string, ctx: { hasDraft: boolean; draftSensiti
 }
 
 
+/** "date wise", "day wise", "roz ki", "har din": a list of days */
+export const DAY_WISE = /\b(date ?-?wise|day ?-?wise|din ?-?wise|daily|rozana|roz ki|har din|each day|per day|day by day|tarikh wise|tareekh wise|by date|by day)\b/;
+/** received / pending of sales: "kitna mila kitna baaki", "received and pending", "paid unpaid" */
+export const SPLIT = /\b(received|recived|recieved|recevied|mila|mile|aaya|aaye|jama|pending|pendng|pensidng|baaki|baki|udhaar|udhar|credit|paid|unpaid|collected)\b/;
+
 /** Shop-wide questions (totals for the whole shop), used only when every word is understood (KNOWN). */
 function shopWideRule(t: string, p: { period?: string }): { op: string; params: Record<string, unknown> } | null {
+  // sales with what was received and what is pending, for a period or day by day: before the
+  // receivable / receipts rules, which would take "baaki" or "mila" alone
+  if (/\b(sale|sales|bikri|becha|bechi|beche|sold)\b/.test(t) && !/\b(top|best|sabse|purchase|purchases|kharid|profit|munafa)\b/.test(t)) {
+    if (DAY_WISE.test(t)) return { op: "get_sales_by_day", params: p };
+    if (SPLIT.test(t)) return { op: "get_sales_summary", params: p };
+  }
   if (/\b(stock value|stock ki value|maal ki value|inventory value|stock worth)\b/.test(t)) return { op: "get_stock_value", params: {} };
   if (/\b(low stock|stock kam|kam stock|maal kam|kam maal|khatam|out of stock|reorder)\b/.test(t)) return { op: "get_stock", params: { low_only: true } };
   if (/\b(expense|expenses|kharcha|kharche|kharch)\b/.test(t)) return { op: "get_money", params: { ...p, type: "expenses" } };

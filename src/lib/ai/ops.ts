@@ -322,7 +322,7 @@ export const OPS: Record<string, Op> = {
   // ----- sales -----
   get_sales_summary: {
     kind: "read",
-    description: "Sales total for a period: cash, bank/UPI, credit, returns, gross profit.",
+    description: "Sales total for a period: received (cash, bank/UPI), pending (udhaar), returns, gross profit.",
     params: period,
     async run(ctx, p) {
       const pr = periodOf(p);
@@ -331,7 +331,31 @@ export const OPS: Record<string, Op> = {
       const parts = [say(L, `Cash ${inr(r.receivedCash)}, bank/UPI ${inr(r.receivedBankUpi)}, credit ${inr(r.onCredit)}.`, `Cash ${inr(r.receivedCash)}, bank/UPI ${inr(r.receivedBankUpi)}, udhaar ${inr(r.onCredit)}.`)];
       if (r.salesReturns) parts.push(say(L, `Returns ${inr(r.salesReturns)}.`, `Returns ${inr(r.salesReturns)}.`));
       if (r.profit.onSalesWithCost) parts.push(r.profit.complete ? say(L, `Gross profit ${inr(r.profit.grossProfit)}.`, `Gross profit ${inr(r.profit.grossProfit)}.`) : say(L, `Gross profit ${inr(r.profit.grossProfit)} (incomplete: ${inr(r.profit.salesWithoutCost)} of sales have no cost entered).`, `Gross profit ${inr(r.profit.grossProfit)} (adhoora: ${inr(r.profit.salesWithoutCost)} ki sale ka cost nahi dala).`));
-      return { reply: say(L, `Sales ${pr.en}: ${inr(r.totalSales)} (${r.entries} entries). `, `${cap(pr.hi)} ki sale ${inr(r.totalSales)} hui (${r.entries} entries). `) + parts.join(" ") };
+      // received with these sales and what is still pending on them (sold on udhaar)
+      const received = (r.receivedCash ?? 0) + (r.receivedBankUpi ?? 0);
+      const head = say(L, `Sales ${pr.en}: ${inr(r.totalSales)} (${r.entries} entries). Received ${inr(received)}, pending ${inr(r.onCredit)}.`, `${cap(pr.hi)} ki sale ${inr(r.totalSales)} hui (${r.entries} entries). Mila ${inr(received)}, baaki ${inr(r.onCredit)}.`);
+      const extra = parts.slice(1).join(" ");
+      const t = tabled(head, [[say(L, "Sales", "Sale")], ["Amount", true]], [
+        [say(L, "Received cash", "Mila cash"), inr(r.receivedCash)],
+        [say(L, "Received bank/UPI", "Mila bank/UPI"), inr(r.receivedBankUpi)],
+        [say(L, "Pending (udhaar)", "Baaki (udhaar)"), inr(r.onCredit)],
+      ]);
+      if (t.table && extra) t.table.head += " " + extra;
+      return { ...t, reply: head + (extra ? " " + extra : "") + t.reply.slice(head.length) };
+    },
+  },
+  get_sales_by_day: {
+    kind: "read",
+    description: "Sales day by day: each day's sales, received, pending.",
+    params: period,
+    async run(ctx, p) {
+      const pr = p.period || p.from || p.to ? periodOf(p) : periodOf({ period: "this_week" });
+      const r = await data.salesByDay(pr);
+      if (!r.days.length) return { reply: say(ctx.lang, `No sales ${pr.en}.`, `${cap(pr.hi)} koi sale nahi hui.`) };
+      const tot = (k: "sales" | "received" | "pending") => r.days.reduce((a, d) => a + (d[k] ?? 0), 0);
+      const head = say(ctx.lang, `Sales ${pr.en}, day by day: ${inr(tot("sales"))}, received ${inr(tot("received"))}, pending ${inr(tot("pending"))}.`, `${cap(pr.hi)} ki din-wise sale: ${inr(tot("sales"))}, mila ${inr(tot("received"))}, baaki ${inr(tot("pending"))}.`);
+      const day = (s: string) => new Date(s + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+      return tabled(head, [["Date"], [say(ctx.lang, "Sales", "Sale"), true], [say(ctx.lang, "Received", "Mila"), true], [say(ctx.lang, "Pending", "Baaki"), true]], r.days.map((d) => [day(d.date), wholeInr(d.sales), wholeInr(d.received), wholeInr(d.pending)]));
     },
   },
   get_sales_list: {

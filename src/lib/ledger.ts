@@ -662,6 +662,41 @@ export async function dailySummary(from: string, to: string, tx: Tx = db) {
 }
 
 /** Sales totals for a period: retail, wholesale, profit, and how they were paid. */
+/**
+ * salesSummary day by day: for each day with sales, the sales, what was received with them (cash,
+ * bank / UPI: payments on invoices, day-end receipts, day totals with an account) and what is still
+ * pending (sold on credit, or a day total with no account). Same sources and sums as salesSummary,
+ * grouped by date, so the days add up to the period's figures.
+ */
+export async function salesSummaryByDay(from: string, to: string, tx: Tx = db) {
+  type Row = { d: string; type: string | null; amount: Prisma.Decimal | null };
+  const [days, pay, dayRec, totals, fr] = await Promise.all([
+    dailySummary(from, to, tx),
+    tx.$queryRaw<Row[]>`
+      SELECT to_char(v."date", 'YYYY-MM-DD') AS d, a."type", SUM(p."amount") AS amount FROM "VoucherPayment" p JOIN "Voucher" v ON v."id" = p."voucherId" JOIN "Account" a ON a."id" = p."accountId"
+      WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY 1, a."type"`,
+    tx.$queryRaw<Row[]>`
+      SELECT to_char(d."date", 'YYYY-MM-DD') AS d, a."type", SUM(r."amount") AS amount FROM "DayReceipt" r JOIN "DayClosing" d ON d."id" = r."dayClosingId" JOIN "Account" a ON a."id" = r."accountId"
+      WHERE d."date" BETWEEN ${from}::date AND ${to}::date GROUP BY 1, a."type"`,
+    tx.$queryRaw<Row[]>`
+      SELECT to_char(t."date", 'YYYY-MM-DD') AS d, a."type", SUM(t."sales") AS amount FROM "DailySalesTotal" t LEFT JOIN "Account" a ON a."id" = t."accountId"
+      WHERE t."date" BETWEEN ${from}::date AND ${to}::date GROUP BY 1, a."type"`,
+    tx.$queryRaw<Row[]>`
+      SELECT to_char(v."date", 'YYYY-MM-DD') AS d, NULL AS "type", SUM(v."freight") AS amount FROM "Voucher" v
+      WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."date" BETWEEN ${from}::date AND ${to}::date GROUP BY 1`,
+  ]);
+  const sum = (rows: Row[], day: string, f: (r: Row) => boolean) => rows.filter((r) => r.d === day && f(r)).reduce((a, r) => a.plus(D(r.amount ?? 0)), ZERO);
+  return days
+    .filter((x) => !x.sales.isZero())
+    .map((x) => {
+      const cash = [pay, dayRec, totals].reduce((a, rows) => a.plus(sum(rows, x.date, (r) => r.type === "CASH")), ZERO);
+      const bank = [pay, dayRec, totals].reduce((a, rows) => a.plus(sum(rows, x.date, (r) => r.type !== null && r.type !== "CASH")), ZERO);
+      const freight = sum(fr, x.date, () => true);
+      // pending = billed (sales + freight) less received: credit sales and day totals with no account
+      return { date: x.date, sales: x.sales, freight, cash, bank, received: cash.plus(bank), pending: x.sales.plus(freight).minus(cash).minus(bank) };
+    });
+}
+
 export async function salesSummary(from: string, to: string, tx: Tx = db) {
   const [days, pay, dayRec, dayCredit, totals, fr] = await Promise.all([
     dailySummary(from, to, tx),
