@@ -22,6 +22,7 @@ type TurnReply = { heard: string; reply: string; speak: string; language: "en-IN
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
 const SPEAK_KEY = "hs_ai_speak";
+const VOICE_KEY = "hs_ai_voice";
 // the chat that was open, so it is still there when Shop Agent is opened again
 const CONV_KEY = "hs_ai_conv";
 const langFor = (t: string) => (/[ऀ-ॿ]/.test(t) ? "hi-IN" : "en-IN");
@@ -54,6 +55,8 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   const [level, setLevel] = useState(0);
   const [speak, setSpeak] = useState(() => localStorage.getItem(SPEAK_KEY) !== "0");
   const [ready, setReady] = useState<boolean | null>(null);
+  // voice messages need AI: the server says when it is off (older servers don't say: on)
+  const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem(VOICE_KEY) !== "0");
   const rec = useRef<RecorderHandle | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -72,7 +75,7 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
   // asked again every time Shop Agent opens, so a key added later is picked up without restarting the app
   useEffect(() => {
     if (!open) return;
-    api<{ ready: boolean }>("/assistant").then((d) => setReady(d.ready)).catch((e) => (e as { status?: number }).status === 404 && setReady(false));
+    api<{ ready: boolean; voice?: boolean }>("/assistant").then((d) => { setReady(d.ready); setVoiceOn(d.voice !== false); localStorage.setItem(VOICE_KEY, d.voice === false ? "0" : "1"); }).catch((e) => (e as { status?: number }).status === 404 && setReady(false));
   }, [open]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -256,10 +259,10 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         {msgs.length === 0 && !loading && (
           <div className="ai-empty">
             <div className="ai-empty-mic"><span className="agent-orb big" aria-hidden><SparkIcon /></span></div>
-            <b>Tap the mic and speak</b>
-            <p>I'll prepare the entry and show it to you. Nothing is saved until you confirm.</p>
+            <b>{voiceOn ? "Tap the mic and speak" : "Type your question"}</b>
+            <p>{voiceOn ? "I'll prepare the entry and show it to you. Nothing is saved until you confirm." : "Sales, balances, stock, expenses: answered straight from your books. An entry is saved only when you confirm."}</p>
             <div className="ai-chips">
-              {["Aaj kitni sale hui?", "Who has the biggest receivable?", me.user.role === "VIEWER" ? "Cash balance kitna hai?" : "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
+              {["Aaj kitni sale hui?", ...(voiceOn ? ["Who has the biggest receivable?"] : ["Kis kis ka udhaar baaki hai?", "Kam stock dikhao", "Is mahine ka profit"]), me.user.role === "VIEWER" ? "Cash balance kitna hai?" : "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
                 <button key={s} type="button" onClick={() => send({ text: s })}>{s}</button>
               ))}
             </div>
@@ -344,8 +347,8 @@ export function Assistant({ me, open, onClose, onSaved }: { me: Me; open: boolea
         ) : (
           <form className="ai-input" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (t) { setText(""); setHint("Type a message…"); send({ text: t }); } }}>
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={hint} maxLength={2000} enterKeyHint="send" />
-            {text.trim() ? (
-              <button type="submit" className="ai-round" disabled={busy} aria-label="Send"><Icon name="chevron" size={22} /></button>
+            {text.trim() || !voiceOn ? (
+              <button type="submit" className="ai-round" disabled={busy || !text.trim()} aria-label="Send"><Icon name="chevron" size={22} /></button>
             ) : (
               <button type="button" className="ai-round big" disabled={busy} onClick={mic} aria-label="Speak"><MicIcon size={26} /></button>
             )}
