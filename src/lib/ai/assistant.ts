@@ -2,10 +2,13 @@ import "server-only";
 // Shop Agent: one user message (voice or text) in, one answer out.
 //
 // The order of work keeps Gemini to the one thing only it can do, understanding free speech:
+//   0. the AI switch (switch.ts, off unless the owner turns it on): while it is off, Gemini is never
+//      called. Steps 1 and 2 answer from the shop's own queries, and a question they don't fully
+//      understand gets an honest "can't answer that yet" with questions that work (route "unanswered");
 //   1. a short answer to the assistant's own question ("cash", "850 each", "2") completes the
 //      unfinished request kept on the server: no Gemini call (route "followup");
-//   2. common questions and yes / no are recognised by fixed patterns (router.ts): no Gemini call
-//      (route "rule");
+//   2. questions the app understands itself (direct.ts: words and dates, the shop's names, then the
+//      predefined query that fits) and yes / no: no Gemini call (route "rule");
 //   3. everything else (and every voice message) goes to Gemini once. It gets a short fixed
 //      instruction, the list of approved operations (ops.ts), today's date and, when there is one,
 //      the unfinished request or the entry on screen. It returns one function call: the operation
@@ -13,7 +16,8 @@ import "server-only";
 //      and its answer is not sent back to it (route "ai").
 // The server then runs the operation: figures come from the portal's own queries and the reply is
 // written from them; entries are only prepared (drafts.ts) and saved after the user confirms.
-// Every message is logged with how it was routed and what Gemini cost (AiTurn).
+// Every message is logged with how it was routed, the queries run with their filters, time and result,
+// and what Gemini cost (AiTurn; the owner reads it in Settings > Question log).
 import { z } from "zod";
 import type { Content, Part } from "@google/genai";
 import { Prisma } from "@prisma/client";
@@ -25,8 +29,13 @@ import { aiConfig, AiUnavailable, callModel, costUsd, type Usage } from "./gemin
 import * as drafts from "./drafts";
 import { ToolError } from "./data";
 import { wantsAll } from "./chat-table";
-import { OPS, HELP, NeedMore, actDeclaration, opLines, paramsFor, isEntry, type ChatTable, type Lang, type Pending } from "./ops";
+import { OPS, HELP, NeedMore, say, actDeclaration, opLines, paramsFor, isEntry, type ChatTable, type Lang, type Pending } from "./ops";
 import { DAY_WISE, SPLIT, clean, followUp, langOf, route } from "./router";
+import { direct, suggestions } from "./direct";
+import { opOf } from "./direct-ops";
+import { aiEnabled } from "./switch";
+import { shopNames, takeTrace, withTurn } from "./turn-context";
+import { sourceOf, titleOf, type QueryRun } from "./query-info";
 import { aiLimitStatus } from "./limit";
 import { learnAlias } from "./alias";
 import { matchCommand } from "./registry";
@@ -38,6 +47,8 @@ import { knowledgeLines, noteInstruction, maybeLearnInBackground } from "./learn
 // the route may run 60 s (maxDuration); the turn stops well before, so the user always gets a reason
 const TURN_BUDGET_MS = 50000;
 export const RATE_LIMIT = { turns: 40, minutes: 5 };
+/** without AI a message costs nothing and takes a fraction of a second: only a runaway screen is stopped */
+export const DIRECT_RATE_LIMIT = 150;
 /** an unfinished request is kept this long */
 const STATE_MINUTES = 30;
 
@@ -89,8 +100,8 @@ export type TurnResult = {
   saved: drafts.DraftResult | null;
   /** the entry discarded in this turn */
   discarded: number | null;
-  /** how the message was handled: fixed patterns, a follow-up answer, an approved learned phrase, one Gemini call, or stopped by the daily AI limit */
-  route: "rule" | "followup" | "learned" | "query" | "ai" | "limit";
+  /** how the message was handled: fixed patterns, a follow-up answer, an approved learned phrase, one Gemini call, stopped by the daily AI limit, or no predefined query fits (AI is off) */
+  route: "rule" | "followup" | "learned" | "query" | "ai" | "limit" | "unanswered";
   /** answers to the question just asked, shown as buttons (tapping one sends it as the next message) */
   choices: string[];
   /** a list answer as a compact table; when there is one, apps show 'brief' above it instead of 'reply' */
@@ -108,7 +119,7 @@ export function choicesFor(state: Pending | null | undefined): string[] {
   return [];
 }
 
-type Call = { op: string; params: Record<string, unknown>; command?: number };
+type Call = { op: string; params: Record<string, unknown>; command?: number; nowOnly?: boolean };
 
 // ---------- helpers ----------
 
@@ -218,20 +229,34 @@ function limitReply(lang: Lang, limit: number) {
     : `Today's AI limit (${limit}) is used up. Simple typed questions and entries still work: "today's sales", "cash balance", "Rahul's balance", "Commander bag stock", "sold 2 Commander bag to Rahul at 850 cash". The owner can change or reset the limit in Settings → Shop Agent usage.`;
 }
 
+/** The answer when no predefined query fits and AI is off: nothing is guessed. */
+const unansweredReply = (lang: Lang) =>
+  say(lang, "I can't answer that one yet, so I won't guess. Your question is noted. Try one of these, or ask it another way:", "Iska jawab abhi mere paas nahi hai, isliye andaza nahi lagaunga. Aapka sawaal note kar liya hai. Inmein se kuch poochhiye, ya dusre shabdon mein:");
+const noVoiceReply = (lang: Lang) => say(lang, "Voice messages are off for now. Please type the question, or use the microphone on your phone's keyboard.", "Voice message abhi band hai. Sawaal type kijiye, ya phone ke keyboard ka mic use kijiye.");
+
+/** What one query used, for the question log: the values asked for and what they became (dates, names found). */
+const filtersOf = (params: Record<string, unknown>, trace: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries({ ...strip(params), ...trace }).map(([k, v]) => [k, typeof v === "string" ? redact(v).slice(0, 200) : v]));
+
 // ---------- the turn ----------
 
 /** Runs one user message. Throws AiUnavailable when Gemini is needed and can't answer. */
-export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResult> {
+export const runTurn = (user: CurrentUser, raw: unknown): Promise<TurnResult> => withTurn(() => turn(user, raw));
+
+async function turn(user: CurrentUser, raw: unknown): Promise<TurnResult> {
   const input = turnS.parse(raw);
   if (!input.text && !input.audio) throw new ToolError("Say or type something.");
   const started = Date.now();
   const since = new Date(started - RATE_LIMIT.minutes * 60000);
-  const [recent, pending, prev] = await Promise.all([
+  // the shop's names are needed by almost every question: read alongside
+  if (input.text) shopNames().catch(() => {});
+  const [aiOn, recent, pending, prev] = await Promise.all([
+    aiEnabled(),
     db.aiTurn.count({ where: { userId: user.id, at: { gt: since } } }),
     drafts.pendingDraft(user, input.conversationId),
     db.aiTurn.findFirst({ where: { userId: user.id, conversationId: input.conversationId }, orderBy: { id: "desc" }, select: { id: true, state: true, seq: true, at: true, heard: true, reply: true, route: true, outcome: true, intent: true, tools: true } }),
   ]);
-  if (recent >= RATE_LIMIT.turns) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
+  if (recent >= (aiOn ? RATE_LIMIT.turns : DIRECT_RATE_LIMIT)) throw new AiUnavailable("Too many messages in a few minutes. Please wait a little and try again.", 429);
 
   // an unfinished request is only picked up again within STATE_MINUTES
   let state = (prev && prev.at.getTime() > started - STATE_MINUTES * 60000 ? prev.state : null) as Pending | null;
@@ -247,6 +272,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
   let error: string | null = null;
   // for the learning log: what came of the message, and whether it changed an entry already on screen
   const outcomes: string[] = [];
+  const queries: QueryRun[] = [];
   let corrected = false;
   let draftId: number | null = pending?.id ?? null;
   // the learned phrase that answered the previous message, if any (it is not used again if the user complains)
@@ -273,38 +299,48 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           result.route = "followup";
         }
       }
-      // 2a: a wording the user once had to correct beats the fixed rules (it was a rule's wrong answer, or Gemini's)
-      if (!calls.length && !pending) {
-        const c = await matchCommand(clean(input.text), plainComplaint ? prevCommand : null, true);
-        if (c) {
-          calls = [{ op: c.op, params: c.params, command: c.commandId }];
-          result.route = "learned";
-        }
-      }
+      // 2a: phrases taught to the app come first: with AI on, wordings a user once had to correct; then
+      // the exact phrases and saved queries the owner approved (registry.ts, query-registry.ts)
+      const learnedPhrase = async (which: "all" | "corrections" | "approved") => {
+        const c = await matchCommand(clean(input.text!), plainComplaint ? prevCommand : null, which);
+        if (!c) return;
+        calls = [{ op: c.op, params: c.params, command: c.commandId }];
+        result.route = "learned";
+      };
+      const savedQuery = async (strict: boolean) => {
+        const q = await matchQuery(input.text!, strict);
+        if (!q) return;
+        calls = [{ op: "approved_report", params: { key: q.query.key, ...Object.fromEntries(Object.entries(q.values).filter(([, v]) => v)) } }];
+        result.route = "query";
+      };
+      if (aiOn && !calls.length && !pending) await learnedPhrase("corrections");
+      if (!calls.length && !pending) await learnedPhrase("approved");
+      if (!calls.length && !pending) await savedQuery(true);
+      // 2b: the app's own reading of the question (direct.ts), and with AI on the older fixed patterns too
       if (!calls.length) {
-        const r = await route(input.text, { hasDraft: !!pending, draftSensitive: !!pending?.sensitive });
+        const at = { hasDraft: !!pending, draftSensitive: !!pending?.sensitive, prev };
+        const r = (await direct(input.text, at)) ?? (aiOn ? await route(input.text, at) : null);
         if (r) {
-          calls = [{ op: r.op, params: r.params }];
+          calls = [{ op: r.op, params: r.params, nowOnly: "nowOnly" in r && !!r.nowOnly }];
           lang = r.lang;
           result.route = "rule";
         }
       }
-      // 2b: a phrase the owner approved from the learning page (registry.ts): no Gemini call
-      if (!calls.length) {
-        const c = await matchCommand(clean(input.text), plainComplaint ? prevCommand : null);
-        if (c) {
-          calls = [{ op: c.op, params: c.params, command: c.commandId }];
-          result.route = "learned";
-        }
-      }
-      // 2c: a query the owner approved in the AI Learning Centre: no Gemini call
-      if (!calls.length && !pending) {
-        const q = await matchQuery(input.text);
-        if (q) {
-          calls = [{ op: "approved_report", params: { key: q.query.key, ...Object.fromEntries(Object.entries(q.values).filter(([, v]) => v)) } }];
-          result.route = "query";
-        }
-      }
+      // 2c: with AI on, phrases it learned by itself and looser matches, before asking Gemini
+      if (!calls.length) await learnedPhrase(aiOn ? "all" : "approved");
+      if (aiOn && !calls.length && !pending) await savedQuery(false);
+    }
+
+    // AI is off and no predefined query fits: say so (never a guess), and offer questions that work
+    if (!calls.length && !aiOn) {
+      result.route = "unanswered";
+      outcomes.push("not_understood");
+      result.reply = input.audio ? noVoiceReply(lang) : unansweredReply(lang);
+      result.brief = result.reply;
+      result.speak = speakable(result.reply);
+      result.choices = input.text ? await suggestions(input.text, lang) : [];
+      if (state?.draftId && pending?.id === state.draftId) nextState = state;
+      return result;
     }
 
     // the daily AI limit: only messages that need Gemini count, and only they are stopped
@@ -372,7 +408,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     const briefs: string[] = [];
     let offered: string[] = [];
     for (const c of calls) {
+      const op = opOf(c.op)!;
+      const t0 = Date.now();
+      takeTrace();
+      const run: QueryRun = { op: c.op, type: op.kind, title: titleOf(c.op, c.params), source: sourceOf(c.op, c.params), filters: {}, rows: null, ms: 0, ok: false };
+      queries.push(run);
       try {
+        run.ok = true;
         if (c.op === "chat" && !c.params.reply) {
           replies.push(HELP[lang]);
           briefs.push(HELP[lang]);
@@ -383,7 +425,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           briefs.push(replies[replies.length - 1]);
           continue;
         }
-        const r = await OPS[c.op].run(ctx, c.params);
+        const r = await op.run(ctx, c.params);
+        run.rows = r.table ? r.table.rows.length + (r.table.more ?? 0) : null;
+        if (c.nowOnly) {
+          const asOf = say(lang, "(This is the figure now, not on that date.)", "(Ye abhi ka hisaab hai, us tareekh ka nahi.)");
+          r.reply += " " + asOf;
+          if (r.table) r.table.head += " " + asOf;
+        }
         replies.push(r.reply);
         // one table per answer: a second list in the same message stays as text
         if (r.table && !result.table) {
@@ -407,11 +455,13 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
         if (r.saved) result.saved = r.saved;
         if (r.discarded) result.discarded = r.discarded;
       } catch (e) {
+        run.ok = e instanceof NeedMore;
+        run.error = redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
         if (e instanceof NeedMore) {
           replies.push(e.reply);
           briefs.push(e.reply);
           outcomes.push("asked");
-          if (isEntry(c.op) || OPS[c.op].kind === "read") nextState = { op: c.op, params: c.params, ...e.info, question: e.reply };
+          if (isEntry(c.op) || op.kind === "read") nextState = { op: c.op, params: c.params, ...e.info, question: e.reply };
         } else if (e instanceof ToolError || e instanceof z.ZodError) {
           const msg = e instanceof z.ZodError ? (e.issues[0]?.message ?? "Invalid input") : e.message.replace(/\s*(Use|Find them with) find_\w+\.?/g, "").replace(/\s*Ask the user[^.]*\./g, "");
           replies.push(msg);
@@ -419,6 +469,9 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           outcomes.push("failed");
           if (isEntry(c.op)) nextState = { op: c.op, params: c.params, question: msg };
         } else throw e;
+      } finally {
+        run.ms = Date.now() - t0;
+        run.filters = filtersOf(c.params, takeTrace());
       }
     }
     // was this message a reaction to a wrong previous answer? Then the phrase that gave it is
@@ -432,7 +485,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           await db.aiTurn.update({ where: { id: prev.id }, data: { quality: "bad", qualityWhy: why.slice(0, 300) } });
           if (prevCommand) await markBad(prevCommand, why, user);
           const answered = calls.length === 1 && outcomes.includes("answered") && !outcomes.includes("not_understood");
-          if (answered && canTeach(prev, calls[0].op)) await learnFromAnswer(prev.heard!, calls[0].op, calls[0].params, user, { why });
+          if (aiOn && answered && canTeach(prev, calls[0].op)) await learnFromAnswer(prev.heard!, calls[0].op, calls[0].params, user, { why });
         } catch (e) {
           console.error("ai quality", e);
         }
@@ -472,6 +525,8 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
           reply: redact(result.reply).slice(0, 4000) || null,
           tools: calls.map((c) => ({ name: c.op, args: strip(c.params), ...(c.command ? { command: c.command } : {}) })) as Prisma.InputJsonValue,
           error,
+          query: queries as unknown as Prisma.InputJsonValue,
+          queryMs: queries.length ? queries.reduce((t, q) => t + q.ms, 0) : null,
           model: usage.calls ? aiConfig().model : null,
           ms: Date.now() - started,
           route: result.route,
@@ -500,7 +555,7 @@ export async function runTurn(user: CurrentUser, raw: unknown): Promise<TurnResu
     // after the answer when it is due (it never delays the reply)
     try {
       if (logged && input.text) await noteInstruction(input.text, logged.id, user);
-      maybeLearnInBackground();
+      if (aiOn) maybeLearnInBackground();
     } catch (e) {
       console.error("ai centre", e);
     }

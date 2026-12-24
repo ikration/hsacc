@@ -4,11 +4,10 @@ import "server-only";
 // save karo"), and so do short answers to the assistant's own question ("850 each", "cash", "2").
 // Anything conversational, long or unclear returns null and goes to Gemini. Kept deliberately small:
 // a pattern only fires when it is clearly a question (or a clear yes / no), never for an entry.
-import { db } from "../db";
 import { nameKey } from "../quick-add";
 import { rank } from "./data";
 import { fuzzyScore } from "./match";
-import { aliasExists } from "./alias";
+import { shopNames, taught } from "./turn-context";
 import { PERIODS, type Lang, type Pending } from "./ops";
 
 export type Routed = { op: string; params: Record<string, unknown>; lang: Lang };
@@ -31,7 +30,7 @@ const ASK = /\b(kitna|kitni|kitne|how much|how many|what|show|tell|check|batao|b
 // Every word the shop-wide rules below understand. A shop-wide rule ("sale kitni", "kharcha", "udhaar")
 // only answers when the message has no other words: "Rahul ko kitni sale hui" or "chai ka kharcha" carry
 // a name the shop-wide total would ignore, so they go to the party / item rules or to Gemini instead.
-const KNOWN = new Set(
+export const KNOWN = new Set(
   (
     "kitna kitni kitne how much many what whats is are was were the a an hai hain hua hui huye hue huwa tha thi the batao bata bataiye bataye btao dikhao dikha dikhaye dikhaiye do de dena show tell me check give list total kya kaun kaunsa konsa kon sa which who whose " +
     "aaj today today's kal yesterday parso is this us mahine mahina month monthly week weekly hafte hafta last pichhle pichle pichhla pichla previous din saat 7 abhi ab tak till now so far current " +
@@ -59,15 +58,21 @@ const YES = /^(?:(?:yes|yeah|yep|ok|okay|haan|han|ha|haa|ji|haan ji|ji haan|thee
 const NO = /^(no|nope|nahi|nahin|na|cancel|cancel karo|cancel kar do|rehne do|rahne do|mat karo|discard|hata do|chhodo|chodo|nahi chahiye)$/;
 const HELLO = /^(hi|hello|hey|namaste|namaskar|salaam|salam|assalamualaikum|good morning|good evening|thanks|thank you|thankyou|shukriya|dhanyavad|help|what can you do)$/;
 
+/** Yes / no to the entry on screen, or a greeting. */
+export function yesNoHello(t: string, ctx: { hasDraft: boolean; draftSensitive: boolean }): string | null {
+  if (ctx.hasDraft && t && YES.test(t) && !ctx.draftSensitive) return "confirm_entry";
+  if (ctx.hasDraft && NO.test(t)) return "discard_entry";
+  return HELLO.test(t) ? "chat" : null;
+}
+
 /** Common questions and yes / no, recognised without Gemini. Returns null when not confidently recognised. */
 export async function route(text: string, ctx: { hasDraft: boolean; draftSensitive: boolean }): Promise<Routed | null> {
   const t = clean(text);
   if (!t || t.split(" ").length > 16) return null;
   const lang = langOf(text);
 
-  if (ctx.hasDraft && t && YES.test(t) && !ctx.draftSensitive) return { op: "confirm_entry", params: {}, lang };
-  if (ctx.hasDraft && NO.test(t)) return { op: "discard_entry", params: {}, lang };
-  if (HELLO.test(t)) return { op: "chat", params: {}, lang };
+  const talk = yesNoHello(t, ctx);
+  if (talk) return { op: talk, params: {}, lang };
 
   // simple typed entries ("Rahul ko 2 Commander bag 850 cash diye"): prepared for Confirm, like any entry
   const en = await entryRoute(t);
@@ -272,7 +277,7 @@ const payFor = (pay: string | undefined, kind: "goods" | "money") => {
   return pay === "credit" ? {} : { payment: pay };
 };
 
-async function entryRoute(t0: string): Promise<{ op: string; params: Record<string, unknown> } | null> {
+export async function entryRoute(t0: string): Promise<{ op: string; params: Record<string, unknown> } | null> {
   if (NOT_SIMPLE.test(t0) || t0.split(" ").length > 16) return null;
   let t = ` ${t0} `.replace(/ (aaj|abhi|today|just now|please|bhai|ji|sahab|saab)(?= )/g, " ");
   // the payment word, with the little words around it ("cash mein", "by upi", "upi se")
@@ -356,28 +361,23 @@ async function entryRoute(t0: string): Promise<{ op: string; params: Record<stri
 
 // checks for the newer patterns: a name taught earlier, or every word said found in a real name
 // (roughly spelled is fine: "sada med" → "Sada Medium"), never a loose guess
+const close = (rows: { name: string }[], said: string) => rows.some((r) => nameKey(r.name).includes(nameKey(said)) || fuzzyScore(r.name, said) >= 70);
 async function partyNamed(said: string) {
-  if (nameKey(said).length < 2) return false;
-  if (await aliasExists("party", said)) return true;
-  const all = await db.party.findMany({ where: { active: true, mergedIntoId: null }, select: { name: true } });
-  return all.some((p) => nameKey(p.name).includes(nameKey(said)) || fuzzyScore(p.name, said) >= 70);
+  const n = await shopNames();
+  return nameKey(said).length >= 2 && (taught(n, "party", said) != null || close(n.parties, said));
 }
 async function itemNamed(said: string) {
-  if (nameKey(said).length < 2) return false;
-  if (await aliasExists("item", said)) return true;
-  const all = await db.product.findMany({ where: { active: true }, select: { name: true } });
-  return all.some((p) => nameKey(p.name).includes(nameKey(said)) || fuzzyScore(p.name, said) >= 70);
+  const n = await shopNames();
+  return nameKey(said).length >= 2 && (taught(n, "item", said) != null || close(n.items, said));
 }
 
 async function partyExists(said: string) {
-  if (await aliasExists("party", said)) return true;
-  const all = await db.party.findMany({ where: { active: true, mergedIntoId: null }, select: { id: true, name: true } });
-  return rank(all, said, 1).length > 0;
+  const n = await shopNames();
+  return taught(n, "party", said) != null || rank(n.parties, said, 1).length > 0;
 }
 async function itemExists(said: string) {
-  if (await aliasExists("item", said)) return true;
-  const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true } });
-  return rank(all, said, 1).length > 0;
+  const n = await shopNames();
+  return taught(n, "item", said) != null || rank(n.items, said, 1).length > 0;
 }
 
 const PAY_WORDS: [RegExp, string][] = [

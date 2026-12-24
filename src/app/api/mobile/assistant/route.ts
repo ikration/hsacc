@@ -1,13 +1,20 @@
 import { preflight, withUser } from "@/lib/mobile-api";
 import { runTurn } from "@/lib/ai/assistant";
 import { aiConfig, geminiReady } from "@/lib/ai/gemini";
+import { aiEnabled } from "@/lib/ai/switch";
 
 export const OPTIONS = preflight;
 // a turn can take several Gemini calls
 export const maxDuration = 60;
 
-/** Whether the assistant is set up (GEMINI_API_KEY present), so the screens can say so up front. */
-export const GET = withUser(async () => ({ ready: geminiReady(), model: aiConfig().model }));
+/**
+ * Whether the assistant can answer, so the screens can say so up front. With AI off it always can
+ * (from the app's own queries); voice messages need AI. `voice` is false then, and the screens hide the mic.
+ */
+export const GET = withUser(async () => {
+  const ai = await aiEnabled();
+  return { ready: ai ? geminiReady() : true, model: aiConfig().model, ai, voice: ai };
+});
 
 /**
  * One message to the AI assistant: { conversationId, text? | audio?, history }. Answers with what was

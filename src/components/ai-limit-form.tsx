@@ -1,7 +1,17 @@
 "use client";
 import { ActionForm, Submit } from "./forms";
-import { saveAiLimit, resetAiCount } from "@/lib/ai-limit-actions";
-import { Field, inputCls, btnGhost } from "./ui";
+import { saveAiLimit, resetAiCount, setAiEnabled } from "@/lib/ai-limit-actions";
+import { Field, inputCls, btnGhost, btnPrimary } from "./ui";
+
+/** Owner: switch the Shop Agent's AI (Gemini) on or off. */
+export function AiSwitch({ on }: { on: boolean }) {
+  return (
+    <ActionForm action={setAiEnabled}>
+      <input type="hidden" name="enabled" value={on ? "0" : "1"} />
+      <Submit className={on ? btnGhost : btnPrimary}>{on ? "Turn AI off" : "Turn AI on"}</Submit>
+    </ActionForm>
+  );
+}
 
 /** Owner: change the Shop Agent's daily AI limit, or reset today's count. */
 export function AiLimitForm({ limit }: { limit: number }) {

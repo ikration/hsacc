@@ -18,6 +18,7 @@ type Result = { draftId: number; status: string; reference: string | null; vouch
 
 const newId = () => (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9-]/g, "");
 const SPEAK_KEY = "hs_ai_speak";
+const VOICE_KEY = "hs_ai_voice";
 // the chat that was open, so it is still there when Shop Agent is opened again (it is kept on the server)
 const CONV_KEY = "hs_ai_conv";
 const langFor = (t: string) => (/[ऀ-ॿ]/.test(t) ? "hi-IN" : "en-IN");
@@ -74,7 +75,7 @@ function speakOut(text: string, lang: string) {
 /** Shop Agent: the AI assistant's animated button in the header (top right). */
 export function AgentButton({ onClick, label }: { onClick: () => void; label?: boolean }) {
   return (
-    <button type="button" onClick={onClick} aria-label="Shop Agent: AI assistant (speak or type)" title="Shop Agent" className={`no-print agent-btn ${label ? "labelled" : ""}`}>
+    <button type="button" onClick={onClick} aria-label="Shop Agent: ask about the shop" title="Shop Agent" className={`no-print agent-btn ${label ? "labelled" : ""}`}>
       <span className="agent-orb" aria-hidden>
         <SparkIcon />
       </span>
@@ -104,6 +105,8 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const [level, setLevel] = useState(0);
   const [speak, setSpeak] = useState(true);
   const [ready, setReady] = useState<boolean | null>(null);
+  // voice messages need AI: the server says when it is off, and the mic is hidden then
+  const [voiceOn, setVoiceOn] = useState(true);
   const rec = useRef<RecorderHandle | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -112,10 +115,11 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     setSpeak(localStorage.getItem(SPEAK_KEY) !== "0");
+    setVoiceOn(localStorage.getItem(VOICE_KEY) !== "0");
     const last = localStorage.getItem(CONV_KEY);
     if (last) loadChat(last);
     else setConv(newId());
-    fetch("/api/mobile/assistant").then((r) => r.json()).then((d) => setReady(!!d.ready)).catch(() => setReady(null));
+    fetch("/api/mobile/assistant").then((r) => r.json()).then((d) => { setReady(!!d.ready); setVoiceOn(d.voice !== false); localStorage.setItem(VOICE_KEY, d.voice === false ? "0" : "1"); }).catch(() => setReady(null));
     const k = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", k);
     return () => {
@@ -267,7 +271,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           <span className="isolate"><span className="agent-orb small" aria-hidden><SparkIcon size={16} /></span></span>
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-semibold">Shop Agent</div>
-            <div className="text-xs text-mute">Speak or type in English, Hindi or Hinglish</div>
+            <div className="text-xs text-mute">{voiceOn ? "Speak or type" : "Type"} in English, Hindi or Hinglish</div>
           </div>
           <button type="button" onClick={() => { const v = !speak; setSpeak(v); localStorage.setItem(SPEAK_KEY, v ? "1" : "0"); if (!v) window.speechSynthesis?.cancel(); }} title={speak ? "Voice replies on" : "Voice replies off"} aria-label={speak ? "Turn voice replies off" : "Turn voice replies on"} className={`flex size-9 items-center justify-center rounded-lg ${speak ? "text-navy" : "text-[#98a2b3]"} hover:bg-bg`}>
             <SpeakerIcon off={!speak} className="size-5" />
@@ -316,10 +320,10 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           {msgs.length === 0 && !loading && (
             <div className="pt-6 text-center">
               <div className="mb-4 flex justify-center isolate"><span className="agent-orb big" aria-hidden><SparkIcon size={32} /></span></div>
-              <div className="text-[15px] font-semibold">Tap the mic and speak</div>
-              <p className="mx-auto mt-1 max-w-[300px] text-[13.5px] text-mute">I prepare the entry and show it to you. Nothing is saved until you confirm.</p>
+              <div className="text-[15px] font-semibold">{voiceOn ? "Tap the mic and speak" : "Type your question"}</div>
+              <p className="mx-auto mt-1 max-w-[300px] text-[13.5px] text-mute">{voiceOn ? "I prepare the entry and show it to you. Nothing is saved until you confirm." : "Sales, balances, stock, expenses: answered straight from your books. An entry is saved only when you confirm."}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {["How much did we sell today?", "Who has the biggest receivable?", "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
+                {["How much did we sell today?", "Who has the biggest receivable?", ...(voiceOn ? [] : ["Low stock", "Is mahine ka profit"]), "Rahul ko 2 Commander bag diye, 850 each, cash"].map((s) => (
                   <button key={s} type="button" onClick={() => send({ text: s })} className="rounded-full border border-line px-3 py-1.5 text-[13px] text-[#344054] hover:bg-bg">{s}</button>
                 ))}
               </div>
@@ -384,8 +388,8 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
           ) : (
             <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const t = text.trim(); if (t) { setText(""); input.current?.setAttribute("placeholder", "Type a message…"); send({ text: t }); } }}>
               <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" maxLength={2000} className="h-11 min-w-0 flex-1 rounded-full border border-line bg-white px-4 outline-none focus:border-navy" />
-              {text.trim() ? (
-                <button type="submit" disabled={busy} className="flex size-11 shrink-0 items-center justify-center rounded-full bg-navy text-white disabled:opacity-50" aria-label="Send">
+              {text.trim() || !voiceOn ? (
+                <button type="submit" disabled={busy || !text.trim()} className="flex size-11 shrink-0 items-center justify-center rounded-full bg-navy text-white disabled:opacity-50" aria-label="Send">
                   <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
                 </button>
               ) : (

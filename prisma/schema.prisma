@@ -516,8 +516,9 @@ model AiTurn {
   error          String?
   model          String?
   ms             Int?
-  // how the message was handled: "rule" (fixed patterns, no Gemini), "followup" (an answer to the
-  // assistant's own question, no Gemini) or "ai" (one Gemini call picked the operation)
+  // how the message was handled: "rule" (predefined queries, no Gemini), "followup" (an answer to the
+  // assistant's own question, no Gemini), "learned" / "query" (approved phrase or query), "ai" (one
+  // Gemini call picked the operation), "limit", or "unanswered" (AI off and no query fits)
   route          String?
   // operation(s) run, e.g. "get_sales_summary" or "create_sale"
   intent         String?
@@ -544,6 +545,10 @@ model AiTurn {
   qualityWhy     String?
   // what the apps showed beside the reply: a compact table and its short head, answer buttons
   view           Json?
+  // the predefined queries run for this message, in order: [{ op, type, title, source, filters, rows, ms, ok, error }]
+  query          Json?
+  // time spent in those queries (ms is the whole message)
+  queryMs        Int?
   at             DateTime @default(now())
 
   @@index([userId, at])

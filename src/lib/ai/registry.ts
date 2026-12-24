@@ -87,11 +87,14 @@ async function namesExist(values: Record<string, unknown>) {
   return true;
 }
 
-/** An approved phrase that fits this message: the operation and its values, or null. */
-export async function matchCommand(cleanText: string, skip?: number | null, onlyCorrections = false): Promise<{ commandId: number; op: string; params: Record<string, unknown> } | null> {
+/**
+ * An approved phrase that fits this message: the operation and its values, or null. `which`:
+ * only the wordings a user corrected, or (while AI is off) only the phrases the owner approved or typed.
+ */
+export async function matchCommand(cleanText: string, skip?: number | null, which: "all" | "corrections" | "approved" = "all"): Promise<{ commandId: number; op: string; params: Record<string, unknown> } | null> {
   if (!cleanText) return null;
   for (const c of await activeCommands()) {
-    if (!learnable(c.op) || c.id === skip || (onlyCorrections && c.source !== "corrected")) continue;
+    if (!learnable(c.op) || c.id === skip || (which === "corrections" && c.source !== "corrected") || (which === "approved" && c.source !== "learned" && c.source !== "manual")) continue;
     const vals = parseWith(c.pattern, cleanText);
     if (!vals) continue;
     if (!(await namesExist(vals))) continue;
