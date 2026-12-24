@@ -1,10 +1,12 @@
 "use client";
 import { useState } from "react";
 import { btnGhost } from "./ui";
+import { WhatsAppShareButton } from "./whatsapp-share";
 
 /**
  * "Export PDF": downloads a PDF from /api/pdf (the shared branded template). Works on desktop and
- * mobile browsers; errors are shown instead of saving an error page as a file.
+ * mobile browsers; errors are shown instead of saving an error page as a file. The WhatsApp button next
+ * to it sends the same document as a JPEG picture or a PDF, so every place with a PDF can be shared.
  */
 export function ExportPdfButton({ href, label = "Export PDF", compact = false, className }: { href: string; label?: string; compact?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false);
@@ -42,12 +44,16 @@ export function ExportPdfButton({ href, label = "Export PDF", compact = false, c
   );
   if (compact)
     return (
+      <span className="no-print inline-flex items-center whitespace-nowrap">
       <button type="button" onClick={download} disabled={busy} title={err ?? "Export PDF"} aria-label={label} className={className ?? `no-print inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-semibold ${err ? "text-bad" : "text-navy"} hover:bg-tint disabled:opacity-50`}>
         {icon}
         <span>{busy ? "…" : err ? "Retry" : "PDF"}</span>
       </button>
+      <WhatsAppShareButton compact href={href} />
+      </span>
     );
   return (
+    <>
     <span className="no-print relative inline-flex flex-col">
       <button type="button" onClick={download} disabled={busy} className={className ?? `${btnGhost} gap-1.5`}>
         {icon}
@@ -55,5 +61,7 @@ export function ExportPdfButton({ href, label = "Export PDF", compact = false, c
       </button>
       {err && <span role="alert" className="absolute top-full right-0 z-10 mt-1 w-56 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs text-bad shadow">{err}</span>}
     </span>
+    <WhatsAppShareButton href={href} />
+    </>
   );
 }

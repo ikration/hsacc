@@ -18,13 +18,18 @@ export const GET = withUser(async (req) => {
   const take = Math.min(500, Math.max(1, parseInt(u.searchParams.get("limit") ?? "", 10) || 40));
   const role = show === "CUSTOMER" ? { type: { in: ["CUSTOMER", "BOTH"] as ("CUSTOMER" | "BOTH")[] } } : show === "SUPPLIER" ? { type: { in: ["SUPPLIER", "BOTH"] as ("SUPPLIER" | "BOTH")[] } } : show === "BOTH" ? { type: "BOTH" as const } : {};
   const balanceFilter = show === "receivable" || show === "payable";
+  // a typed number finds the party however it was saved ("+91 98260-12345", "98260 12345")
+  const digits = /^[\d\s+\-()]+$/.test(q) ? q.replace(/\D/g, "").replace(/^0(?=\d{5})/, "") : "";
+  const byNumber = digits.length >= 3
+    ? (await db.$queryRaw<{ id: number }[]>`SELECT "id" FROM "Party" WHERE regexp_replace(COALESCE("phone", ''), '\\D', '', 'g') LIKE ${`%${digits}%`} OR regexp_replace(COALESCE("whatsapp", ''), '\\D', '', 'g') LIKE ${`%${digits}%`}`).map((r) => r.id)
+    : [];
   const parties = await db.party.findMany({
     where: {
       active: true,
       mergedIntoId: null,
       ...role,
       ...(q
-        ? { OR: [{ name: { contains: q, mode: "insensitive" as const } }, { phone: { contains: q } }, { whatsapp: { contains: q } }, { town: { contains: q, mode: "insensitive" as const } }] }
+        ? { OR: [{ name: { contains: q, mode: "insensitive" as const } }, { id: { in: byNumber } }, { town: { contains: q, mode: "insensitive" as const } }] }
         : {}),
     },
     select: { id: true, name: true, phone: true, town: true, type: true },

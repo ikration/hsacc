@@ -7,6 +7,7 @@ import { lastAccount, rememberAccount } from "./remember";
 import { PartyPicker } from "./PartyPicker";
 import { Empty, Fold, Kv, Page, Pager, PullScroll, Section, Spinner, StatusChip, TxRow, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
+import { WhatsAppButton } from "./share";
 import { Icon } from "./icons";
 
 type Kind = "RECEIPT" | "PAYMENT";
@@ -262,7 +263,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
         ))}
       </ul>
       <Pager pg={pg} more={more} loadMore={loadMore} loading={loadingMore} />
-      <Page open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)}>
+      <Page open={!!openRow} title={openRow ? `${rec ? "Receipt" : "Payment"} ${openRow.number}` : ""} onClose={() => setOpenRow(null)} actions={openRow && <WhatsAppButton q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />}>
         {openRow && (
           <div className="detail">
             <div className="hero">

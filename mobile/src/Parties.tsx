@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Directory, Filesystem } from "@capacitor/filesystem";
-import { Share } from "@capacitor/share";
 import { api, type LedgerKind, type Party, type Statement } from "./api";
 import { dateText, drCr, money, netWords, receivePayText, todayLocal, nice } from "./format";
 import { PERIODS, PERIOD_LABELS, periodRange, periodText, type PeriodPreset } from "./period";
+import { phoneMatches } from "./phone";
 import { Icon } from "./icons";
 import { Empty, Fold, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
+import { WhatsAppButton } from "./share";
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const tone = (b: number) => (Math.abs(b) < 0.005 ? "" : b > 0 ? "t-in" : "t-out");
@@ -58,7 +58,7 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
       if (show === "receivable" && rec(p) < 0.005) return false;
       if (show === "payable" && pay(p) < 0.005) return false;
       const hay = [p.name, p.town, p.phone].filter(Boolean).join(" ").toLowerCase();
-      return words.every((w) => hay.includes(w));
+      return words.every((w) => hay.includes(w) || phoneMatches(p.phone, w));
     });
   }, [rows, q, show]);
   const toReceive = (rows ?? []).reduce((a, p) => a + rec(p), 0);
@@ -73,6 +73,7 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
             <Icon name="back" size={24} />
           </button>
           <h1>Parties</h1>
+          <WhatsAppButton q={{ doc: "parties", status: "active", show: show || undefined, q: q.trim() || undefined }} title="Party balances" />
           <button type="button" className="icon-btn" aria-label="Refresh" onClick={load}>
             <Icon name="refresh" size={21} />
           </button>
@@ -163,7 +164,6 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
   const [cFrom, setCFrom] = useState("");
   const [cTo, setCTo] = useState("");
   const [range, setRange] = useState<{ from?: string; to?: string }>(() => periodRange("month", todayLocal()));
-  const [sharing, setSharing] = useState(false);
   const [loading, setLoading] = useState(false);
   useBack(active, onClose);
 
@@ -216,21 +216,6 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
     setRange(r);
   };
 
-  const sharePdf = async () => {
-    if (sharing) return;
-    setSharing(true);
-    try {
-      const r = await api<{ filename: string; base64: string }>(`/statement/${party.id}/pdf${query}`, { timeoutMs: 60000 });
-      const file = await Filesystem.writeFile({ path: r.filename, data: r.base64, directory: Directory.Cache });
-      await Share.share({ title: r.filename.replace(/\.pdf$/, ""), text: `Statement: ${party.name} (${periodText(range.from, range.to)})`, files: [file.uri], dialogTitle: "Share statement" });
-    } catch (e) {
-      const msg = (e as Error).message || "";
-      if (!/cancel/i.test(msg)) ui.toast(msg || "Could not share the PDF.", "error");
-    } finally {
-      setSharing(false);
-    }
-  };
-
   const receive = s?.receive ?? Math.max(0, s?.closing ?? 0);
   const payV = s?.pay ?? Math.max(0, -(s?.closing ?? 0));
   const opening = s ? s.broughtForward ?? s.opening : 0;
@@ -248,9 +233,7 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
             <Icon name="back" size={24} />
           </button>
           <h1 className="ellipsis">{nice(party.name)}</h1>
-          <button type="button" className="icon-btn" aria-label="Share statement PDF" disabled={!s || sharing} onClick={sharePdf}>
-            <Icon name="share" size={21} />
-          </button>
+          <WhatsAppButton q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
         </header>
         <PullScroll onRefresh={load}>
           {err && (

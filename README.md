@@ -94,6 +94,17 @@ Every PDF comes from one shared template (`src/lib/pdf/template.ts`): the shop h
 - File names: `HusainiShop_SalesInvoice_S-0001.pdf`, `HusainiShop_Sales_2026-11.pdf`, `HusainiShop_StockReport_2026-11-29.pdf` (from the shop name in Settings).
 - All of them are served by `/api/pdf?doc=…` and need a logged-in user.
 
+## Share on WhatsApp (JPEG or PDF)
+
+- Every place with an Export PDF button (each entry, party statement, lists, stock, cash & bank, reports, daily report) also has a **WhatsApp** button. It asks **JPEG picture** or **PDF file**. A JPEG has one picture per page (up to 30 pages; longer reports go as PDF). The picture is made from the same PDF, so both always match.
+- **App (1.0.34)**: the WhatsApp button is in the top bar of every invoice, purchase, return, receipt, payment, party statement, the Parties list, Inventory and an item, and with every PDF. It opens WhatsApp (or WhatsApp Business; it asks when both are installed) on the party's chat when they have a number. That uses an undocumented WhatsApp feature: with no earlier chat, WhatsApp shows its contact list. The plain **Share** button also asks JPEG or PDF, then opens the phone's share menu. Code: `mobile/src/share.tsx`, `WhatsAppPlugin.java` (pages drawn with Android's own `PdfRenderer`).
+- **Portal**: on a phone the browser's share menu opens with the file. On a computer WhatsApp can't be handed a file, so a one-page picture is copied (paste it in the chat with Ctrl + V) and anything else is downloaded to attach. Code: `src/components/whatsapp-share.tsx`, `src/lib/pdf-images.ts` (pdf.js, loaded only when used).
+
+## Mobile numbers
+
+- Party mobile and WhatsApp numbers have a country code box (+91 unless changed) and a number box that types as 00000-00000. They are saved as `+91 98260-12345` (`src/lib/phone.ts`, copied to `mobile/src/phone.ts`). Older numbers are kept as they are until the party is saved again; searching finds a number however it is typed.
+- **Check on WhatsApp** appears once the number is complete and opens it in WhatsApp, which says so if the number isn't on WhatsApp. WhatsApp has no official way for an app to look this up by itself.
+
 ## Party statement periods
 
 - The statement (portal party page, app → More → Parties → a party, and the PDF) shows one period: **This month** by default, or Last month, This year, All time, or a Custom period (From date, To date, Apply filter). `src/lib/period.ts` (copied to `mobile/src/period.ts`).

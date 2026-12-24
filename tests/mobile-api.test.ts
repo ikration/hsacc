@@ -194,7 +194,7 @@ describe("mobile API", () => {
     expect(await qtyOf(duffle)).toBe(3);
     expect(await balOf(cust)).toBe(500 + 901);
     expect(await accOf(bank)).toBe(600);
-    expect((await db.party.findUnique({ where: { id: cust } }))!.phone).toBe("98260 12345");
+    expect((await db.party.findUnique({ where: { id: cust } }))!.phone).toBe("+91 98260-12345");
 
     const detail = await call(SaleOne.GET, get(`/sales/${r.body.id}`), { params: Promise.resolve({ id: String(r.body.id) }) });
     expect(detail.body.lines.map((l: { name: string; group: string; qty: number; rate: number }) => [l.name, l.group, l.qty, l.rate])).toEqual([
@@ -246,7 +246,12 @@ describe("mobile API", () => {
     const list = await call(Money.GET, get("/money?type=RECEIPT"));
     expect(list.body.rows[0].note).toBe("Ref: UPI 123 · part");
     const parties = await call(Parties.GET, get("/parties?kind=CUSTOMER&q=roy"));
-    expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "98260 12345", town: null, type: "CUSTOMER", balance: 1000, receive: 1000, pay: 0 }]);
+    expect(parties.body.parties).toEqual([{ id: cust, name: "Royal Traders", phone: "+91 98260-12345", town: null, type: "CUSTOMER", balance: 1000, receive: 1000, pay: 0 }]);
+    // found by number however it is typed
+    for (const q of ["9826012345", "98260 12345", "098260-12345", "6012345"]) expect((await call(Parties.GET, get(`/parties?q=${encodeURIComponent(q)}`))).body.parties.map((x: { id: number }) => x.id)).toEqual([cust]);
+    // a statement PDF says whose WhatsApp it can go to; a report has no party
+    expect((await call(Pdf.GET, get(`/pdf?doc=statement&party=${cust}`))).body.to).toEqual({ name: "Royal Traders", phone: "+91 98260-12345" });
+    expect((await call(Pdf.GET, get("/pdf?doc=parties"))).body.to).toBeNull();
   });
 
   it("customer and supplier statements show In and Out from the shop's side", async () => {

@@ -7,6 +7,8 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { createPortal } from "react-dom";
 import { groupList, quickAdd } from "@/lib/quick-actions";
 import type { QuickInput, QuickKind, QuickRecord } from "@/lib/quick-add";
+import { phoneError, phoneMatches } from "@/lib/phone";
+import { PhoneField } from "./phone-field";
 import { btnGhost, btnPrimary, inputCls, labelCls } from "./ui";
 
 export type { QuickKind, QuickRecord };
@@ -62,7 +64,7 @@ export function search<T extends { name: string; hint?: string }>(list: T[], q: 
   for (const x of list) {
     const n = norm(x.name);
     const h = x.hint ? norm(x.hint) : "";
-    if (!words.every((w) => n.includes(w) || h.includes(w))) continue;
+    if (!words.every((w) => n.includes(w) || h.includes(w) || (h !== "" && phoneMatches(h, w)))) continue;
     out.push({ x, s: n.startsWith(t) ? 0 : n.split(" ").some((p) => p.startsWith(words[0])) ? 1 : 2 });
   }
   return out.sort((a, b) => a.s - b.s || a.x.name.localeCompare(b.x.name)).slice(0, limit).map((o) => o.x);
@@ -341,7 +343,7 @@ export function QuickAddDialog({
       if (v !== null && (!isFinite(v) || v < 0)) return setError("Enter amounts as numbers, like 120 or 99.50.");
     }
     if (kind === "customer" || kind === "supplier") {
-      if (f.phone.trim() && !/^[0-9+\-\s()]{5,20}$/.test(f.phone.trim())) return setError("Enter a valid mobile number (digits only).");
+      if (phoneError(f.phone)) return setError(phoneError(f.phone));
     }
     setBusy(true);
     setError("");
@@ -420,10 +422,7 @@ export function QuickAddDialog({
           )}
           {party && (
             <>
-              <label className="block">
-                <span className={labelCls}>Mobile number</span>
-                <input inputMode="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} placeholder="If available" className={inputCls} maxLength={20} />
-              </label>
+              <PhoneField label="Mobile number (if available)" value={f.phone} onChange={(v) => set("phone", v)} />
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <span className={labelCls}>Opening balance ₹</span>

@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Item } from "./api";
 import { dateText, money, moneyShort, nice, qtyText } from "./format";
+import { WhatsAppButton } from "./share";
 import { Icon } from "./icons";
 import { Empty, PullScroll, Spinner, useBack } from "./ui";
 
@@ -137,6 +138,7 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
             <h1>Inventory</h1>
             <small>{legacy ? "Stock in hand" : fresh ? "Stock in hand now" : data ? "Updating…" : "Stock in hand"}</small>
           </div>
+          <WhatsAppButton q={{ doc: "stock", group: group ?? undefined, q: dq.trim() || undefined, show: show === "low" ? "low" : undefined }} title="Stock report" />
           <button type="button" className="icon-btn" aria-label={sort === "qty" ? "Sort A to Z" : "Sort by lowest stock first"} title="Sort" onClick={() => setSort((s) => (s === "qty" ? "name" : "qty"))}>
             <span className="inv-sort">{sort === "qty" ? "Qty ↑" : "A–Z"}</span>
           </button>
@@ -319,6 +321,7 @@ function ItemView({ item, active, onClose }: { item: StockItem; active: boolean;
             <h1 className="ellipsis">{nice(item.name)}</h1>
             <small>{[item.code, nice(item.group)].filter(Boolean).join(" · ") || "Item"}</small>
           </div>
+          <WhatsAppButton q={{ doc: "product", id: item.id }} title={`Stock movement: ${nice(item.name)}`} />
         </header>
         <PullScroll onRefresh={load}>
           <div className={"panel inv-hero lv-" + lv}>

@@ -11,6 +11,7 @@ import { audit } from "./audit";
 import { D, money } from "./num";
 import { cleanName } from "./quick-add";
 import { findLookalikes } from "./parties";
+import { formatPhone, samePhone } from "./phone";
 import type { FormState } from "./actions";
 
 const optText = (max: number) => z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? null : v), z.string().trim().max(max).nullable().optional());
@@ -56,8 +57,8 @@ export async function saveParty(_: FormState, fd: FormData): Promise<FormState> 
       name,
       type: d.type,
       contactPerson: d.contactPerson ?? null,
-      phone: d.phone ?? null,
-      whatsapp: d.whatsapp ?? null,
+      phone: formatPhone(d.phone),
+      whatsapp: formatPhone(d.whatsapp),
       email: d.email ?? null,
       address: d.address ?? null,
       town: d.town ?? null,
@@ -73,7 +74,7 @@ export async function saveParty(_: FormState, fd: FormData): Promise<FormState> 
       if (exact) throw new Error(`"${exact.name}" is already in Parties. Open it and edit it instead of adding it again.`);
       // when editing, ask only if the name or a number was changed
       const self = d.id ? rows.find((r) => r.id === d.id) : undefined;
-      const changed = !self || self.name !== name || (self.phone ?? null) !== (d.phone ?? null) || (self.whatsapp ?? null) !== (d.whatsapp ?? null);
+      const changed = !self || self.name !== name || !samePhone(self.phone, d.phone) || !samePhone(self.whatsapp, d.whatsapp);
       if (look.length && changed && !d.confirmDuplicate) {
         throw new Error(`This may already be in Parties: ${look.map((l) => `${l.name} (${l.why})`).join(", ")}. If it is a different business, tick "It's a different party" and save again.`);
       }

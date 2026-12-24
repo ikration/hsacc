@@ -6,6 +6,8 @@ import { dailyReportPdf } from "../daily-report-pdf";
 import { isDateStr, todayStr } from "../dates";
 import { getSettings } from "../settings";
 import { pdfFileName } from "./profile";
+import { db } from "../db";
+import { formatPhone, waNumber } from "../phone";
 
 export const PDF_DOCS = ["voucher", "sales", "purchases", "money", "expenses", "stock", "product", "parties", "statement", "accounts", "book", "report", "salesmonthly", "dayend", "dailyreport"] as const;
 
@@ -36,4 +38,16 @@ export async function makePdf(sp: Record<string, string | undefined>): Promise<P
     }
     default: return null;
   }
+}
+
+/** The party an entry or statement is about, with their WhatsApp (or mobile) number: where "Share on WhatsApp" offers to send it. */
+export async function shareTo(sp: Record<string, string | undefined>): Promise<{ name: string; phone: string } | null> {
+  const id = Number(sp.id) || 0;
+  const select = { name: true, phone: true, whatsapp: true } as const;
+  const p =
+    sp.doc === "voucher" ? (await db.voucher.findUnique({ where: { id }, select: { party: { select } } }))?.party
+    : sp.doc === "statement" ? await db.party.findUnique({ where: { id: Number(sp.party) || id }, select })
+    : null;
+  const phone = p && [p.whatsapp, p.phone].find((x) => waNumber(x));
+  return p && phone ? { name: p.name, phone: formatPhone(phone)! } : null;
 }
