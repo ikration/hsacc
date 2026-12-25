@@ -297,57 +297,45 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
 
       <Sheet open={!!day} title={day ? `${weekday(day.date)}, ${dateText(day.date)}` : ""} onClose={() => setDay(null)}>
         {day && (
-          <>
-            <div className="dw-total" style={{ padding: "0 2px 10px" }}>
-              <div className="fig-l">Total sales</div>
-              <div className="fig-v big">{money(day.total.sales)}</div>
+          <div className="dw-day">
+            <div className="dw-day-top">
+              <div>
+                <div className="fig-l">Total sales</div>
+                <div className="fig-v big">{money(day.total.sales)}</div>
+              </div>
+              <div className="dw-day-profit">
+                <div className="fig-l">Gross profit</div>
+                <b className={day.total.profit < 0 ? "t-out" : "t-in"}>{day.total.costed ? money(day.total.profit) : "Pending"}</b>
+                <span className={"dw-badge" + (day.total.costed ? (day.total.profit < 0 ? " bad" : "") : " muted")}>{day.total.costed ? `${pct(day.total.marginPct)} margin` : "Cost pending"}</span>
+              </div>
             </div>
             <div className="dw-split">
               <i className="r" style={{ width: `${day.retail.sharePct ?? 0}%` }} />
               <i className="w" style={{ width: `${day.wholesale.sharePct ?? 0}%` }} />
             </div>
-            <table className="dw-table">
-              <thead>
-                <tr>
-                  <th />
-                  <th>Sales</th>
-                  <th>Share</th>
-                  <th>Profit</th>
-                  <th>Margin</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(
-                  [
-                    ["Retail", "r", day.retail],
-                    ["Wholesale", "w", day.wholesale],
-                  ] as const
-                ).map(([label, k, c]) => (
-                  <tr key={label}>
-                    <td>
-                      <i className={"dw-sw " + k} /> {label}
-                    </td>
-                    <td>{money(c.sales)}</td>
-                    <td>{pct(c.sharePct)}</td>
-                    <td>{c.sales === 0 ? "–" : c.costed ? money(c.profit) : "Pending"}</td>
-                    <td>{c.costed ? pct(c.marginPct) : "–"}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td>Total</td>
-                  <td>{money(day.total.sales)}</td>
-                  <td>100%</td>
-                  <td>{day.total.costed ? money(day.total.profit) : "Pending"}</td>
-                  <td>{day.total.costed ? pct(day.total.marginPct) : "–"}</td>
-                </tr>
-              </tfoot>
-            </table>
-            {day.total.pending > 0 && <p className="hint">{money(day.total.pending)} of this day&apos;s sales has no cost entered, so it is not in the profit.</p>}
-            <div className="cap" style={{ margin: "14px 2px 6px" }}>Daily Report PDF (4 pages)</div>
-            <PdfActions q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
-          </>
+            {(
+              [
+                ["Retail", "r", day.retail],
+                ["Wholesale", "w", day.wholesale],
+              ] as const
+            ).map(([label, k, c]) => (
+              <div key={label} className="dw-day-row">
+                <span>
+                  <b>
+                    <i className={"dw-sw " + k} /> {label}
+                  </b>
+                  <small>{pct(c.sharePct)} of sales</small>
+                </span>
+                <span>
+                  <b>{money(c.sales)}</b>
+                  <small>{c.sales === 0 ? "No sales" : c.costed ? `Profit ${money(c.profit)} · ${pct(c.marginPct)}` : "Cost pending"}</small>
+                </span>
+              </div>
+            ))}
+            {day.total.pending > 0 && <p className="hint dw-day-note">{money(day.total.pending)} of this day&apos;s sales has no cost entered, so it is not in the profit.</p>}
+            <div className="cap dw-day-cap">Daily Report PDF (4 pages)</div>
+            <PdfActions compact q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
+          </div>
         )}
       </Sheet>
     </div>
