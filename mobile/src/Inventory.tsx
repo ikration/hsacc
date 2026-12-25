@@ -12,16 +12,18 @@ type StockAnswer = { date: string; groups: { id: number; name: string }[]; items
 const CACHE = "hs_stock_cache";
 const STEP = 60; // rows drawn at a time; "Show more" adds the next lot, so long lists stay quick
 
-type Show = "all" | "low" | "out" | "in";
+export type Show = "all" | "low" | "short" | "out" | "in";
 const SHOW: [Show, string][] = [
   ["all", "All"],
   ["low", "Low stock"],
+  ["short", "Below zero"],
   ["out", "Out of stock"],
   ["in", "In stock"],
 ];
 type Sort = "name" | "qty";
 
 const isOut = (i: StockItem) => i.stock <= 0;
+const isShort = (i: StockItem) => i.stock < 0;
 const isLow = (i: StockItem) => i.low || i.stock < 0;
 /** red below zero or at zero (out of stock), orange at or under the item's low-stock level */
 const level = (i: StockItem) => (i.stock < 0 ? "short" : i.stock === 0 ? "zero" : i.low ? "low" : "ok");
@@ -36,7 +38,7 @@ function readCache(): StockAnswer | null {
 }
 
 /** Inventory: stock in hand for every item, with instant search, low / out-of-stock filters and groups. */
-export function Inventory({ active, onClose }: { active: boolean; onClose: () => void }) {
+export function Inventory({ active, start = "all", onClose }: { active: boolean; start?: Show; onClose: () => void }) {
   // the last list is shown at once while the fresh one loads
   const [data, setData] = useState<StockAnswer | null>(readCache);
   const [fresh, setFresh] = useState(false);
@@ -45,9 +47,9 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
   const [legacy, setLegacy] = useState(false);
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q);
-  const [show, setShow] = useState<Show>("all");
+  const [show, setShow] = useState<Show>(start);
   const [group, setGroup] = useState<number | null>(null);
-  const [sort, setSort] = useState<Sort>("name");
+  const [sort, setSort] = useState<Sort>(start === "all" ? "name" : "qty") // from the stock bar on Home: lowest first;
   const [limit, setLimit] = useState(STEP);
   const [open, setOpen] = useState<StockItem | null>(null);
   const seq = useRef(0);
@@ -102,19 +104,21 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
   // counts for the figures and chips come from the whole list (or the chosen group)
   const inGroup = useMemo(() => (items ?? []).filter((i) => group === null || i.groupId === group), [items, group]);
   const counts = useMemo(() => {
-    let low = 0, out = 0, value = 0;
+    let low = 0, short = 0, out = 0, value = 0;
     for (const i of inGroup) {
       if (isLow(i)) low++;
+      if (isShort(i)) short++;
       if (isOut(i)) out++;
       value += i.value;
     }
-    return { all: inGroup.length, low, out, in: inGroup.length - out, value };
+    return { all: inGroup.length, low, short, out, in: inGroup.length - out, value };
   }, [inGroup]);
 
   const shown = useMemo(() => {
     const words = legacy ? [] : dq.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const out = inGroup.filter((i) => {
       if (show === "low" && !isLow(i)) return false;
+      if (show === "short" && !isShort(i)) return false;
       if (show === "out" && !isOut(i)) return false;
       if (show === "in" && isOut(i)) return false;
       if (!words.length) return true;
@@ -214,7 +218,7 @@ export function Inventory({ active, onClose }: { active: boolean; onClose: () =>
           {loading && <Spinner />}
           {items && shown.length === 0 && (
             <Empty
-              title={dq ? "No item found" : show === "low" ? "Nothing is low" : show === "out" ? "Nothing is out of stock" : "No items"}
+              title={dq ? "No item found" : show === "low" ? "Nothing is low" : show === "short" ? "Nothing is below zero" : show === "out" ? "Nothing is out of stock" : "No items"}
               text={dq ? "Check the spelling, or try part of the name or the code." : show === "low" ? "Set a low-stock level on an item in the portal to see it here when it runs low." : undefined}
             />
           )}

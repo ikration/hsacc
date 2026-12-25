@@ -71,6 +71,16 @@ export async function stockPosition(date: string, tx: Tx = db, opts: { groupId?:
   });
 }
 
+/**
+ * The stock reminder on Home: how many items are below zero, and how many are low (at or under their
+ * low-stock level but not below zero). No item is in both. The items are those of the Stock page's
+ * "Low or below zero" list, so the two counts add up to its length.
+ */
+export function stockAlerts(rows: { product: { active: boolean }; qty: Decimal; low: boolean; negative: boolean }[]) {
+  const shown = rows.filter((r) => r.product.active || !r.qty.isZero());
+  return { low: shown.filter((r) => r.low && !r.negative).length, negative: shown.filter((r) => r.negative).length };
+}
+
 // ---------- Daily closing ----------
 
 export async function lastClosedDate(tx: Tx = db) {

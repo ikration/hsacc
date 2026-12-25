@@ -1248,6 +1248,14 @@ button.inv-row:active { background: var(--soft); }
 .dw-table td { text-align: right; padding: 9px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .dw-table td:first-child, .dw-table th:first-child { text-align: left; }
 .dw-table tfoot td { font-weight: 700; border-bottom: 0; }
+/* Home: items low on stock (orange) or below zero (red) */
+.stock-bar { display: flex; align-items: center; gap: 10px; width: calc(100% - 32px); margin: 12px 16px 0; padding: 10px 12px; min-height: 52px; border: 1px solid #f5d9a8; border-radius: 14px; background: var(--warn-bg); color: var(--warn); font: inherit; text-align: left; }
+.stock-bar.short { border-color: #f6cbc6; background: var(--bad-bg); color: var(--bad); }
+.stock-bar:active { opacity: .75; }
+.stock-bar > svg { flex-shrink: 0; }
+.stock-bar span { flex: 1; min-width: 0; display: grid; }
+.stock-bar b { font-weight: 650; font-size: 14.5px; }
+.stock-bar small { font-size: 12.5px; }
 .dw-link { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-top: 1px solid var(--line); background: #fff; padding: 11px 14px; font: inherit; color: var(--navy); text-align: left; }
 .dw-link:active { background: var(--soft); }
 .dw-link span { flex: 1; min-width: 0; display: grid; }
