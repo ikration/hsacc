@@ -48,8 +48,8 @@ async function shareFile(filename: string, base64: string, title: string) {
   await Share.share({ title: filename.replace(/\.pdf$/, ""), text: title, files: [f.uri], dialogTitle: "Share PDF" });
 }
 
-/** WhatsApp (asks JPEG or PDF), Download PDF, View PDF and Share for one document. `compact`: one row of small buttons. */
-export function PdfActions({ q, title, compact = false }: { q: PdfQuery; title: string; compact?: boolean }) {
+/** One row for a document: View in words, then Download, Share and WhatsApp (both ask JPEG or PDF) as icons. */
+export function PdfActions({ q, title }: { q: PdfQuery; title: string }) {
   const ui = useUi();
   const [busy, setBusy] = useState<"" | "download" | "view">("");
   const [share, setShare] = useState<"" | "whatsapp" | "any">("");
@@ -84,20 +84,19 @@ export function PdfActions({ q, title, compact = false }: { q: PdfQuery; title: 
       await shareFile(saved.filename, base64, t);
     }
   };
-  const label = (what: typeof busy, text: string) => (busy === what ? "Making PDF…" : text);
   return (
-    <div className={"pdf-actions" + (compact ? " compact" : "")}>
-      <button type="button" className="btn small wa-btn" disabled={!!busy} onClick={() => setShare("whatsapp")}>
-        <WhatsAppIcon size={19} /> Share on WhatsApp <Icon name="share" size={15} />
+    <div className="pdf-actions">
+      <button type="button" className="btn pdf-view" disabled={!!busy} onClick={() => run("view")}>
+        {busy === "view" ? "Opening…" : "View"}
       </button>
-      <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => run("download")}>
-        <Icon name="download" size={17} /> {label("download", compact ? "Download" : "Download PDF")}
+      <button type="button" className="btn pdf-ico" aria-label={busy === "download" ? "Making PDF" : "Download PDF"} aria-busy={busy === "download"} disabled={!!busy} onClick={() => run("download")}>
+        {busy === "download" ? <span className="pdf-spin" /> : <Icon name="download" size={21} />}
       </button>
-      <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => run("view")}>
-        <Icon name="reports" size={17} /> {label("view", compact ? "View" : "View PDF")}
+      <button type="button" className="btn pdf-ico" aria-label="Share" disabled={!!busy} onClick={() => setShare("any")}>
+        <Icon name="share" size={20} />
       </button>
-      <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => setShare("any")}>
-        <Icon name="share" size={17} /> Share
+      <button type="button" className="btn pdf-ico wa" aria-label="Share on WhatsApp" disabled={!!busy} onClick={() => setShare("whatsapp")}>
+        <WhatsAppIcon size={23} />
       </button>
       <ShareSheet q={q} title={title} target={share || "any"} open={!!share} onClose={() => setShare("")} />
     </div>

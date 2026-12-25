@@ -334,7 +334,7 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
             ))}
             {day.total.pending > 0 && <p className="hint dw-day-note">{money(day.total.pending)} of this day&apos;s sales has no cost entered, so it is not in the profit.</p>}
             <div className="cap dw-day-cap">Daily Report PDF (4 pages)</div>
-            <PdfActions compact q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
+            <PdfActions q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
           </div>
         )}
       </Sheet>

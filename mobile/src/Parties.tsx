@@ -329,7 +329,7 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
               </div>
 
               <div className="pad" style={{ marginTop: 10 }}>
-                <PdfActions compact q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
+                <PdfActions q={{ doc: "statement", party: party.id, kind: kind || undefined, from: range.from, to: range.to }} title={`Statement: ${party.name} (${ptext})`} />
               </div>
               <div className="pad top">
                 <div className="chips scroll-x" role="group" aria-label="Type">
