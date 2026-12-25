@@ -44,6 +44,13 @@ Sales are recorded by value, the way the shop works: no need to list every walk-
 - Editing a sale replaces its effects; cancelling (owner) reverses them. Receipts reduce what a customer owes and are never counted as sales.
 - Sales history filters by retail/wholesale, dates, customer, group, item or narration, and sale number.
 
+## Daily closing page
+
+- `/closing/:date`: the day's figures in one panel, then **Items sold** (grouped, one line per item with quantity and value boxes for retail and wholesale), **Money received**, **Wholesale on credit** and a note. The bar at the bottom always shows whether sales and money match, with Save draft and Close day.
+- Below 1280 px wide (phones, tablets) items are a plain list; tap an item to type its sale.
+- A closed or locked day shows what was sold, the money, and the stock movement of the day.
+- The date control (`src/components/day-nav.tsx`) opens a date picked from the calendar at once; a typed date opens with Enter.
+
 ## Stock with value-based sales
 
 - Purchases stay item-wise. Item quantities change only with purchases, adjustments and item-wise sales.
