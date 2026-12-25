@@ -224,7 +224,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
       </div>
       <Fold id={"money-pdf-" + kind} title="This month's PDF" tone={rec ? "bg-in" : "bg-out"} icon={<Icon name="reports" />}>
         <div className="pad-in">
-          <PdfActions compact q={{ doc: "money", dir: rec ? "in" : "out", from: todayLocal().slice(0, 8) + "01", to: todayLocal() }} title={`${rec ? "Receipts" : "Payments"} this month`} />
+          <PdfActions q={{ doc: "money", dir: rec ? "in" : "out", from: todayLocal().slice(0, 8) + "01", to: todayLocal() }} title={`${rec ? "Receipts" : "Payments"} this month`} />
           <div className="hint" style={{ marginTop: 6 }}>PDF of this month&apos;s {rec ? "receipts" : "payments"}. Tap an entry for its voucher PDF.</div>
         </div>
       </Fold>
@@ -289,7 +289,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
             )}
             <Section title="PDF">
               <div className="sec-pad">
-                <PdfActions compact q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />
+                <PdfActions q={{ doc: "voucher", id: openRow.id }} title={`${rec ? "Receipt" : "Payment"} ${openRow.number}`} />
               </div>
             </Section>
           </div>

@@ -541,7 +541,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
           {/* 8. invoice PDF (with the shop's payment details and QR, as set in the portal) */}
           <Section title={sale && !d.isReturn ? "Invoice PDF" : "PDF"}>
             <div className="sec-pad">
-              <PdfActions compact q={{ doc: "voucher", id: d.id }} title={`${kind} ${d.number}`} />
+              <PdfActions q={{ doc: "voucher", id: d.id }} title={`${kind} ${d.number}`} />
             </div>
           </Section>
 
