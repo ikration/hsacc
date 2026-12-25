@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api, type Group, type Item, type Party } from "./api";
 import { cleanNum, parseNum } from "./format";
 import { NumInput, Sheet, useUi } from "./ui";
+import { PhoneInput } from "./PhoneInput";
+import { phoneError } from "./phone";
 
 export type QuickRec = Rec;
 export type QuickKind = "item" | "group" | "customer" | "supplier";
@@ -83,7 +85,7 @@ export function QuickAddSheet({ kind, open, name, groupId: startGroup, onClose, 
     const nm = f.name.replace(/\s+/g, " ").trim();
     if (!nm) return setError("Type the name.");
     if (kind === "item" && !groupId) return setError("Choose the item's group. Every item needs a group.");
-    if (party && f.phone.trim() && !/^[0-9+\-\s()]{5,20}$/.test(f.phone.trim())) return setError("Enter a valid mobile number (digits only).");
+    if (party && phoneError(f.phone)) return setError(phoneError(f.phone));
     const num = (v: string) => (v.trim() === "" ? null : parseNum(v));
     setBusy(true);
     setError("");
@@ -161,10 +163,7 @@ export function QuickAddSheet({ kind, open, name, groupId: startGroup, onClose, 
         )}
         {party && (
           <>
-            <label className="field">
-              <span>Mobile number</span>
-              <input className="input" type="tel" inputMode="tel" placeholder="If available" maxLength={20} value={f.phone} onChange={(e) => set("phone", e.target.value.replace(/[^\d+\-\s]/g, ""))} />
-            </label>
+            <PhoneInput label="Mobile number (if available)" value={f.phone} onChange={(v) => set("phone", v)} />
             <label className="field">
               <span>Opening balance</span>
               <NumInput label="Opening balance" value={f.opening} onChange={(v) => set("opening", cleanNum(v))} placeholder="0" />

@@ -5,7 +5,8 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { api } from "./api";
-import { Icon } from "./icons";
+import { Icon, WhatsAppIcon } from "./icons";
+import { ShareSheet } from "./share";
 import { useUi } from "./ui";
 
 type Saved = { uri: string; folder: string; filename: string };
@@ -19,9 +20,10 @@ const PdfFiles = registerPlugin<PdfFilesPlugin>("PdfFiles");
 export type PdfQuery = Record<string, string | number | undefined | null>;
 const qs = (q: PdfQuery) => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])).toString();
 
-async function fetchPdf(q: PdfQuery) {
+/** to: the party the document is about, with their number (portals from app 1.0.34). */
+export async function fetchPdf(q: PdfQuery) {
   try {
-    return await api<{ filename: string; base64: string }>(`/pdf?${qs(q)}`, { timeoutMs: 90000 });
+    return await api<{ filename: string; base64: string; to?: { name: string; phone: string } | null }>(`/pdf?${qs(q)}`, { timeoutMs: 90000 });
   } catch (e) {
     if ((e as { status?: number }).status === 404 && !/not found/i.test((e as Error).message)) throw new Error("PDF downloads need the latest portal update.");
     throw e;
@@ -46,19 +48,16 @@ async function shareFile(filename: string, base64: string, title: string) {
   await Share.share({ title: filename.replace(/\.pdf$/, ""), text: title, files: [f.uri], dialogTitle: "Share PDF" });
 }
 
-/** Download PDF / View PDF / Share PDF for one document. `compact`: one row of small buttons. */
+/** WhatsApp (asks JPEG or PDF), Download PDF, View PDF and Share for one document. `compact`: one row of small buttons. */
 export function PdfActions({ q, title, compact = false }: { q: PdfQuery; title: string; compact?: boolean }) {
   const ui = useUi();
-  const [busy, setBusy] = useState<"" | "download" | "view" | "share">("");
-  const run = async (what: "download" | "view" | "share") => {
+  const [busy, setBusy] = useState<"" | "download" | "view">("");
+  const [share, setShare] = useState<"" | "whatsapp" | "any">("");
+  const run = async (what: "download" | "view") => {
     if (busy) return;
     setBusy(what);
     try {
       const r = await fetchPdf(q);
-      if (what === "share") {
-        await shareFile(r.filename, r.base64, title);
-        return;
-      }
       const saved = await saveToPhone(r.filename, r.base64);
       if (what === "download") {
         if (saved.folder) {
@@ -88,15 +87,19 @@ export function PdfActions({ q, title, compact = false }: { q: PdfQuery; title: 
   const label = (what: typeof busy, text: string) => (busy === what ? "Making PDF…" : text);
   return (
     <div className={"pdf-actions" + (compact ? " compact" : "")}>
+      <button type="button" className="btn small wa-btn" disabled={!!busy} onClick={() => setShare("whatsapp")}>
+        <WhatsAppIcon size={19} /> Share on WhatsApp <Icon name="share" size={15} />
+      </button>
       <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => run("download")}>
         <Icon name="download" size={17} /> {label("download", compact ? "Download" : "Download PDF")}
       </button>
       <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => run("view")}>
         <Icon name="reports" size={17} /> {label("view", compact ? "View" : "View PDF")}
       </button>
-      <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => run("share")}>
-        <Icon name="share" size={17} /> {label("share", compact ? "Share" : "Share PDF")}
+      <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => setShare("any")}>
+        <Icon name="share" size={17} /> Share
       </button>
+      <ShareSheet q={q} title={title} target={share || "any"} open={!!share} onClose={() => setShare("")} />
     </div>
   );
 }

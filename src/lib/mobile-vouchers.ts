@@ -11,6 +11,7 @@ import { ensureStock, positionsAt } from "./stock";
 import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn, setSaleChannel } from "./actions";
 import { returnableOf } from "./returns";
 import { audit } from "./audit";
+import { formatPhone } from "./phone";
 import type { CurrentUser } from "./auth";
 import { saleTotals } from "./margin";
 import { DAY_END_ITEM, dayEndKind, RETAIL_DAY_END_NOTE, wholesaleNote, wholesaleNotes } from "./day-end";
@@ -211,7 +212,8 @@ export async function saveOnce(clientKey: string, run: () => Promise<void>) {
 }
 
 /** Saves the customer's mobile number on their account if they had none. */
-async function rememberPhone(user: CurrentUser, partyId: number, phone: string | null) {
+async function rememberPhone(user: CurrentUser, partyId: number, typed: string | null) {
+  const phone = formatPhone(typed);
   if (!phone) return;
   const p = await db.party.findUnique({ where: { id: partyId }, select: { phone: true, name: true } });
   if (!p || p.phone) return;

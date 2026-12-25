@@ -3,6 +3,7 @@ import { api, type Detail, type Me, type Party, type Saved } from "./api";
 import { dateText, money, moneyShort, newKey, parseNum, qtyText, round2, todayLocal } from "./format";
 import { ItemSheet, type Line } from "./ItemSheet";
 import { PartyPicker } from "./PartyPicker";
+import { PhoneInput } from "./PhoneInput";
 import { AccountChips } from "./AccountChips";
 import { Fold, NumInput, useBack, useUi } from "./ui";
 import { Icon } from "./icons";
@@ -357,10 +358,7 @@ export function VoucherForm({ mode, me, active, onDone }: { mode: "sale" | "purc
                 </label>
               )}
               {sale && (
-                <label className="field">
-                  <span>Customer mobile (optional)</span>
-                  <input className="input" type="tel" inputMode="tel" placeholder="Optional" maxLength={20} value={d.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/[^\d+\-\s]/g, "") })} />
-                </label>
+                <PhoneInput label="Customer mobile (optional)" value={d.mobile} onChange={(v) => set({ mobile: v })} />
               )}
               <label className="field">
                 <span>Remarks (optional)</span>

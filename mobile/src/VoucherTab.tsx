@@ -7,6 +7,7 @@ import { DayEndForm } from "./DayEndForm";
 import { ReturnForm } from "./ReturnForm";
 import { WholesaleDayEndForm } from "./WholesaleDayEndForm";
 import { PdfActions } from "./pdf";
+import { WhatsAppButton } from "./share";
 import { Empty, Kv, Page, Pager, PullScroll, Section, Sheet, Spinner, StatusChip, TxRow, useBack, useDebounced, usePages, useUi } from "./ui";
 import { Icon } from "./icons";
 
@@ -365,7 +366,7 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
   const showProfit = !!d && sale && !d.dayEnd && !d.isReturn && (d.profit != null || d.costPending);
   const time = d ? timeText(d.at) : "";
   return (
-    <Page open={!!id} title={d ? `${kind} ${d.number}` : kind} onClose={onClose}>
+    <Page open={!!id} title={d ? `${kind} ${d.number}` : kind} onClose={onClose} actions={d && <WhatsAppButton q={{ doc: "voucher", id: d.id }} title={`${kind} ${d.number}`} />}>
       {err && <div className="pad top"><div className="error-box">{err}</div></div>}
       {!d && !err && <Spinner />}
       {d && (

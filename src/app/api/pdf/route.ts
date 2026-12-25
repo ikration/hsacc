@@ -9,7 +9,7 @@
 //   /api/pdf?doc=dayend&channel=RETAIL|WHOLESALE&month=2026-11   day-end totals of a month
 import { getUser } from "@/lib/auth";
 import * as P from "@/lib/pdf/documents";
-import { makePdf } from "@/lib/pdf/make";
+import { makePdf, shareTo } from "@/lib/pdf/make";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,12 +18,14 @@ export async function GET(req: Request) {
   if (!(await getUser())) return new Response("Please log in", { status: 401 });
   const sp = Object.fromEntries(new URL(req.url).searchParams);
   try {
-    const r = await makePdf(sp);
+    const [r, to] = await Promise.all([makePdf(sp), sp.share === "1" ? shareTo(sp) : null]);
     if (!r) return new Response("Unknown document", { status: 400 });
     return new Response(Buffer.from(r.bytes), {
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": `${sp.inline === "1" ? "inline" : "attachment"}; filename="${r.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+        // Share on WhatsApp: the party this is about
+        ...(to ? { "X-Share-To": encodeURIComponent(JSON.stringify(to)) } : {}),
         "Cache-Control": "no-store",
       },
     });

@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { WhatsAppShareSheet } from "./whatsapp-share";
+import { WhatsAppIcon } from "./whatsapp-icon";
 import { btnBrand, btnGhost, inputCls } from "./ui";
 
 /** "Download Daily Report": pick a date, then the 4-page PDF downloads. */
@@ -7,6 +9,7 @@ export function DailyReportButton({ today, className, label = "Download Daily Re
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(today);
   const [busy, setBusy] = useState(false);
+  const [share, setShare] = useState(false);
   const [err, setErr] = useState<string>();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -52,12 +55,14 @@ export function DailyReportButton({ today, className, label = "Download Daily Re
           <p className="mb-3 text-sm text-mute">A 4-page PDF: retail by group, wholesale by group, payment receipts, and cash &amp; bank flow.</p>
           <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} className={inputCls} autoFocus required />
           {err && <p className="mt-2 text-sm text-danger">{err}</p>}
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button type="button" className={btnGhost} onClick={() => setOpen(false)} disabled={busy}>Close</button>
+            <button type="button" className={`${btnGhost} gap-1.5`} disabled={busy || !date || date > today} onClick={() => (setOpen(false), setShare(true))}><WhatsAppIcon className="size-[18px]" />WhatsApp</button>
             <button type="submit" className={btnBrand} disabled={busy}>{busy ? "Preparing PDF…" : "Download Daily Report"}</button>
           </div>
         </form>
       </dialog>
+      <WhatsAppShareSheet href={`/api/pdf?doc=dailyreport&date=${date}`} open={share} onClose={() => setShare(false)} />
     </>
   );
 }

@@ -30,6 +30,7 @@ const P = {
   calendar: "M4 6h16v14H4zM4 10h16M8 3v4m8-4v4",
   closing: "M5 4h14v16H5zM9 9l2 2 4-4M9 15h6",
   transfer: "M7 7h13m0 0-4-4m4 4-4 4M17 17H4m0 0 4-4m-4 4 4 4",
+  share: "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.6 13.5l6.8 4M15.4 6.5l-6.8 4",
 } as const;
 
 export type IconName = keyof typeof P;

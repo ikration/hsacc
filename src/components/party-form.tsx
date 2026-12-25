@@ -1,5 +1,6 @@
 "use client";
 import { useActionState, useState } from "react";
+import { PhoneField } from "./phone-field";
 import { FormMessage, Submit, useKeepForm } from "./forms";
 import { saveParty } from "@/lib/party-actions";
 import { Field, Section, SaveBar, btnBig, inputCls } from "./ui";
@@ -67,8 +68,8 @@ export function PartyForm({ p, defaultType, categories = [], isOwner = true }: {
       </Section>
       <Section title="Contact">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Mobile number"><input name="phone" defaultValue={p?.phone} inputMode="tel" maxLength={20} className={inputCls} /></Field>
-          <Field label="WhatsApp number (optional)"><input name="whatsapp" defaultValue={p?.whatsapp} inputMode="tel" maxLength={20} className={inputCls} placeholder="If different from mobile" /></Field>
+          <PhoneField label="Mobile number" name="phone" defaultValue={p?.phone} />
+          <PhoneField label="WhatsApp number (if different)" name="whatsapp" defaultValue={p?.whatsapp} />
           <Field label="Contact person (optional)"><input name="contactPerson" defaultValue={p?.contactPerson} maxLength={120} className={inputCls} /></Field>
           <Field label="Email (optional)"><input name="email" type="email" defaultValue={p?.email} maxLength={120} className={inputCls} /></Field>
           <Field label="Address (optional)" className="sm:col-span-2"><input name="address" defaultValue={p?.address} maxLength={300} className={inputCls} /></Field>

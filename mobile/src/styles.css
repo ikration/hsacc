@@ -1264,3 +1264,19 @@ button.inv-row:active { background: var(--soft); }
 .dw-link span { flex: 1; min-width: 0; display: grid; }
 .dw-link b { font-weight: 650; font-size: 14.5px; }
 .dw-link small { color: var(--muted); font-size: 12px; }
+
+/* Mobile number with country code, and Share on WhatsApp (1.0.34) */
+.phone-row { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); gap: 8px; }
+.phone-code { text-align: center; padding-left: 4px; padding-right: 4px; }
+.wa-check { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; justify-self: start; font-size: 14px; font-weight: 600; color: #128c4b; text-decoration: none; }
+.wa-ico { flex-shrink: 0; }
+.pdf-actions .wa-btn { flex: 1 1 100%; background: #e9f9ef; border: 1px solid #bfe8cd; color: #0f6b3a; min-height: 44px; }
+.bar .icon-btn.wa-top { display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex-shrink: 0; }
+.share-opt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; margin-top: 10px; padding: 10px 14px; border: 1px solid var(--hair); border-radius: 12px; background: #fff; color: var(--ink); font: inherit; text-align: left; }
+.share-opt:disabled { opacity: .6; }
+.share-opt .grow { flex: 1; min-width: 0; display: grid; }
+.share-opt small { color: var(--muted); font-size: 13px; }
+.share-ext { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 42px; border-radius: 8px; background: #eef2f8; font-size: 12.5px; font-weight: 700; }
+.share-to { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.share-to .chip-btn { white-space: normal; text-align: left; }
+.share-seg { margin: 10px 0 4px; }

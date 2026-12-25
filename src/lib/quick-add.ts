@@ -13,6 +13,7 @@ import { audit } from "./audit";
 import { D, money } from "./num";
 import type { CurrentUser } from "./auth";
 import { VIEW_ONLY } from "./roles";
+import { formatPhone } from "./phone";
 
 export const QUICK_KINDS = ["item", "group", "customer", "supplier", "narration", "ledger", "category", "account"] as const;
 export type QuickKind = (typeof QUICK_KINDS)[number];
@@ -238,7 +239,7 @@ async function addParty(user: CurrentUser, kind: "customer" | "supplier", name: 
       if (samePhone && !force) return { ok: false, similar: [{ id: samePhone.id, name: samePhone.name, note: `same mobile ${samePhone.phone}` }, ...similar.filter((s) => s.id !== samePhone.id).map(({ id, name }) => ({ id, name }))].slice(0, 5) };
     }
     if (similar.length && !force) return { ok: false, similar: similar.map(({ id, name }) => ({ id, name })) };
-    const data = { name, type: type as "CUSTOMER" | "SUPPLIER", phone: d.phone ?? null, town: d.town ?? null, openingBalance: ob.toString() };
+    const data = { name, type: type as "CUSTOMER" | "SUPPLIER", phone: formatPhone(d.phone), town: d.town ?? null, openingBalance: ob.toString() };
     const p = await tx.party.create({ data });
     await audit(tx, user, "party", p.id, "create", `Party ${name} added (${kind === "customer" ? "customer" : "supplier"})`, undefined, data);
     return { ok: true, record: { id: p.id, name, phone: data.phone, balance: ob.toNumber() } };

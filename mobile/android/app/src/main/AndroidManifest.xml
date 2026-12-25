@@ -32,6 +32,12 @@
         </provider>
     </application>
 
+    <!-- Android 11+: the app may see whether WhatsApp / WhatsApp Business is installed, to share to it -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
