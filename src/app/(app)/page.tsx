@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, partyTotalsOf, salesSummary } from "@/lib/ledger";
+import { accountBalances, partyBalances, partyTotalsOf, salesSummary, stockAlerts, stockPosition } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
 import { buckets, cashFlow, marginAnalytics, parseRange, RANGES, salesByGroup, salesTrend } from "@/lib/dashboard";
@@ -36,7 +36,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const from = bs[0].from;
   await ensureStock();
   const month = isMonthStr(sp.month) ? sp.month : today.slice(0, 7);
-  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent, margin, months, monthOpts] = await Promise.all([
+  const [sales, money, accts, parties, stock, recent, products, trend, flow, groups, partyRecent, margin, months, monthOpts, items] = await Promise.all([
     salesSummary(today, today),
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
@@ -51,7 +51,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     marginAnalytics(bs),
     monthlySales(month, 12),
     monthOptions(),
+    stockPosition(today),
   ]);
+  const alerts = stockAlerts(items);
   const mSel = months[0];
   const mMargin = (c: ChannelMonth) => (c.sales.isZero() ? "–" : c.costedSales.isZero() ? "Cost pending" : fmtMoney(c.margin));
   const sumOf = (t: string, k: "amount" | "paidAmount" = "amount") => D(money.find((m) => m.type === t)?._sum[k] ?? 0);
@@ -109,6 +111,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {products === 0 && accts.length === 0 && (
         <Notice tone="info">No records yet. Start by adding your <Link className="underline" href="/settings">cash and bank accounts</Link>, then record a <Link className="underline" href="/purchases/new">purchase</Link> or <Link className="underline" href="/sales/new?type=retail">sale</Link>.</Notice>
       )}
+
+      <StockBar low={alerts.low} negative={alerts.negative} />
 
       {/* one-tap entries (phones use the New button at the top) */}
       <div className="no-print mb-5 hidden grid-cols-4 gap-2 md:grid xl:grid-cols-8">
@@ -386,6 +390,21 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </ChartCard>
       </div>
     </>
+  );
+}
+
+/** Reminder of items low on stock or below zero; not shown when there are none. */
+function StockBar({ low, negative }: { low: number; negative: number }) {
+  if (!low && !negative) return null;
+  return (
+    <Link href="/stock?show=low" className={`mb-5 flex items-center gap-3 rounded-xl border px-3.5 py-3 ${negative ? "border-red-200 bg-red-50 text-danger hover:bg-red-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}>
+      <Icon name="stock" className="size-5 shrink-0" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold">{[negative > 0 && `${negative} below zero`, low > 0 && `${low} low on stock`].filter(Boolean).join(" · ")}</span>
+        <span className="block text-[12.5px]">{negative ? "Check the count or add the missing purchase" : "Time to buy these items again"}</span>
+      </span>
+      <span className="text-[13px] font-medium whitespace-nowrap">See items</span>
+    </Link>
   );
 }
 

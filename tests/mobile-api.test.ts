@@ -27,7 +27,8 @@ vi.mock("next/navigation", () => ({ redirect: (u: string) => { throw new Error("
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, stockPosition } from "@/lib/ledger";
+import { D } from "@/lib/num";
+import { accountBalances, partyBalances, stockAlerts, stockPosition } from "@/lib/ledger";
 import { todayStr } from "@/lib/dates";
 import { resetDb } from "./reset";
 import * as Login from "@/app/api/mobile/login/route";
@@ -157,6 +158,16 @@ describe("mobile API", () => {
     expect(by["Duffle bag 18in"]).toMatchObject({ stock: 5, code: "DF18", lowAt: 5, low: true });
     expect(by["Pitto bag"]).toMatchObject({ stock: 0, low: false });
     await db.product.update({ where: { id: duffle }, data: { lowStockQty: 0 } });
+  });
+
+  it("counts low and below-zero items apart for the stock bar on Home", async () => {
+    expect((await call(Summary.GET, get("/summary"))).body.stockAlerts).toEqual({ low: 0, negative: 0 });
+    await db.product.update({ where: { id: duffle }, data: { lowStockQty: 5 } });
+    expect((await call(Summary.GET, get("/summary"))).body.stockAlerts).toEqual({ low: 1, negative: 0 });
+    await db.product.update({ where: { id: duffle }, data: { lowStockQty: 0 } });
+    const row = (qty: number, low: boolean, active = true) => ({ product: { active }, qty: D(qty), low, negative: qty < 0 });
+    // below zero counts once even when it is also under its level; an inactive item with nothing left is skipped
+    expect(stockAlerts([row(-2, true), row(-1, false), row(0, true), row(3, true), row(9, false), row(0, true, false), row(-4, false, false)])).toEqual({ low: 2, negative: 3 });
   });
 
   it("opens one item with stock, last purchase price and its entries", async () => {
