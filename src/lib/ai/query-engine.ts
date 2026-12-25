@@ -444,11 +444,12 @@ const cmp = (a: unknown, b: unknown) => {
 };
 
 /** Runs a checked definition. `values` fills {party}/{item}/{group}/{period} from the question. */
-export async function runSpec(spec: QuerySpec, values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null } = {}): Promise<QueryResult> {
+export async function runSpec(spec: QuerySpec, values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null; range?: { from: string; to: string; label: string } } = {}): Promise<QueryResult> {
   const t0 = Date.now();
   const ds = datasetOf(spec.dataset)!;
   const p = spec.period === "{period}" ? (values.period ?? ds.period) : (spec.period ?? ds.period);
-  const range = p ? periodRange(p) : null;
+  // exact dates asked for ("1 se 10 december") replace the named period, where the query takes one
+  const range = spec.period === "{period}" && values.range ? values.range : p ? periodRange(p) : null;
   let rows = await ds.load(range?.from ?? todayStr(), range?.to ?? todayStr());
   const fill = (v: unknown) => (typeof v === "string" ? v.replace(/\{(party|item|group)\}/g, (_, k: "party" | "item" | "group") => values[k] ?? "") : v);
   for (const f of spec.filters ?? []) {

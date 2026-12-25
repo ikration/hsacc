@@ -58,8 +58,12 @@ function fit(text: string, phrase: string) {
   return both / (a.size + b.size - both);
 }
 
-/** The approved query that fits this message, with the names and period taken from it, or null. */
-export async function matchQuery(text: string): Promise<{ query: ActiveQuery; values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null } } | null> {
+/**
+ * The approved query that fits this message, with the names and period taken from it, or null.
+ * strict (while AI is off): only a wording very close to one of its phrases, so a question with
+ * something else in it isn't answered as if it weren't there.
+ */
+export async function matchQuery(text: string, strict = false): Promise<{ query: ActiveQuery; values: { party?: string; item?: string; group?: string; period?: QueryPeriod | null } } | null> {
   const list = await activeQueries();
   if (!list.length || !text.trim()) return null;
   let best: { query: ActiveQuery; values: Record<string, unknown>; score: number } | null = null;
@@ -78,7 +82,7 @@ export async function matchQuery(text: string): Promise<{ query: ActiveQuery; va
     if (missing) continue;
     for (const ph of q.phrases) {
       const score = fit(rest, ph);
-      if (score >= 0.6 && (!best || score > best.score)) best = { query: q, values, score };
+      if (score >= (strict ? 0.85 : 0.6) && (!best || score > best.score)) best = { query: q, values, score };
     }
   }
   return best ? { query: best.query, values: best.values as never } : null;

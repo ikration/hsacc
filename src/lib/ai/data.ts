@@ -6,11 +6,11 @@ import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { D, ZERO, money, type Decimal } from "../num";
 import { addDays, fromDate, isDateStr, toDate, todayStr } from "../dates";
-import { accountBalances, partyBalances, partyStatement, salesSummary, salesSummaryByDay, stockPosition } from "../ledger";
+import { accountBalances, dailySummary, partyBalances, partyStatement, partyTotalsOf, salesSummary, salesSummaryByDay, stockPosition } from "../ledger";
 import { groupStockValues, totalStockValue } from "../group-stock";
 import { ensureStock, positionsAt } from "../stock";
 import { profitByItem, profitByParty, profitLines, profitTotals } from "../sale-profit";
-import { salesByGroup } from "../dashboard";
+import { cashFlow, salesByGroup } from "../dashboard";
 import { isSimilar, nameKey } from "../quick-add";
 import { fuzzyScore } from "./match";
 import { ApiError, payStatus } from "../mobile-api";
@@ -76,11 +76,11 @@ export function rank<T extends { name: string }>(rows: T[], q: string, take: num
 
 // ---------- items ----------
 
-export async function findItems(a: { query?: unknown }) {
+export async function findItems(a: { query?: unknown; id?: number }) {
   const q = String(a.query ?? "").trim().slice(0, 80);
   if (!q) throw new ToolError("Give the item name to search for.");
   const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true, code: true, unit: true, groupId: true, salePrice: true, purchasePrice: true, group: { select: { name: true } } } });
-  const byCode = all.filter((p) => p.code && p.code.toLowerCase() === q.toLowerCase());
+  const byCode = all.filter((p) => (a.id ? p.id === a.id : p.code && p.code.toLowerCase() === q.toLowerCase()));
   const hits = byCode.length ? byCode : rank(all, q, 8);
   if (!hits.length) return { matches: [], note: "No item matches. Ask the user for the exact name; do not guess. It can be added as a new item if they want." };
   const ids = hits.map((h) => h.id);
@@ -128,14 +128,14 @@ export async function findParties(a: { query?: unknown }) {
   };
 }
 
-export async function partyBalance(a: { partyId?: unknown; from?: unknown; to?: unknown }) {
+/** `statement: false` leaves the entry list out (it reads the party's whole history). */
+export async function partyBalance(a: { partyId?: unknown; from?: unknown; to?: unknown; statement?: boolean }) {
   const id = Number(a.partyId);
   if (!Number.isInteger(id) || id <= 0) throw new ToolError("partyId is needed (use find_parties first).");
-  const p = await db.party.findUnique({ where: { id }, select: { id: true } });
-  if (!p) throw new ToolError("No party with that id.");
-  const [b] = await partyBalances(db, { ids: [id] });
   const hasRange = isDateStr(a.from) || isDateStr(a.to);
-  const st = await partyStatement(id, db, hasRange ? range(a) : {});
+  const [b] = await partyBalances(db, { ids: [id] });
+  if (!b) throw new ToolError("No party with that id.");
+  const st = a.statement === false ? { rows: [] } : await partyStatement(id, db, hasRange ? range(a) : {});
   return {
     party: b.party.name,
     toReceive: n2(b.receive),
@@ -146,6 +146,7 @@ export async function partyBalance(a: { partyId?: unknown; from?: unknown; to?: 
     lastActivity: b.lastActivity,
     statement: {
       period: hasRange ? range(a) : "all time (latest 15 lines)",
+      entries: st.rows.filter((r) => !r.cancelled).length,
       lines: st.rows.slice(-15).map((r) => ({ date: r.date, ref: r.ref, text: r.text, debit: n2(r.debit), credit: n2(r.credit), balance: n2(r.balance), cancelled: r.cancelled })),
     },
   };
@@ -166,7 +167,7 @@ export async function outstanding(a: { side?: unknown; limit?: unknown }) {
 
 // ---------- stock ----------
 
-export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: unknown; limit?: number }) {
+export async function getStock(a: { query?: unknown; id?: number; lowOnly?: unknown; group?: unknown; limit?: number }) {
   const q = String(a.query ?? "").trim();
   const group = String(a.group ?? "").trim();
   let groupId: number | undefined;
@@ -176,8 +177,8 @@ export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: 
     if (!g) throw new ToolError(`No group called "${group}".`);
     groupId = g.id;
   }
-  let ids: number[] | undefined;
-  if (q) {
+  let ids: number[] | undefined = a.id ? [a.id] : undefined;
+  if (q && !ids) {
     const all = await db.product.findMany({ where: { active: true, ...(groupId ? { groupId } : {}) }, select: { id: true, name: true } });
     ids = rank(all, q, 10).map((p) => p.id);
     if (!ids.length) return { items: [], note: "No item matches that name." };
@@ -193,11 +194,11 @@ export async function getStock(a: { query?: unknown; lowOnly?: unknown; group?: 
   };
 }
 
-export async function stockMovement(a: { query?: unknown; from?: unknown; to?: unknown }) {
+export async function stockMovement(a: { query?: unknown; id?: number; from?: unknown; to?: unknown }) {
   const q = String(a.query ?? "").trim();
   if (!q) throw new ToolError("Give the item name.");
-  const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true, unit: true } });
-  const p = rank(all, q, 1)[0];
+  const all = await db.product.findMany({ where: { active: true, ...(a.id ? { id: a.id } : {}) }, select: { id: true, name: true, unit: true } });
+  const p = a.id ? all[0] : rank(all, q, 1)[0];
   if (!p) return { note: "No item matches that name." };
   const { from, to } = range({ from: a.from ?? addDays(todayStr(), -30), to: a.to });
   await ensureStock();
@@ -207,6 +208,8 @@ export async function stockMovement(a: { query?: unknown; from?: unknown; to?: u
     unit: p.unit,
     from,
     to,
+    // totals over the whole period (the day list is only the latest 31)
+    totals: { purchased: n(days.reduce((t, d) => t.plus(D(d.inQty)), ZERO)), sold: n(days.reduce((t, d) => t.plus(D(d.soldQty)), ZERO)), adjusted: n(days.reduce((t, d) => t.plus(D(d.adjQty)), ZERO)) },
     days: days.slice(-31).map((d) => ({ date: fromDate(d.date), opening: n(d.openingQty), purchased: n(d.inQty), adjusted: n(d.adjQty), sold: n(d.soldQty), closing: n(d.closingQty) })),
   };
 }
@@ -383,4 +386,136 @@ export async function findEntry(a: { number?: unknown }) {
     account: v.account?.name ?? null,
     note: v.note,
   };
+}
+
+// ---------- more figures for direct answers (direct.ts) ----------
+
+/** Money that came in and went out in a period, cash and bank / UPI apart (as the dashboard's cash flow; own transfers left out). */
+export async function moneyFlow(a: { from?: unknown; to?: unknown }) {
+  const { from, to } = range(a);
+  const [f] = await cashFlow([{ from, to, label: "" }]);
+  return { from, to, cashIn: n2(f.cashIn), bankIn: n2(f.bankIn), cashOut: n2(f.cashOut), bankOut: n2(f.bankOut) };
+}
+
+/** Expenses on one head, or with a word in their note, optionally paid in cash or bank / UPI only. */
+export async function expensesOn(a: { from?: unknown; to?: unknown; categoryId?: number; note?: string; mode?: "cash" | "bank" }) {
+  const { from, to } = range(a);
+  const where: Prisma.VoucherWhereInput = {
+    type: "EXPENSE",
+    status: "ACTIVE",
+    date: { gte: toDate(from), lte: toDate(to) },
+    ...(a.categoryId ? { expenseCategoryId: a.categoryId } : {}),
+    ...(a.note ? { note: { contains: a.note, mode: "insensitive" } } : {}),
+    ...(a.mode ? { account: { type: a.mode === "cash" ? "CASH" : { not: "CASH" } } } : {}),
+  };
+  const [agg, rows] = await Promise.all([
+    db.voucher.aggregate({ where, _sum: { amount: true }, _count: true }),
+    db.voucher.findMany({ where, orderBy: [{ date: "desc" }, { id: "desc" }], take: 50, select: { number: true, date: true, amount: true, note: true, expenseCategory: { select: { name: true } } } }),
+  ]);
+  return { from, to, total: n2(agg._sum.amount), entries: agg._count, latest: rows.map((v) => ({ number: v.number, date: fromDate(v.date), what: [v.expenseCategory?.name, v.note].filter(Boolean).join(" · ") || "—", amount: n2(v.amount) })) };
+}
+
+/** Sales figures and profit of one party, item (by its exact name) or group in a period. */
+export async function figuresFor(a: { from?: unknown; to?: unknown; partyId?: number; groupId?: number; item?: string }) {
+  const { from, to } = range(a);
+  const lines = await linesFor({ ...a, from, to });
+  const t = profitTotals(lines);
+  return { from, to, sales: n2(t.totalSales), costedSales: n2(t.costedSales), profit: n2(t.grossProfit), marginPct: t.marginPct ? n2(t.marginPct) : null, pendingSales: n2(t.pendingSales), complete: t.complete, entries: t.salesWithCost + t.salesPending };
+}
+async function linesFor(a: { from: string; to: string; partyId?: number; groupId?: number; item?: string }) {
+  const lines = await profitLines(a.from, a.to, { partyId: a.partyId, groupId: a.groupId, item: a.item });
+  // the report's item filter is "contains": only this very item here
+  return a.item ? lines.filter((l) => l.item.trim().toLowerCase() === a.item!.trim().toLowerCase()) : lines;
+}
+
+/** What one party bought in a period, item by item. */
+export async function partyItems(a: { from?: unknown; to?: unknown; partyId: number }) {
+  const { from, to } = range(a);
+  const rows = profitByItem(await linesFor({ from, to, partyId: a.partyId })).sort((x, y) => y.totalSales.comparedTo(x.totalSales));
+  return { from, to, total: n2(rows.reduce((t, r) => t.plus(r.totalSales), ZERO)), rows: rows.map((r) => ({ name: r.label, qty: r.extra.qty != null ? n(D(r.extra.qty as Decimal)) : null, unit: (r.extra.unit as string) || null, sales: n2(r.totalSales) })) };
+}
+
+/** Who bought one item in a period. */
+export async function itemBuyers(a: { from?: unknown; to?: unknown; item: string }) {
+  const { from, to } = range(a);
+  const rows = profitByParty(await linesFor({ from, to, item: a.item }));
+  return { from, to, total: n2(rows.reduce((t, r) => t.plus(r.totalSales), ZERO)), rows: rows.map((r) => ({ name: r.label, sales: n2(r.totalSales) })) };
+}
+
+/** Bills made in a period: how many, to how many named customers, and how many walk-in. */
+export async function billCount(a: { from?: unknown; to?: unknown }) {
+  const { from, to } = range(a);
+  const rows = await db.voucher.groupBy({ by: ["partyId"], where: { type: "SALE", status: "ACTIVE", isReturn: false, date: { gte: toDate(from), lte: toDate(to) } }, _count: true });
+  return { from, to, bills: rows.reduce((t, r) => t + r._count, 0), customers: rows.filter((r) => r.partyId !== null).length, walkIn: rows.find((r) => r.partyId === null)?._count ?? 0 };
+}
+
+/** The latest entries of one kind, optionally with one party. */
+export async function lastEntries(a: { type: "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT" | "EXPENSE"; partyId?: number; limit?: number }) {
+  const rows = await db.voucher.findMany({
+    where: { type: a.type, status: "ACTIVE", isReturn: false, ...(a.partyId ? { partyId: a.partyId } : {}) },
+    orderBy: [{ date: "desc" }, { id: "desc" }],
+    take: a.limit ?? 5,
+    select: { number: true, date: true, amount: true, party: { select: { name: true } }, expenseCategory: { select: { name: true } } },
+  });
+  return rows.map((v) => ({ number: v.number, date: fromDate(v.date), who: v.party?.name ?? v.expenseCategory?.name ?? (a.type === "SALE" ? "Walk-in" : "—"), amount: n2(v.amount) }));
+}
+
+/** Total sales of each day with sales, and the average per day (over days with sales). */
+export async function salesDays(a: { from?: unknown; to?: unknown }) {
+  const { from, to } = range(a);
+  const days = (await dailySummary(from, to)).filter((d) => !d.sales.isZero());
+  const total = days.reduce((t, d) => t.plus(d.sales), ZERO);
+  return { from, to, total: n2(total), average: days.length ? n2(total.div(days.length)) : null, days: days.map((d) => ({ date: d.date, sales: n2(d.sales)! })) };
+}
+
+/** Gross profit less expenses of a period. Gross profit covers only the sales with a cost entered. */
+export async function netProfit(a: { from?: unknown; to?: unknown }) {
+  const [p, e] = await Promise.all([profitReport(a), moneyReport({ ...a, type: "EXPENSE" })]);
+  return { from: p.from, to: p.to, gross: p.grossProfit, expenses: e.total ?? 0, net: n2(D(p.grossProfit ?? 0).minus(D(e.total ?? 0))), pendingSales: p.salesPendingCost, complete: p.complete };
+}
+
+/** What the shop has to receive and to pay in all, and the difference. */
+export async function duesBoth() {
+  const t = partyTotalsOf(await partyBalances());
+  return { receive: n2(t.receive), pay: n2(t.pay), net: n2(t.net) };
+}
+
+/** What one party bought of one item in a period: quantity, value, and each sale with its rate. */
+export async function partyItem(a: { from?: unknown; to?: unknown; partyId: number; item: string }) {
+  const { from, to } = range(a);
+  const lines = (await linesFor({ from, to, partyId: a.partyId, item: a.item })).reverse();
+  const qty = lines.reduce((t, l) => t.plus(l.qty ?? ZERO), ZERO);
+  return {
+    from,
+    to,
+    sales: n2(lines.reduce((t, l) => t.plus(l.sales), ZERO)),
+    qty: n(qty),
+    unit: lines.find((l) => l.unit)?.unit ?? null,
+    lines: lines.map((l) => ({ number: l.number ?? "—", date: l.date, qty: l.qty ? n(l.qty) : null, rate: l.qty && !l.qty.isZero() ? n2(l.sales.div(l.qty)) : null, amount: n2(l.sales) })),
+  };
+}
+
+/** Goods returned by customers and returned to suppliers in a period. */
+export async function returnsOf(a: { from?: unknown; to?: unknown }) {
+  const { from, to } = range(a);
+  const rows = await db.voucher.groupBy({ by: ["type"], where: { type: { in: ["SALE", "PURCHASE"] }, isReturn: true, status: "ACTIVE", date: { gte: toDate(from), lte: toDate(to) } }, _sum: { amount: true }, _count: true });
+  const of = (t: string) => {
+    const r = rows.find((x) => x.type === t);
+    return { entries: r?._count ?? 0, total: n2(D(r?._sum.amount ?? 0).abs()) };
+  };
+  return { from, to, sale: of("SALE"), purchase: of("PURCHASE") };
+}
+
+/** One total for a period, to set two periods side by side. */
+export async function totalOf(what: string, a: { from: string; to: string }): Promise<number | null> {
+  switch (what) {
+    case "profit":
+      return (await profitReport(a)).grossProfit;
+    case "purchases":
+      return (await listPurchases({ ...a, limit: 1 })).total;
+    case "expenses":
+      return (await moneyReport({ ...a, type: "EXPENSE" })).total ?? 0;
+    default:
+      return (await salesReport(a)).totalSales;
+  }
 }

@@ -4,6 +4,7 @@ import "server-only";
 // /api/mobile/assistant endpoints. The model and its settings come from the environment too, so the
 // model can be upgraded without a code change.
 import { ApiError } from "../mobile-api";
+import { aiEnabled } from "./switch";
 import { GoogleGenAI, ApiError as GenAiError, FunctionCallingConfigMode, ThinkingLevel, type Content, type FunctionDeclaration } from "@google/genai";
 
 export const DEFAULT_MODEL = "gemini-3.8-flash";
@@ -69,6 +70,8 @@ export function geminiReady() {
 
 /** Calls the model once. Always asks for a function call (mode ANY), so the answer is structured. */
 export const callModel: ModelCall = async (req) => {
+  // the owner's switch: while AI is off nothing is ever sent to Gemini, whoever asks
+  if (!(await aiEnabled())) throw new AiUnavailable("AI is switched off (Settings > Shop Agent usage).");
   if (testModel) return testModel(req);
   const cfg = aiConfig();
   if (!cfg.apiKey) throw new AiUnavailable("The AI assistant is not set up yet: the GEMINI_API_KEY setting is missing on the server.");

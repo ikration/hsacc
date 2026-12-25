@@ -1,12 +1,30 @@
 "use server";
-// Owner-only settings for the Shop Agent's daily AI limit (see ai/limit.ts).
+// Owner-only settings for the Shop Agent: the AI on / off switch (ai/switch.ts) and the daily AI limit (ai/limit.ts).
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { db } from "./db";
 import { requireOwner } from "./auth";
 import { audit } from "./audit";
 import { AI_LIMIT_KEY, AI_RESET_KEY, AI_LIMIT_MAX } from "./ai/limit";
+import { AI_ENABLED_KEY } from "./ai/switch";
 import type { FormState } from "./actions";
+
+export async function setAiEnabled(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const value = String(fd.get("enabled") ?? "");
+    if (value !== "1" && value !== "0") return { error: "Choose on or off." };
+    await db.$transaction(async (tx) => {
+      const before = await tx.setting.findUnique({ where: { key: AI_ENABLED_KEY } });
+      await tx.setting.upsert({ where: { key: AI_ENABLED_KEY }, create: { key: AI_ENABLED_KEY, value }, update: { value } });
+      await audit(tx, user, "settings", 0, "edit", `Shop Agent AI switched ${value === "1" ? "on" : "off"}`, { [AI_ENABLED_KEY]: before?.value ?? "0" }, { [AI_ENABLED_KEY]: value });
+    });
+    revalidatePath("/settings/ai-usage");
+    return { ok: value === "1" ? "AI is on." : "AI is off. The app's own queries answer." };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
 
 export async function saveAiLimit(_: FormState, fd: FormData): Promise<FormState> {
   try {

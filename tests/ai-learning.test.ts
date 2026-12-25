@@ -46,6 +46,7 @@ const DAY = 86400000;
 
 beforeAll(async () => {
   await resetDb();
+  await db.setting.create({ data: { key: "aiEnabled", value: "1" } }); // the AI switch is off unless the owner turns it on
   await db.user.create({ data: { id: 1, name: "Owner", username: "owner", passwordHash: "x", role: "OWNER" } });
   const g = await db.productGroup.create({ data: { name: "Bags" } });
   await db.account.create({ data: { name: "Cash", type: "CASH" } });
@@ -58,7 +59,7 @@ beforeAll(async () => {
 
 describe("Shop Agent learning", () => {
   it("turns a message into a reusable phrase only when it is safe to", () => {
-    expect(templatize("Commander bag ka maal kitna pada hai", { item: "Commander bag" })).toEqual({ pattern: "{item} ka maal kitna pada hai", fixed: {} });
+    expect(templatize("Commander bag ka maal godown mein kitna pada hai", { item: "Commander bag" })).toEqual({ pattern: "{item} ka maal godown mein kitna pada hai", fixed: {} });
     expect(templatize("aaj ki bikri kitni rahi", { period: "today" })).toEqual({ pattern: "aaj ki bikri kitni rahi", fixed: { period: "today" } });
     expect(templatize("Rahul se 500 aaye kya", { party: "Rahul", amount: 500 })).toEqual({ pattern: "{party} se {amount} aaye kya", fixed: {} });
     expect(templatize("kal se parso tak ki sale", { from: "2026-12-01", to: "2026-12-02" })).toBeNull(); // dates: not generalised
@@ -83,7 +84,7 @@ describe("Shop Agent learning", () => {
     await db.setting.create({ data: { key: "aiLearnGapDays", value: "15" } });
     // the same kind of question three times, each needing Gemini
     script([fc("get_stock", { item: "Commander bag" })], [fc("get_stock", { item: "Lunch Box" })], [fc("get_stock", { item: "Commander Bag" })], [fc("clarify", { question: "Kya?" })], [fc("clarify", { question: "Kya?" })]);
-    for (const m of ["Commander bag ka maal kitna pada hai", "Lunch Box ka maal kitna pada hai", "commander bag ka maal kitna pada hai", "woh wala kaam kar do", "Woh wala kaam kar do!"]) expect((await turn(m)).body.route).toBe("ai");
+    for (const m of ["Commander bag ka maal godown mein kitna pada hai", "Lunch Box ka maal godown mein kitna pada hai", "commander bag ka maal godown mein kitna pada hai", "woh wala kaam kar do", "Woh wala kaam kar do!"]) expect((await turn(m)).body.route).toBe("ai");
 
     // another run is said to be going on: refused
     const busy = await db.aiLearnRun.create({ data: { cycleKey: "x", lock: "running", startedById: 1 } });
@@ -99,7 +100,7 @@ describe("Shop Agent learning", () => {
     expect(run.nextEligibleAt!.getTime() - run.finishedAt!.getTime()).toBe(15 * DAY);
 
     const sug = await db.aiSuggestion.findFirstOrThrow({ where: { kind: "command", op: "get_stock" } });
-    expect(sug.pattern).toBe("{item} ka maal kitna pada hai");
+    expect(sug.pattern).toBe("{item} ka maal godown mein kitna pada hai");
     expect(sug.count).toBe(3);
     expect((sug.validation as { ok: boolean }).ok).toBe(true);
     // asked twice and never understood: shown as needing a code change, never approvable
@@ -118,24 +119,24 @@ describe("Shop Agent learning", () => {
   it("an approved phrase answers without Gemini, only for real names, and can be switched off and rolled back", async () => {
     const sug = await db.aiSuggestion.findFirstOrThrow({ where: { kind: "command", op: "get_stock" } });
     const cmd = await approveSuggestion(sug.id, owner as never);
-    expect(cmd).toMatchObject({ pattern: "{item} ka maal kitna pada hai", op: "get_stock", version: 1, active: true });
+    expect(cmd).toMatchObject({ pattern: "{item} ka maal godown mein kitna pada hai", op: "get_stock", version: 1, active: true });
     expect(await db.auditLog.count({ where: { entity: "ai-command" } })).toBe(1);
 
     script();
-    const a = await turn("Lunch box ka maal kitna pada hai");
+    const a = await turn("Lunch box ka maal godown mein kitna pada hai");
     expect(a.body.route).toBe("learned");
     expect(a.body.reply).toMatch(/^Lunch Box: 0 pcs/);
     expect(calls).toBe(0);
     // a name the books don't have is not forced through the phrase
     script([fc("clarify", { question: "Kaun sa item?" })]);
-    expect((await turn("Zubair ka maal kitna pada hai")).body.route).toBe("ai");
+    expect((await turn("Zubair ka maal godown mein kitna pada hai")).body.route).toBe("ai");
 
     await setCommandActive(cmd.id, false, owner as never);
     script([fc("get_stock", { item: "Lunch box" })]);
-    expect((await turn("Lunch box ka maal kitna pada hai")).body.route).toBe("ai");
+    expect((await turn("Lunch box ka maal godown mein kitna pada hai")).body.route).toBe("ai");
     await setCommandActive(cmd.id, true, owner as never);
     script();
-    expect((await turn("Lunch box ka maal kitna pada hai")).body.route).toBe("learned");
+    expect((await turn("Lunch box ka maal godown mein kitna pada hai")).body.route).toBe("learned");
 
     const s = await learningStats();
     expect(s.measured.learnedMessages).toBe(2);
@@ -147,14 +148,14 @@ describe("Shop Agent learning", () => {
   it("the next run analyses only new messages and doesn't repeat decided suggestions", async () => {
     const first = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" } });
     script([fc("get_stock", { item: "Commander Bag" })]);
-    await turn("Commander Bag ka maal kitna pada hai");
+    await turn("Commander Bag ka maal godown mein kitna pada hai");
     const r = await runLearning(owner as never, new Date(Date.now() + 16 * DAY));
     expect(r.ok).toBe(true);
     const second = await db.aiLearnRun.findFirstOrThrow({ where: { status: "success" }, orderBy: { id: "desc" } });
     expect(second.fromTurnId).toBe(first.toTurnId);
     expect(second.analysed).toBe(await db.aiTurn.count({ where: { id: { gt: first.toTurnId } } }));
-    expect(await db.aiSuggestion.count({ where: { kind: "command", pattern: "{item} ka maal kitna pada hai" } })).toBe(1);
-    expect((await db.aiLearnPattern.findFirstOrThrow({ where: { pattern: "{item} ka maal kitna pada hai" } })).total).toBeGreaterThanOrEqual(4);
+    expect(await db.aiSuggestion.count({ where: { kind: "command", pattern: "{item} ka maal godown mein kitna pada hai" } })).toBe(1);
+    expect((await db.aiLearnPattern.findFirstOrThrow({ where: { pattern: "{item} ka maal godown mein kitna pada hai" } })).total).toBeGreaterThanOrEqual(4);
   });
 
   it("with no gap (the default for now) it can run again at once, but only when there are new messages", async () => {

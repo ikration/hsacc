@@ -3,13 +3,16 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { usageSummary } from "@/lib/ai/usage";
 import { aiLimitStatus } from "@/lib/ai/limit";
-import { AiLimitForm } from "@/components/ai-limit-form";
+import { aiEnabled } from "@/lib/ai/switch";
+import { AiLimitForm, AiSwitch } from "@/components/ai-limit-form";
 import { PageHead, Card, Stat, Stats, Table, th, thR, Tag, Empty } from "@/components/ui";
 
 const ROUTE: Record<string, { label: string; tone: "good" | "navy" | "mute" }> = {
-  rule: { label: "Fixed pattern (no AI)", tone: "good" },
+  rule: { label: "Direct query (no AI)", tone: "good" },
   followup: { label: "Follow-up answer (no AI)", tone: "good" },
   learned: { label: "Learned phrase (no AI)", tone: "good" },
+  query: { label: "Approved query (no AI)", tone: "good" },
+  unanswered: { label: "No query fits (AI off)", tone: "mute" },
   ai: { label: "Gemini (1 call)", tone: "navy" },
   limit: { label: "Stopped by the daily limit", tone: "mute" },
   old: { label: "Before this log", tone: "mute" },
@@ -24,7 +27,7 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
   if (me?.role !== "OWNER") redirect("/");
   const sp = await searchParams;
   const days = sp.days === "30" ? 30 : sp.days === "1" ? 1 : 7;
-  const [u, lim] = await Promise.all([usageSummary(days), aiLimitStatus()]);
+  const [u, lim, ai] = await Promise.all([usageSummary(days), aiLimitStatus(), aiEnabled()]);
   const pct = u.messages ? Math.round((u.noAi / u.messages) * 100) : 0;
   return (
     <>
@@ -41,6 +44,20 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
           </div>
         }
       />
+      <Card className="mb-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-[640px]">
+            <h3 className="text-[14px] font-semibold">AI is {ai ? "on" : "off"}</h3>
+            <p className="mt-1 text-[13px] text-mute">
+              {ai
+                ? "The app's own database queries answer first. Gemini reads voice messages and the questions they don't understand."
+                : "Every question is answered straight from the database by the app's own queries. Nothing is sent to Gemini, and voice messages are off."}{" "}
+              <Link href="/settings/question-log" className="font-semibold text-navy">See the question log</Link>
+            </p>
+          </div>
+          <AiSwitch on={ai} />
+        </div>
+      </Card>
       <Card className="mb-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -118,7 +135,7 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
                     {r.heard ?? "—"}
                     {r.error ? <span className="text-danger"> · {r.error}</span> : null}
                   </td>
-                  <td><Tag tone={ROUTE[r.route ?? "old"]?.tone ?? "mute"}>{r.route === "ai" ? "Gemini" : r.route === "limit" ? "Limit" : r.route ? "No AI" : "—"}</Tag></td>
+                  <td><Tag tone={ROUTE[r.route ?? "old"]?.tone ?? "mute"}>{r.route === "ai" ? "Gemini" : r.route === "limit" ? "Limit" : r.route === "unanswered" ? "Not answered" : r.route ? "No AI" : "—"}</Tag></td>
                   <td className="font-mono text-[12px]">{r.intent ?? "—"}</td>
                   <td className="num text-right">{int(r.inTokens + r.outTokens + r.thinkTokens)}</td>
                   <td className="num text-right">{usd(r.costUsd)}</td>

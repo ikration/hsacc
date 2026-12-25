@@ -45,6 +45,7 @@ const OWNER: NavItem[] = [
   { href: "/settings/sales", label: "Narrations", icon: "note", match: ["/settings/sales"] },
   { href: "/settings/import", label: "Import", icon: "import", match: ["/settings/import"] },
   { href: "/history", label: "History", icon: "history", match: ["/history"] },
+  { href: "/settings/question-log", label: "Question log", icon: "reports", match: ["/settings/question-log"] },
   { href: "/settings/ai-usage", label: "Shop Agent usage", icon: "reports", match: ["/settings/ai-usage"] },
     { href: "/ai-learning-centre", label: "AI Learning Centre", icon: "reports", match: ["/ai-learning-centre", "/settings/ai-learning"] },
 ];

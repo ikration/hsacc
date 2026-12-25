@@ -51,6 +51,7 @@ const ids: Record<string, number> = {};
 
 beforeAll(async () => {
   await resetDb();
+  await db.setting.create({ data: { key: "aiEnabled", value: "1" } }); // the AI switch is off unless the owner turns it on
   await db.user.create({ data: { id: 1, name: "Owner", username: "owner", passwordHash: "x", role: "OWNER" } });
   await db.setting.create({ data: { key: "aiDailyLimit", value: "1000" } });
   const bags = await db.productGroup.create({ data: { name: "Bags" } });
@@ -167,7 +168,7 @@ describe("AI Learning Centre", () => {
     fd.set("active", "0");
     expect((await setQueryActiveAction(undefined, fd))?.ok).toMatch(/Deactivated/);
     script([{ functionCall: { name: "act", args: { op: "clarify", lang: "hi", question: "Kya chahiye?" } } }]);
-    expect((await turn("kaun sa maal nahi bik raha", "conv-centre-ask-000003")).body.route).toBe("ai");
+    expect((await turn("kaun sa maal nahi bik raha", "conv-centre-ask-000003")).body.route).toBe("rule"); // the app's own list answers it
   });
 
   it("a query with a name: edited, checked again, activated, and filled from the question", async () => {

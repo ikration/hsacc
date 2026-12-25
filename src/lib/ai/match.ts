@@ -138,6 +138,12 @@ export function fuzzyScore(name: string, said: string): number {
   return Math.round(Math.min(95, cover * 80 + (cover === 1 ? 10 : 0) - extra * 2 + (nKey.startsWith(qKey) ? 5 : 0)));
 }
 
+/** Every number said is in the name as it is: "Traders 8" is not "Traders 80", "bag 24" is not "bag 240". */
+export function numbersFit(name: string, said: string): boolean {
+  const has: string[] = translit(name).match(/\d+/g) ?? [];
+  return (translit(said).match(/\d+/g) ?? []).every((n) => has.includes(n));
+}
+
 /** Loose similarity (0 to 1) of whole names by letter pairs, for "did you mean" when nothing matches. */
 export function looseSimilarity(a: string, b: string): number {
   return Math.max(dice(a, b, sound), dice(a, b, (w) => skeleton(sound(w))));

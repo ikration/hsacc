@@ -18,8 +18,8 @@ import { db } from "../db";
 import type { CurrentUser } from "../auth";
 import { addDays, isDateStr, monthStart, todayStr } from "../dates";
 import { nameKey } from "../quick-add";
-import { looseSimilarity } from "./match";
-import { aliasFor } from "./alias";
+import { fuzzyScore, looseSimilarity, numbersFit } from "./match";
+import { note, shopNames, taught } from "./turn-context";
 import { canEdit, VIEW_ONLY } from "../roles";
 import * as data from "./data";
 import * as drafts from "./drafts";
@@ -72,18 +72,18 @@ export class NeedMore extends Error {
 export const say = (lang: Lang, en: string, hi: string) => (lang === "hi" ? hi : en);
 const fmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 export const inr = (x: number | null | undefined) => (x == null ? "—" : (x < 0 ? "−₹" : "₹") + fmt.format(Math.abs(x)));
-const qty = (x: number, unit?: string | null) => `${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(x)}${unit ? " " + unit : ""}`;
-const dmy = (s: string) => s.split("-").reverse().join("-");
+export const qty = (x: number, unit?: string | null) => `${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(x)}${unit ? " " + unit : ""}`;
+export const dmy = (s: string) => s.split("-").reverse().join("-");
 const list = (rows: string[]) => rows.map((r) => "• " + r).join("\n");
 /** An answer that is a list: the text reply (head + bullet lines) and the same rows as a compact table. */
-const tabled = (head: string, columns: [string, boolean?][], rows: string[][], total = rows.length, show = 10): OpResult => {
+export const tabled = (head: string, columns: [string, boolean?][], rows: string[][], total = rows.length, show = 10): OpResult => {
   const t = chatTable(head.replace(/:$/, ""), columns, rows, total, show);
   const lines = t.rows.slice(0, t.show ?? t.rows.length).map(([first, ...rest]) => first + (rest.some((v) => v && v !== "—") ? ": " + rest.filter((v) => v && v !== "—").join(" · ") : ""));
   const hidden = hiddenRows(t);
   return { reply: head + "\n" + list(lines) + (hidden ? `\n…and ${hidden} more` : ""), table: t };
 };
-const wholeInr = (x: number | null | undefined) => (x == null ? "—" : (x < 0 ? "−₹" : "₹") + new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(x)));
-const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
+export const wholeInr = (x: number | null | undefined) => (x == null ? "—" : (x < 0 ? "−₹" : "₹") + new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(x)));
+export const str = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
 const num = (v: unknown) => {
   if (v === undefined || v === null || v === "") return null;
   const x = typeof v === "number" ? v : Number(String(v).replace(/[,₹\s]|rs\.?|rupees?|rupaye/gi, ""));
@@ -93,8 +93,13 @@ const num = (v: unknown) => {
 // ---------- periods ----------
 
 export const PERIODS = ["today", "yesterday", "this_week", "this_month", "last_month"] as const;
-type Period = { from: string; to: string; en: string; hi: string };
+export type Period = { from: string; to: string; en: string; hi: string };
 export function periodOf(p: P): Period {
+  const r = periodAsked(p);
+  note({ from: r.from, to: r.to });
+  return r;
+}
+function periodAsked(p: P): Period {
   const today = todayStr();
   const lastEnd = addDays(monthStart(today), -1);
   switch (p.period) {
@@ -112,11 +117,12 @@ export function periodOf(p: P): Period {
   if (isDateStr(p.from) || isDateStr(p.to)) {
     const r = data.range(p);
     if (r.from === r.to) return r.from === today ? { ...r, en: "today", hi: "aaj" } : { ...r, en: `on ${dmy(r.from)}`, hi: `${dmy(r.from)} ko` };
+    if (r.to === today && r.from === addDays(today, -29)) return { ...r, en: "in the last 30 days", hi: "pichhle 30 din mein" };
     return { ...r, en: `from ${dmy(r.from)} to ${dmy(r.to)}`, hi: `${dmy(r.from)} se ${dmy(r.to)} tak` };
   }
   return { from: today, to: today, en: "today", hi: "aaj" };
 }
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ---------- turning spoken names into records ----------
 
@@ -127,10 +133,13 @@ function pickOne<T extends Rec>(rows: T[], said: string, field: string, what: { 
   const hits = rank(rows, said, 5);
   const exact = hits.filter((h) => nameKey(h.name) === nameKey(said));
   if (exact.length === 1) return exact[0];
-  if (hits.length === 1) return hits[0];
-  if (!hits.length) {
+  // one match is taken only when the name is clearly it (what was said is in it, or spelled roughly);
+  // sharing one word with it ("Rahul Sharma" when the books only have "Rahul Verma") is asked about below
+  const sure = (r: T) => numbersFit(r.name, said) && (nameKey(r.name).includes(nameKey(said)) || fuzzyScore(r.name, said) >= 60);
+  if (hits.length === 1 && sure(hits[0])) return hits[0];
+  if (hits.length < 2) {
     // nothing close enough: offer the nearest names, if any, rather than a dead end
-    const near = rows
+    const near = hits.length ? hits : rows
       .map((r) => ({ r, s: looseSimilarity(r.name, said) }))
       .filter((x) => x.s >= 0.35)
       .sort((a, b) => b.s - a.s)
@@ -152,43 +161,59 @@ function pickOne<T extends Rec>(rows: T[], said: string, field: string, what: { 
 
 const PARTY_WORD = { customer: { en: "customer", hi: "customer" }, supplier: { en: "supplier", hi: "supplier" }, party: { en: "party", hi: "party" } } as const;
 
-async function party(p: P, key: "customer" | "supplier" | "party", lang: Lang, required: boolean) {
+export async function party(p: P, key: "customer" | "supplier" | "party", lang: Lang, required: boolean) {
   const id = Number(p[key + "_id"]);
   if (Number.isInteger(id) && id > 0) {
     const r = await db.party.findFirst({ where: { id, mergedIntoId: null }, select: { id: true, name: true } });
-    if (r) return r;
+    if (r) {
+      note({ [key]: r.name });
+      return r;
+    }
   }
   const said = str(p[key]);
   if (!said) {
     if (!required) return null;
     throw new NeedMore(say(lang, `Which ${PARTY_WORD[key].en}? Please say the name.`, `Kis ${PARTY_WORD[key].hi} ka? Naam batayein.`), { missing: [key] });
   }
-  const all = await db.party.findMany({ where: { active: true, mergedIntoId: null }, select: { id: true, name: true, town: true, phone: true, whatsapp: true } });
+  const names = await shopNames();
+  const all = names.parties;
+  const found = (r: { id: number; name: string }) => {
+    note({ [key]: r.name });
+    return r;
+  };
   const digits = said.replace(/\D/g, "");
   if (digits.length >= 5) {
     const byPhone = all.filter((x) => [x.phone, x.whatsapp].some((ph) => ph && ph.replace(/\D/g, "").includes(digits)));
-    if (byPhone.length === 1) return byPhone[0];
+    if (byPhone.length === 1) return found(byPhone[0]);
   }
-  const taught = await aliasFor("party", said);
-  const known = taught && all.find((x) => x.id === taught);
-  if (known) return known;
-  return pickOne(all.map((x) => ({ ...x, extra: x.town })), said, key, PARTY_WORD[key], lang);
+  const id2 = taught(names, "party", said);
+  const known = id2 && all.find((x) => x.id === id2);
+  if (known) return found(known);
+  return found(pickOne(all.map((x) => ({ ...x, extra: x.town })), said, key, PARTY_WORD[key], lang));
 }
 
-async function item(said: string, id: unknown, field: string, lang: Lang) {
+export async function item(said: string, id: unknown, field: string, lang: Lang) {
   const n = Number(id);
   if (Number.isInteger(n) && n > 0) {
     const r = await db.product.findUnique({ where: { id: n }, select: { id: true, name: true, unit: true } });
-    if (r) return r;
+    if (r) {
+      note({ item: r.name });
+      return r;
+    }
   }
   if (!said) throw new NeedMore(say(lang, "Which item?", "Kaun sa item?"), { missing: [field] });
-  const all = await db.product.findMany({ where: { active: true }, select: { id: true, name: true, unit: true, code: true, group: { select: { name: true } } } });
+  const names = await shopNames();
+  const all = names.items;
+  const found = (r: { id: number; name: string; unit: string }) => {
+    note({ item: r.name });
+    return r;
+  };
   const byCode = all.filter((x) => x.code && x.code.toLowerCase() === said.toLowerCase());
-  if (byCode.length === 1) return byCode[0];
-  const taught = await aliasFor("item", said);
-  const known = taught && all.find((x) => x.id === taught);
-  if (known) return known;
-  return pickOne(all.map((x) => ({ ...x, extra: x.group?.name })), said, field, { en: "item", hi: "item" }, lang);
+  if (byCode.length === 1) return found(byCode[0]);
+  const id2 = taught(names, "item", said);
+  const known = id2 && all.find((x) => x.id === id2);
+  if (known) return found(known);
+  return found(pickOne(all.map((x) => ({ ...x, extra: x.group })), said, field, { en: "item", hi: "item" }, lang));
 }
 
 const METHOD: Record<string, ("CASH" | "BANK" | "UPI")[]> = { cash: ["CASH"], upi: ["UPI", "BANK"], bank: ["BANK", "UPI"], card: ["BANK", "UPI"], cheque: ["BANK"] };
@@ -212,8 +237,9 @@ async function account(p: P, key: string, method: string, lang: Lang) {
   throw new NeedMore(say(lang, `There is no ${method} account in the shop's accounts. Which account was it?`, `${method} ka koi account nahi hai. Kaun sa account tha?`), { missing: [key] });
 }
 
-async function named(model: "productGroup" | "expenseCategory", p: P, key: string, what: { en: string; hi: string }, lang: Lang) {
-  const rows: Rec[] = model === "productGroup" ? await db.productGroup.findMany({ where: { active: true }, select: { id: true, name: true } }) : await db.expenseCategory.findMany({ select: { id: true, name: true } });
+export async function named(model: "productGroup" | "expenseCategory", p: P, key: string, what: { en: string; hi: string }, lang: Lang) {
+  const names = await shopNames();
+  const rows: Rec[] = model === "productGroup" ? names.groups : names.categories;
   const id = Number(p[key + "_id"]);
   const byId = rows.find((r) => r.id === id);
   if (byId) return byId;
@@ -265,7 +291,7 @@ async function lines(p: P, ctx: OpCtx, opts: { price: "sale" | "purchase" | fals
     if (opts.price) {
       const r = num(l.price);
       if (r == null || r < 0) {
-        const hint = (await data.findItems({ query: it.name })).matches.find((m) => m.productId === it.id);
+        const hint = (await data.findItems({ query: it.name, id: it.id })).matches.find((m) => m.productId === it.id);
         const last = opts.price === "sale" ? hint?.lastSalePrice : hint?.lastPurchasePrice;
         throw new NeedMore(
           say(lang, `What price for ${it.name}?${last ? ` Last time it was ${inr(last)}.` : ""}`, `${it.name} ka rate kya hai?${last ? ` Pichhli baar ${inr(last)} tha.` : ""}`),
@@ -291,7 +317,7 @@ function preparedReply(d: drafts.Prepared, lang: Lang) {
 
 // ---------- the operations ----------
 
-type Op = {
+export type Op = {
   kind: "read" | "entry" | "action" | "meta";
   description: string;
   params?: Record<string, unknown>;
@@ -299,10 +325,10 @@ type Op = {
   run: (ctx: OpCtx, p: P) => Promise<OpResult>;
 };
 
-const s = (description: string) => ({ type: "string", description });
+export const s = (description: string) => ({ type: "string", description });
 const n = (description: string) => ({ type: "number", description });
-const e = (values: string[], description?: string) => ({ type: "string", enum: values, ...(description ? { description } : {}) });
-const period = {
+export const e = (values: string[], description?: string) => ({ type: "string", enum: values, ...(description ? { description } : {}) });
+export const period = {
   period: e([...PERIODS], "Use when it fits; otherwise from/to."),
   from: s("YYYY-MM-DD"),
   to: s("YYYY-MM-DD"),
@@ -436,8 +462,10 @@ export const OPS: Record<string, Op> = {
       const type = p.type === "payments" ? "PAYMENT" : p.type === "expenses" ? "EXPENSE" : "RECEIPT";
       const who = type === "EXPENSE" ? null : await party(p, "party", ctx.lang, false);
       const r = await data.moneyReport({ ...pr, type, partyId: who?.id });
+      // what a party paid at the counter is on the sale itself, not a receipt: said beside it
+      const atSale = who && type === "RECEIPT" ? ((await data.listSales({ ...pr, partyId: who.id, limit: 1 })).paidAtTheTime ?? 0) : 0;
       const word = type === "RECEIPT" ? say(ctx.lang, "Receipts", "Receipts") : type === "PAYMENT" ? say(ctx.lang, "Payments", "Payments") : say(ctx.lang, "Expenses", "Kharche");
-      const head = say(ctx.lang, `${word}${who ? ` (${who.name})` : ""} ${pr.en}: ${inr(r.total)} (${r.entries} entries).`, `${cap(pr.hi)} ${word}${who ? ` (${who.name})` : ""}: ${inr(r.total)} (${r.entries} entries).`);
+      const head = say(ctx.lang, `${word}${who ? ` (${who.name})` : ""} ${pr.en}: ${inr(r.total ?? 0)} (${r.entries} entries).${atSale > 0 ? ` Paid with sale bills: ${inr(atSale)}.` : ""}`, `${cap(pr.hi)} ${word}${who ? ` (${who.name})` : ""}: ${inr(r.total ?? 0)} (${r.entries} entries).${atSale > 0 ? ` Sale ke saath diya: ${inr(atSale)}.` : ""}`);
       return r.latest.length ? tabled(head, [["No."], [type === "EXPENSE" ? say(ctx.lang, "Account", "Account") : "Party"], ["Amount", true]], r.latest.slice(0, 5).map((v) => [v.number, (v.party ?? v.account ?? "—") as string, inr(v.amount)])) : { reply: head };
     },
   },
@@ -460,7 +488,7 @@ export const OPS: Record<string, Op> = {
     required: ["party"],
     async run(ctx, p) {
       const who = (await party(p, "party", ctx.lang, true))!;
-      const r = await data.partyBalance({ partyId: who.id });
+      const r = await data.partyBalance({ partyId: who.id, statement: false });
       const net = r.net ?? 0;
       const netText = net > 0 ? say(ctx.lang, `Net Receivable (In) ${inr(net)}.`, `Net Receivable (In) ${inr(net)}.`) : net < 0 ? say(ctx.lang, `Net Payable (Out) ${inr(-net)}.`, `Net Payable (Out) ${inr(-net)}.`) : say(ctx.lang, "Settled, nothing due.", "Hisaab barabar hai.");
       const both = r.toReceive && r.toPay ? say(ctx.lang, ` (Receivable ${inr(r.toReceive)}, Payable ${inr(r.toPay)})`, ` (Receivable ${inr(r.toReceive)}, Payable ${inr(r.toPay)})`) : "";
@@ -488,7 +516,7 @@ export const OPS: Record<string, Op> = {
     async run(ctx, p) {
       if (str(p.item)) {
         const it = await item(str(p.item), p.item_id, "item", ctx.lang);
-        const r = await data.getStock({ query: it.name });
+        const r = await data.getStock({ id: it.id });
         const row = r.items.find((x) => x.name === it.name) ?? r.items[0];
         if (!row) return { reply: say(ctx.lang, `No stock record for ${it.name}.`, `${it.name} ka stock record nahi hai.`) };
         return { reply: say(ctx.lang, `${row.name}: ${qty(row.qty, row.unit)} in stock${row.value ? ` (value ${inr(row.value)})` : ""}.${row.negative ? " Stock is below zero: please check." : row.low ? " Low stock." : ""}`, `${row.name}: ${qty(row.qty, row.unit)} stock mein hai${row.value ? ` (value ${inr(row.value)})` : ""}.${row.negative ? " Stock zero se kam hai, check karein." : row.low ? " Stock kam hai." : ""}`) };
@@ -506,10 +534,10 @@ export const OPS: Record<string, Op> = {
     required: ["item"],
     async run(ctx, p) {
       const it = await item(str(p.item), p.item_id, "item", ctx.lang);
-      const pr = p.period || p.from || p.to ? periodOf(p) : { from: addDays(todayStr(), -30), to: todayStr(), en: "in the last 30 days", hi: "pichhle 30 din mein" };
-      const r = await data.stockMovement({ query: it.name, from: pr.from, to: pr.to });
+      const pr = p.period || p.from || p.to ? periodOf(p) : { from: addDays(todayStr(), -29), to: todayStr(), en: "in the last 30 days", hi: "pichhle 30 din mein" };
+      const r = await data.stockMovement({ query: it.name, id: it.id, from: pr.from, to: pr.to });
       const days = "days" in r && r.days ? r.days : [];
-      const sum = (k: "purchased" | "sold" | "adjusted") => days.reduce((t, d) => t + d[k], 0);
+      const sum = (k: "purchased" | "sold" | "adjusted") => ("totals" in r && r.totals ? r.totals[k] : 0);
       const closing = days.length ? days[days.length - 1].closing : null;
       return { reply: say(ctx.lang, `${it.name} ${pr.en}: purchased ${qty(sum("purchased"))}, sold ${qty(sum("sold"))}, adjusted ${qty(sum("adjusted"))}${closing != null ? `, closing ${qty(closing, it.unit)}` : ""}.`, `${it.name} ${pr.hi}: kharida ${qty(sum("purchased"))}, becha ${qty(sum("sold"))}, adjust ${qty(sum("adjusted"))}${closing != null ? `, bacha ${qty(closing, it.unit)}` : ""}.`) };
     },
@@ -530,7 +558,7 @@ export const OPS: Record<string, Op> = {
     required: ["item"],
     async run(ctx, p) {
       const it = await item(str(p.item), p.item_id, "item", ctx.lang);
-      const m = (await data.findItems({ query: it.name })).matches.find((x) => x.productId === it.id);
+      const m = (await data.findItems({ query: it.name, id: it.id })).matches.find((x) => x.productId === it.id);
       if (!m) return { reply: it.name };
       return { reply: `${m.name} (${m.group}): ${say(ctx.lang, `stock ${qty(m.stockQty, m.unit)}, last sold at ${inr(m.lastSalePrice)}, last bought at ${inr(m.lastPurchasePrice)}.`, `stock ${qty(m.stockQty, m.unit)}, pichhli sale ${inr(m.lastSalePrice)}, pichhli kharid ${inr(m.lastPurchasePrice)}.`)}` };
     },

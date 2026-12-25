@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { aiEnabled } from "@/lib/ai/switch";
 import { centreStatus, maybeLearnInBackground, CENTRE_EVERY_HOURS } from "@/lib/ai/learning-centre";
 import { describeSpec, type QuerySpec } from "@/lib/ai/query-engine";
 import { learningStats, INSTANT_KEY } from "@/lib/ai/learning";
@@ -35,6 +36,7 @@ export default async function AiLearningCentre({ searchParams }: { searchParams:
   const sp = await searchParams;
   const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab! : "suggestions";
   maybeLearnInBackground();
+  const ai = await aiEnabled();
   const [st, stats, pendingCount, activeCount, knowledgePending] = await Promise.all([
     centreStatus(),
     learningStats(),
@@ -51,6 +53,11 @@ export default async function AiLearningCentre({ searchParams }: { searchParams:
         sub={`Shop Agent learns from your questions and your shop's data. Every ${CENTRE_EVERY_HOURS} hours, in the background, it studies new messages and proposes useful queries, tried on your real data. Nothing proposed is used until you approve it, and queries can only read: they never change an entry.`}
         actions={<GenerateNow />}
       />
+      {!ai && (
+        <p className="mt-3 rounded-xl bg-[#fff6e5] px-3 py-2.5 text-[13.5px] text-[#9a5b00]">
+          AI is switched off, so nothing new is learned by itself. Phrases and queries you approved still answer. See what is asked in the <a className="font-semibold underline" href="/settings/question-log">question log</a>.
+        </p>
+      )}
       <div className="mt-4 space-y-4">
         <Stats cols={4}>
           <Stat label="Questions recorded (15 days)" value={int(c.messages)} sub={`${int(c.noAi)} answered without AI`} />

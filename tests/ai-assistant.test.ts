@@ -79,6 +79,7 @@ const accOf = async (id: number) => (await accountBalances()).find((x) => x.acco
 
 beforeAll(async () => {
   await resetDb();
+  await db.setting.create({ data: { key: "aiEnabled", value: "1" } }); // the AI switch is off unless the owner turns it on
   await db.user.createMany({ data: [{ id: 1, name: "Owner", username: "owner", passwordHash: "x", role: "OWNER" }, { id: 2, name: "Staff", username: "staff", passwordHash: "x", role: "STAFF" }, { id: 3, name: "Viewer", username: "viewer", passwordHash: "x", role: "VIEWER" }] });
   groupId = (await db.productGroup.create({ data: { name: "Bags" } })).id;
   cash = (await db.account.create({ data: { name: "Cash", type: "CASH", openingBalance: 1000 } })).id;
@@ -180,9 +181,8 @@ describe("Shop Agent", () => {
     expect(b.body.route).toBe("followup");
     expect(b.body.reply).toMatch(/^Commander Bag Green: 0 pcs/);
     expect(seen.length).toBe(0);
-    script([fc("get_party_balance", { party: "Zubair" })]);
     const z = await turn("Zubair bhai ka hisaab kitna baaki hai unka");
-    expect(z.body.reply).toMatch(/couldn't find "Zubair"/);
+    expect(z.body.reply).toMatch(/"Zubair" naam ka party nahi mila/); // the app's own reading: no Gemini needed
     script();
     const r = await turn("Rahul bhai ka hisaab kitna baaki hai");
     expect(r.body.route).toBe("rule");
@@ -491,7 +491,7 @@ describe("Shop Agent", () => {
     // too far to be sure: the nearest names, then the pick is remembered
     expect((await turn("fltr sda mdm stock")).body.reply).toMatch(/^Filter Sada Medium: 0 pcs/);
     script([fc("get_stock", { item: "fitler mdeium" })]);
-    const b = await turn("fitler mdeium kitna pada hai bata");
+    const b = await turn("fitler mdeium godown mein kitna pada hai bata");
     expect(b.body.reply).toMatch(/Did you mean:\n1\. Filter Sada Medium/);
     expect(b.body.choices).toContain("Filter Sada Medium"); // shown as buttons to tap
     script();
@@ -535,7 +535,7 @@ describe("Shop Agent", () => {
     expect((await say("Rahul ka balance")).body.table).toBeNull();
     // Gemini's question with answers to pick: they come as buttons, and the question stays as context
     script([fc("clarify", { question: "Which report?", options: ["Sales", "Purchases", "sales", "Stock", ""] })]);
-    const q = await say("report dikhao kuch");
+    const q = await say("kaunsi report banegi");
     expect(q.body.reply).toBe("Which report?");
     expect(q.body.choices).toEqual(["Sales", "Purchases", "Stock"]);
     script([fc("get_sales_summary", { period: "today" })]);
