@@ -6,7 +6,7 @@ import { Fold, PullScroll, Spinner } from "./ui";
 import { MoreButton } from "./nav";
 import { TodayList, type TodayKind } from "./TodayList";
 import { PartyList } from "./Parties";
-import { Inventory } from "./Inventory";
+import { Inventory, type Show } from "./Inventory";
 import { DailySales } from "./DailySales";
 
 /** Every shortcut opens a page (a list), never an entry form: "New sale" etc. are on those pages. */
@@ -25,6 +25,8 @@ type Summary = {
   toReceive: number;
   toPay: number;
   stockValue: number;
+  /** items low on stock, and items below zero (portals from 1.0.36) */
+  stockAlerts?: { low: number; negative: number };
   /** today's returns (portals from 1.0.15) */
   returns?: { sales: number; purchases: number; refundsOut: number; refundsIn: number };
   week: { date: string; label: string; sales: number; retail?: number; wholesale?: number }[];
@@ -68,7 +70,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
   // a figure tapped: the entries behind it, or the parties behind To receive / To pay
   const [today, setToday] = useState<TodayKind | null>(null);
   const [owed, setOwed] = useState<"receivable" | "payable" | null>(null);
-  const [stock, setStock] = useState(false);
+  const [stock, setStock] = useState<Show | null>(null); // Inventory, opened on this filter
   const [dateWise, setDateWise] = useState(false);
   const seq = useRef(0);
 
@@ -101,7 +103,7 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           <img src="hs-logo.png" alt="Husaini Shop" />
           <span className="grow" />
           {/* Inventory where Refresh used to be; Home still refreshes when pulled down */}
-          <button type="button" className="inv-btn" aria-label="Inventory: stock in hand" onClick={() => setStock(true)}>
+          <button type="button" className="inv-btn" aria-label="Inventory: stock in hand" onClick={() => setStock("all")}>
             <Icon name="stock" size={19} />
             <span>Inventory</span>
           </button>
@@ -113,6 +115,8 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           </h1>
           <small>{dateText(s?.today ?? me.today)}</small>
         </div>
+
+        {s?.stockAlerts && <StockBar {...s.stockAlerts} onOpen={setStock} />}
 
         {!canEdit(me) && (
           <div className="pad" style={{ marginTop: 12 }}>
@@ -231,11 +235,26 @@ export function Home({ me, active, go }: { me: Me; active: boolean; go: Go }) {
           </>
         )}
       </PullScroll>
-      {stock && <Inventory active={active} onClose={() => setStock(false)} />}
+      {stock && <Inventory active={active} start={stock} onClose={() => (setStock(null), load())} />}
       {dateWise && <DailySales active={active} onClose={() => setDateWise(false)} />}
       {today && <TodayList kind={today} active={active} editor={canEdit(me)} onClose={() => setToday(null)} />}
       {owed && <PartyList show={owed} active={active} onClose={() => setOwed(null)} onMoney={canEdit(me) ? (k, p) => go(k === "RECEIPT" ? "receipt" : "payment", p) : undefined} />}
     </div>
+  );
+}
+
+/** Reminder of items low on stock or below zero; not shown when there are none. Opens those items. */
+function StockBar({ low, negative, onOpen }: { low: number; negative: number; onOpen: (show: Show) => void }) {
+  if (!low && !negative) return null;
+  return (
+    <button type="button" className={"stock-bar" + (negative ? " short" : "")} onClick={() => onOpen(low ? "low" : "short")}>
+      <Icon name="stock" size={20} />
+      <span>
+        <b>{[negative > 0 && `${negative} below zero`, low > 0 && `${low} low on stock`].filter(Boolean).join(" · ")}</b>
+        <small>{negative ? "Check the count or add the missing purchase" : "Time to buy these items again"}</small>
+      </span>
+      <Icon name="chevron" size={16} />
+    </button>
   );
 }
 

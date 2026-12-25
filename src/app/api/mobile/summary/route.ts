@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { accountBalances, partyBalances, partyTotalsOf, salesSummary } from "@/lib/ledger";
+import { accountBalances, partyBalances, partyTotalsOf, salesSummary, stockAlerts, stockPosition } from "@/lib/ledger";
 import { groupStockValues, totalStockValue } from "@/lib/group-stock";
 import { ensureStock } from "@/lib/stock";
 import { buckets, salesTrend } from "@/lib/dashboard";
@@ -20,7 +20,7 @@ export const GET = withUser(async () => {
   const today = todayStr();
   const day = toDate(today);
   await ensureStock();
-  const [sales, money, accts, parties, stock, trend, recent] = await Promise.all([
+  const [sales, money, accts, parties, stock, trend, recent, items] = await Promise.all([
     salesSummary(today, today),
     db.voucher.groupBy({ by: ["type"], where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE"] } }, _sum: { amount: true, paidAmount: true } }),
     accountBalances(),
@@ -28,6 +28,7 @@ export const GET = withUser(async () => {
     groupStockValues(today),
     salesTrend(buckets(today, 7)),
     db.voucher.findMany({ where: { type: { in: ["SALE", "PURCHASE", "RECEIPT", "PAYMENT", "EXPENSE"] } }, orderBy: { id: "desc" }, take: 6, select: { id: true, number: true, type: true, date: true, amount: true, status: true, isReturn: true, party: { select: { name: true } } } }),
+    stockPosition(today),
   ]);
   const sumOf = (t: string, k: "amount" | "paidAmount" = "amount") => D(money.find((m) => m.type === t)?._sum[k] ?? 0);
   const receipts = sumOf("RECEIPT");
@@ -61,6 +62,8 @@ export const GET = withUser(async () => {
     toReceive: num(toReceive),
     toPay: num(toPay),
     stockValue: num(totalStockValue(stock)),
+    // items for the low / below-zero stock bar (app 1.0.36)
+    stockAlerts: stockAlerts(items),
     week: trend.map((t) => ({ date: t.to, label: t.label, sales: num(t.retail.plus(t.wholesale)), retail: num(t.retail), wholesale: num(t.wholesale) })),
     recent: recent.map((v) => ({ id: v.id, number: v.number, type: v.type, label: v.isReturn ? (v.type === "SALE" ? "Sales return" : "Purchase return") : LABEL[v.type], date: fromDate(v.date), amount: num(v.amount), party: v.party?.name ?? null, cancelled: v.status === "CANCELLED" })),
   };
