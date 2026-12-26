@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col } from "@/lib/reports";
+import { parsePayShow, payRecordFrom, PAY_SHOW, RATING_TONE, type PayRating } from "@/lib/pay-record";
 import { COST_FILTERS, parseCostFilter } from "@/lib/sale-profit";
 import { LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
 import { partyOpts } from "@/lib/options";
-import { PageHead, LinkButton, Table, Empty } from "@/components/ui";
+import { PageHead, LinkButton, Table, Empty, Tag } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { PrintButton } from "@/components/print-button";
 import { ExportPdfButton } from "@/components/export-pdf-button";
@@ -52,7 +53,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       </>
     );
   }
-  const defFrom = tab === "monthly" ? todayStr().slice(0, 4) + "-01-01" : monthStart(todayStr());
+  const defFrom = tab === "monthly" ? todayStr().slice(0, 4) + "-01-01" : tab === "payrecord" ? payRecordFrom(todayStr()) : monthStart(todayStr());
   const from = isDateStr(sp.from) ? sp.from : defFrom;
   const to = isDateStr(sp.to) ? sp.to : todayStr();
   const group = Number(sp.group) || undefined;
@@ -65,6 +66,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const by = profitTab ? parseProfitView(sp.by) : undefined;
   const itemQ = profitTab ? sp.itemq?.trim().slice(0, 60) || undefined : undefined;
   const cost = profitTab ? parseCostFilter(sp.cost) : undefined;
+  const pays = tab === "payrecord" ? parsePayShow(sp.pays) : undefined;
   const usesSearch = PARTY_REPORTS.includes(tab);
   const q = usesSearch ? sp.q?.trim() || undefined : undefined;
   const party = tab === "ledger" || profitTab ? Number(sp.party) || undefined : undefined;
@@ -78,13 +80,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind, by, itemQ, cost });
+    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind, by, itemQ, cost, pays });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, by: by === "sale" ? undefined : by, itemq: itemQ, cost, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, by: by === "sale" ? undefined : by, itemq: itemQ, cost, pays, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -170,6 +172,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 <input name="q" defaultValue={q} placeholder="Party name or mobile" className={`${inputCls} mt-1 w-48!`} />
               </label>
             )}
+            {pays && <input type="hidden" name="pays" value={pays} />}
             {tab === "groups" && (
               <label className="flex flex-col text-[13px] text-mute">Show
                 <select name="period" defaultValue={period} className={`${inputCls} mt-1 w-36!`}>
@@ -199,6 +202,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           ))}
         </nav>
       )}
+      {tab === "payrecord" && (
+        <nav className="no-print mb-3 flex gap-1 overflow-x-auto text-[13px]" aria-label="Show">
+          {([["", "All"], ...Object.entries(PAY_SHOW)] as [string, string][]).map(([k, l]) => (
+            <Link key={k} href={qs({ pays: k || undefined })} scroll={false} className={`whitespace-nowrap rounded-full border px-3 py-1.5 font-medium ${(pays ?? "") === k ? "border-navy bg-tint text-navy" : "border-line bg-white text-mute hover:text-ink"}`}>{l}</Link>
+          ))}
+        </nav>
+      )}
       {rep.summary && (
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {rep.summary.map((x) => (
@@ -217,7 +227,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{(profitTab || tab === "invoices") && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups" || tab === "wholesalepay") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}${tab === "wholesalepay" ? "&channel=WHOLESALE" : ""}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{tab === "payrecord" && c.key === "name" ? <Link className="font-medium text-navy" href={`/parties/${r._pid}`}>{cell(c, r[c.key])}</Link> : tab === "payrecord" && c.key === "rating" ? <Tag tone={RATING_TONE[r._rating as PayRating]}>{cell(c, r[c.key])}</Tag> : (profitTab || tab === "invoices") && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups" || tab === "wholesalepay") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}${tab === "wholesalepay" ? "&channel=WHOLESALE" : ""}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}
@@ -226,6 +236,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           <p>Invoices of parties dated in this period, with every receipt settled against them (whenever it came) and what is still due.</p>
           {(await getUser())?.role === "OWNER" && <MatchButton label="Match old receipts of all parties, oldest invoice first" />}
         </div>
+      )}
+      {tab === "payrecord" && (
+        <p className="mt-2 text-sm text-mute">
+          Days are counted from the bill date to the receipt date. A good payer has paid at least 4 of 5 bills on time and has nothing overdue. Unpaid bills count as late only after the on-time days are over. Receipts with no invoice chosen are taken against the oldest bill first. A party needs 2 finished bills before it is judged.
+          {(await getUser())?.role === "OWNER" && <> The days can be changed in <Link className="text-navy underline" href="/settings">Settings</Link>.</>}
+        </p>
       )}
       {profitTab && <p className="mt-2 text-sm text-mute">Cost and profit come from the cost price or margin typed when the sale was recorded. Sales without one are Cost pending: they count in sales but not in cost, profit or margin %. Edit a sale to add its cost.</p>}
       {tab === "wholesalepay" && <p className="mt-2 text-sm text-mute">Cash and bank are what was paid with the sale. The rest of the bill is credit, even if the customer has paid since: that money is under Receipts by party.</p>}

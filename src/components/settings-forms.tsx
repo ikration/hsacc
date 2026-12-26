@@ -15,6 +15,8 @@ export function ShopForm({ s }: { s: Record<string, string> }) {
         </select>
       </Field>
       <Field label="Staff can edit entries from the last … days"><input name="staffEditDays" inputMode="numeric" defaultValue={s.staffEditDays} className={inputCls} /></Field>
+      <Field label="Credit party pays fast: within … days"><input name="payFastDays" inputMode="numeric" defaultValue={s.payFastDays} className={inputCls} /></Field>
+      <Field label="Credit party pays on time: within … days"><input name="payOnTimeDays" inputMode="numeric" defaultValue={s.payOnTimeDays} className={inputCls} /></Field>
       <div className="sm:col-span-2"><Submit>Save settings</Submit></div>
     </ActionForm>
   );

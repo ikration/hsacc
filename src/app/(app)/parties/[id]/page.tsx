@@ -14,6 +14,7 @@ import { ReceivePay } from "@/components/party-bits";
 import { UndoMergeButton } from "@/components/party-merge-forms";
 import { MatchButton } from "@/components/invoice-picker";
 import { openInvoices, unsettledReceipts } from "@/lib/settlements";
+import { payRecords, payWords, PAY_RATINGS, RATING_TONE } from "@/lib/pay-record";
 import { canEdit } from "@/lib/roles";
 
 const KIND_TONE: Record<LedgerKind, "sale" | "purchase" | "good" | "bad"> = { SALE: "sale", PURCHASE: "purchase", RECEIPT: "good", PAYMENT: "bad" };
@@ -33,7 +34,7 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
   const b = bal[0];
   const p = s.party;
   const owner = user?.role === "OWNER";
-  const [invoices, unsettled] = await Promise.all([openInvoices(db, id), unsettledReceipts(db, id)]);
+  const [invoices, unsettled, [record]] = await Promise.all([openInvoices(db, id), unsettledReceipts(db, id), payRecords({ partyId: id })]);
   const invDue = sum(invoices.map((i) => i.due)), onAccount = sum(unsettled.map((r) => r.left));
   const editor = canEdit(user?.role);
   const [mergedInto, merges] = await Promise.all([
@@ -91,6 +92,16 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
           {p.notes && <div className="mt-2 whitespace-pre-line text-mute">{p.notes}</div>}
         </div>
       </div>
+
+      {record && (
+        <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-4 py-3 text-sm">
+          <span className="text-mute">Credit payment history</span>
+          <Tag tone={RATING_TONE[record.rating]}>{PAY_RATINGS[record.rating]}</Tag>
+          <span>{payWords(record)}</span>
+          {record.overdue.gt(0) && <span className="font-medium text-bad">Overdue {fmtMoney(record.overdue)}, oldest {record.overdueDays} days</span>}
+          <Link className="no-print text-navy" href="/reports?tab=payrecord">All credit parties</Link>
+        </div>
+      )}
 
       {(invoices.length > 0 || onAccount.gt(0)) && (
         <section className="no-print mb-6">

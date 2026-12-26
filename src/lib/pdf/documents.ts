@@ -5,6 +5,7 @@ import { db } from "../db";
 import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
 import { invoiceDues, settledFrom, settledOn, withAgainst } from "../settlements";
+import { parsePayShow, payRecordFrom } from "../pay-record";
 import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col, type Report } from "../reports";
 import { COST_FILTERS, parseCostFilter } from "../sale-profit";
 import { partyBalances, partyTotalsOf, accountBalances, stockPosition, partyStatement, accountBook, balanceDrCr, netWords, LEDGER_KINDS, type LedgerKind } from "../ledger";
@@ -604,6 +605,7 @@ const REPORT_FILE: Record<string, string> = { wholesalepay: "WholesaleByPayment"
   partyreceipts: "ReceiptsByParty",
   partypayments: "PaymentsByParty",
   invoices: "InvoiceWiseReceipts",
+  payrecord: "CreditPaymentRecord",
   daily: "DailySalesReport",
   monthly: "MonthlySummary",
   products: "ProfitByItem",
@@ -616,7 +618,7 @@ const REPORT_FILE: Record<string, string> = { wholesalepay: "WholesaleByPayment"
 export async function reportPdf(sp: SP): Promise<PdfResult> {
   const key = sp.report && sp.report in REPORTS ? sp.report : "groups";
   if (key === "salesmonthly") return monthlySalesPdf(sp);
-  const { from, to } = range(sp, key === "monthly" ? todayStr().slice(0, 4) + "-01-01" : undefined);
+  const { from, to } = range(sp, key === "monthly" ? todayStr().slice(0, 4) + "-01-01" : key === "payrecord" ? payRecordFrom(todayStr()) : undefined);
   const group = Number(sp.group) || undefined;
   const item = Number(sp.item) || undefined;
   const usesChannel = key === "groups" || key === "register" || key === "profit";
@@ -628,14 +630,14 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const [profile, rep, gName, iName] = await Promise.all([
     getShopProfile(),
-    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined, ...(profitTab ? { by, cost, itemQ } : {}) }),
+    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined, ...(profitTab ? { by, cost, itemQ } : {}), pays: parsePayShow(sp.pays) }),
     groupName(group),
     item ? db.product.findUnique({ where: { id: item }, select: { name: true } }).then((p) => p?.name ?? "") : "",
   ]);
   const name = REPORTS[key as keyof typeof REPORTS];
   const balancesAt = key === "outstanding" || key === "receivable" || key === "payable";
   const asAt = key === "stock" || balancesAt;
-  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "wholesalepay" ? "Wholesale by Payment Report" : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
+  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "wholesalepay" ? "Wholesale by Payment Report" : key === "payrecord" ? "Credit Payment Record" : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
   const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? to : undefined });
   const usesGroup = key === "groups" || key === "products" || key === "stock" || key === "register";
   pdf.details([

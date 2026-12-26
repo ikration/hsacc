@@ -1,4 +1,5 @@
 import { partyBalances, partyStatement, LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
+import { payRecords, payWords, PAY_RATINGS } from "@/lib/pay-record";
 import { isDateStr } from "@/lib/dates";
 import { ApiError, num, preflight, withUser } from "@/lib/mobile-api";
 
@@ -17,7 +18,7 @@ export const GET = withUser(async (req, _user, ctx: { params: Promise<{ id: stri
   const kind = (u.get("kind") ?? "") in LEDGER_KINDS ? (u.get("kind") as LedgerKind) : "";
   const from = isDateStr(u.get("from")) ? u.get("from")! : undefined;
   const to = isDateStr(u.get("to")) ? u.get("to")! : undefined;
-  const [s, bal] = await Promise.all([partyStatement(id, undefined, { kind, from, to }).catch(() => null), partyBalances(undefined, { ids: [id] })]);
+  const [s, bal, [rec]] = await Promise.all([partyStatement(id, undefined, { kind, from, to }).catch(() => null), partyBalances(undefined, { ids: [id] }), payRecords({ partyId: id })]);
   if (!s || !bal[0]) throw new ApiError(404, "That party was not found.");
   const b = bal[0];
   const p = s.party;
@@ -30,6 +31,8 @@ export const GET = withUser(async (req, _user, ctx: { params: Promise<{ id: stri
     receive: num(b.receive),
     pay: num(b.pay),
     totals: { sales: num(b.totals.sales), purchases: num(b.totals.purchases), received: num(b.totals.receipts.plus(b.totals.paidAtSale)), paid: num(b.totals.payments.plus(b.totals.paidAtPurchase)) },
+    /** how they pay for what they buy on credit (null: nothing bought on credit in the last 12 months) */
+    record: rec ? { rating: rec.rating, label: PAY_RATINGS[rec.rating], text: payWords(rec), overdue: num(rec.overdue), overdueDays: rec.overdueDays } : null,
     totalIn: num(s.totalCredit),
     totalOut: num(s.totalDebit),
     filtered: s.filtered,

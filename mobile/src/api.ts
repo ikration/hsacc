@@ -159,7 +159,13 @@ export type PartyKind = "CUSTOMER" | "SUPPLIER";
 export type LedgerKind = "SALE" | "PURCHASE" | "RECEIPT" | "PAYMENT";
 /** out = debit (goods sold / money paid), in = credit (money received / goods bought) */
 export type StatementRow = { date: string; ref: string; kind?: LedgerKind; text: string; in: number; out: number; balance: number; cancelled: boolean; against?: string | null };
+/** How a party pays for what it buys on credit (portals from app 1.0.41). */
+export type PayRating = "FAST" | "GOOD" | "NEW" | "MIXED" | "LATE";
+export type PayRecordBrief = { rating: PayRating; label: string; text: string; overdue: number; overdueDays: number | null };
+export type PayRecordRow = PayRecordBrief & { party: Party; credit: number; owes: number; lastPaid: string | null };
+export type PayRecords = { limits: { fast: number; onTime: number }; rows: PayRecordRow[] };
 export type Statement = {
+  record?: PayRecordBrief | null;
   party: { id: number; name: string; type: "CUSTOMER" | "SUPPLIER" | "BOTH"; phone: string | null; town: string | null; contactPerson?: string | null };
   opening: number;
   broughtForward?: number;

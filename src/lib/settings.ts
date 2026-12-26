@@ -6,6 +6,9 @@ export const DEFAULTS = {
   currency: "INR",
   defaultInputMode: "SALES",
   staffEditDays: "7",
+  // payment record of credit parties: a bill paid within these days is fast / on time
+  payFastDays: "7",
+  payOnTimeDays: "30",
 };
 export type SettingKey = keyof typeof DEFAULTS;
 

@@ -140,6 +140,25 @@ export async function unsettledReceipts(tx: Tx, partyId?: number | null) {
   return rows.map((r) => ({ id: r.id, number: r.number, date: fromDate(r.date), partyId: r.partyId!, left: D(r.amount).minus(sum(r.settles.map((s) => D(s.amount)))) })).filter((r) => r.left.gt(0));
 }
 
+/** Money (in the order given) against what is owed, oldest first. Shared by the matching below and the payment record. */
+export function allocateOldest<O extends { date: string; left: Decimal }, M extends { left: Decimal }>(owed: O[], moneyIn: M[]): { owed: O; money: M; amount: Decimal }[] {
+  const queue = owed.map((o) => ({ o, left: o.left })).sort((a, b) => (a.o.date < b.o.date ? -1 : a.o.date > b.o.date ? 1 : 0));
+  const out: { owed: O; money: M; amount: Decimal }[] = [];
+  let k = 0;
+  for (const m of moneyIn) {
+    let left = m.left;
+    while (left.gt(0) && k < queue.length) {
+      const q = queue[k];
+      const take = left.lt(q.left) ? left : q.left;
+      if (take.gt(0)) out.push({ owed: q.o, money: m, amount: take });
+      left = left.minus(take);
+      q.left = q.left.minus(take);
+      if (q.left.lte(0)) k++;
+    }
+  }
+  return out;
+}
+
 /**
  * Matches what receipts have left to unpaid invoices, oldest first, for one party or all. An opening
  * balance they owed us and old day-closing credit have no invoice, so they take their share of the money
@@ -154,27 +173,15 @@ export async function settleOldestFirst(tx: TxC, user: CurrentUser, partyId: num
     tx.dayCredit.findMany({ where: { partyId: { in: ids } }, include: { dayClosing: { select: { date: true } } } }),
     invoiceDues(tx, { ...(partyId ? { partyId } : {}), openOnly: true }),
   ]);
-  const add: { receiptId: number; saleId: number; amount: Decimal }[] = [];
   const names = new Map(invoices.map((i) => [i.id, i.number]));
-  for (const p of parties) {
-    const owed: { date: string; saleId: number | null; left: Decimal }[] = [
+  const add = parties.flatMap((p) => {
+    const owed = [
       ...(D(p.openingBalance).gt(0) ? [{ date: "", saleId: null, left: D(p.openingBalance) }] : []),
       ...credits.filter((c) => c.partyId === p.id).map((c) => ({ date: fromDate(c.dayClosing.date), saleId: null, left: D(c.amount) })),
       ...invoices.filter((i) => i.partyId === p.id).map((i) => ({ date: i.date, saleId: i.id, left: i.due })),
-    ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    let k = 0;
-    for (const r of receipts.filter((x) => x.partyId === p.id)) {
-      let left = r.left;
-      while (left.gt(0) && k < owed.length) {
-        const o = owed[k];
-        const take = left.lt(o.left) ? left : o.left;
-        if (o.saleId && take.gt(0)) add.push({ receiptId: r.id, saleId: o.saleId, amount: take });
-        left = left.minus(take);
-        o.left = o.left.minus(take);
-        if (o.left.lte(0)) k++;
-      }
-    }
-  }
+    ];
+    return allocateOldest(owed, receipts.filter((r) => r.partyId === p.id)).flatMap((x) => (x.owed.saleId ? [{ receiptId: x.money.id, saleId: x.owed.saleId, amount: x.amount }] : []));
+  });
   const by = new Map<number, typeof add>();
   for (const a of add) by.set(a.receiptId, [...(by.get(a.receiptId) ?? []), a]);
   for (const a of add)
