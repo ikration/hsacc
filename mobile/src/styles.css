@@ -1288,6 +1288,14 @@ button.inv-row:active { background: var(--soft); }
 .dw-day-row > span:last-child { text-align: right; justify-items: end; }
 .dw-day-row b { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dw-day-row small { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dw-pay { padding: 10px 14px; border-top: 1px solid var(--line); }
+.dw-day .dw-pay { padding: 9px 0; border-top: 0; border-bottom: 1px solid var(--line); }
+.dw-pay-h { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+.dw-pay-row { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.dw-pay-row > span { flex: 1 1 86px; display: grid; min-width: 0; }
+.dw-pay-row b { font-size: 14.5px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dw-pay small { font-size: 12.5px; color: var(--muted); }
+.dw-pay-n { display: block; margin-top: 4px; }
 .dw-day-note { margin: 8px 0 0; font-size: 13px; }
 .dw-day .dw-day-cap { margin: 12px 0 0; }
 

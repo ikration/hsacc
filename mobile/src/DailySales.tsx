@@ -8,8 +8,10 @@ import { Empty, PullScroll, Sheet, Spinner, useBack } from "./ui";
 /** One channel's figures for a day or the period, as /sales-by-date sends them. */
 type Ch = { sales: number; profit: number; costed: number; marginPct: number | null; sharePct: number | null };
 type Tot = Ch & { pending: number };
-type Day = { date: string; status: string; retail: Ch; wholesale: Ch; total: Tot };
-type Answer = { from: string; to: string; today: string; rows: Day[]; total: { days: number; retail: Ch; wholesale: Ch; total: Tot } };
+/** Wholesale by how it was sold; missing from portals before this was added. */
+type WPay = { cash: number; bank: number; credit: number; unknown: number; freight: number };
+type Day = { date: string; status: string; retail: Ch; wholesale: Ch; total: Tot; wholesalePay?: WPay };
+type Answer = { from: string; to: string; today: string; rows: Day[]; total: { days: number; retail: Ch; wholesale: Ch; total: Tot; wholesalePay?: WPay } };
 
 type Preset = "today" | "yesterday" | "week" | "month" | "lastmonth" | "custom";
 const PRESETS: [Preset, string][] = [
@@ -55,6 +57,31 @@ function short(n: number) {
 const pct = (v: number | null) => (v === null ? "–" : `${v}%`);
 /** "Profit ₹1,200 · 14.5%" or "Cost pending" when no sale of it has a cost yet */
 const profitText = (c: Ch) => (c.sales === 0 ? "No sales" : c.costed === 0 ? "Cost pending" : `Profit ${short(c.profit)} · ${pct(c.marginPct)}`);
+
+/** Wholesale sold in cash, in bank / UPI and on credit. */
+function WholesaleSplit({ p }: { p?: WPay }) {
+  if (!p || !(p.cash || p.bank || p.credit || p.unknown)) return null;
+  return (
+    <div className="dw-pay">
+      <div className="dw-pay-h">Wholesale sold in{p.freight ? ` (with ${money(p.freight)} freight)` : ""}</div>
+      <div className="dw-pay-row">
+        <span>
+          <small>Cash</small>
+          <b>{money(p.cash)}</b>
+        </span>
+        <span>
+          <small>Bank / UPI</small>
+          <b>{money(p.bank)}</b>
+        </span>
+        <span>
+          <small>Credit</small>
+          <b className={p.credit > 0 ? "t-out" : ""}>{money(p.credit)}</b>
+        </span>
+      </div>
+      {!!p.unknown && <small className="dw-pay-n">{money(p.unknown)} has no cash or bank recorded.</small>}
+    </div>
+  );
+}
 
 function readSaved(): { p: Preset; from: string; to: string } | null {
   try {
@@ -217,6 +244,7 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
                     </>
                   )}
                 </div>
+                <WholesaleSplit p={t.wholesalePay} />
                 {t.total.pending > 0 && <div className="dw-warn">Profit is incomplete: {money(t.total.pending)} of sales has no cost entered yet. Margin % is worked out on the sales with a cost.</div>}
               </div>
 
@@ -332,6 +360,7 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
                 </span>
               </div>
             ))}
+            <WholesaleSplit p={day.wholesalePay} />
             {day.total.pending > 0 && <p className="hint dw-day-note">{money(day.total.pending)} of this day&apos;s sales has no cost entered, so it is not in the profit.</p>}
             <div className="cap dw-day-cap">Daily Report PDF (4 pages)</div>
             <PdfActions q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
