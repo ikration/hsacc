@@ -181,6 +181,26 @@ function daySummary(p: Pg, d: DailyReport) {
   p.y -= 10;
 }
 
+/** Top of page 2: how the day's wholesale was sold, in cash, in bank / UPI or on credit. */
+function wholesalePaySummary(p: Pg, w: DailyReport["wholesalePay"]) {
+  if (w.billed.isZero() && w.cash.isZero() && w.bank.isZero() && w.credit.isZero()) return;
+  const share = (v: Decimal) => (w.billed.isZero() ? "–" : v.div(w.billed).times(100).toFixed(1) + "%");
+  const cols: [string, Decimal][] = [["Cash", w.cash], ["Bank / UPI", w.bank], ["On credit", w.credit]];
+  if (!w.unknown.isZero()) cols.push(["Cash / bank not recorded", w.unknown]);
+  p.text("Wholesale by payment", M, p.y - 2, 11, { bold: true, color: NAVY });
+  p.y -= 10;
+  table(
+    p,
+    [{ title: "Sold in", w: 80 }, ...cols.map(([title]) => ({ title, w: 100, right: true })), { title: w.freight.isZero() ? "Total" : "Total with freight", w: 100, right: true }],
+    [["Amount", ...cols.map(([, v]) => r(v)), r(w.billed)], ["Share", ...cols.map(([, v]) => share(v)), w.billed.isZero() ? "–" : "100%"]],
+    null,
+    "",
+  );
+  p.y -= 14;
+  p.text("Wholesale sales lines", M, p.y - 2, 11, { bold: true, color: NAVY });
+  p.y -= 10;
+}
+
 /** Under a sales table: how much of the day's sales has no cost entered yet. */
 function pendingNote(p: Pg, pending: Decimal) {
   if (pending.isZero()) return;
@@ -263,7 +283,8 @@ export async function dailyReportPdf(d: DailyReport): Promise<Uint8Array> {
   retailPage(pages[0], d.retail);
 
   // 2. Wholesale
-  header(pages[1], d.date, "Wholesale Sales", "Each customer's goods by group, item and narration. Received and due (outstanding) are per sale, shown on its first line.", shop, logo);
+  header(pages[1], d.date, "Wholesale Sales", "Each customer's goods by group, item and narration. Received and due (outstanding) are per sale, shown on its first line. Cash and bank are what was paid with the sale; money received later is on page 3.", shop, logo);
+  wholesalePaySummary(pages[1], d.wholesalePay);
   wholesalePage(pages[1], d.wholesale);
 
   // 3. Receipts

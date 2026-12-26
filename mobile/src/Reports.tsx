@@ -25,6 +25,7 @@ const DOCS: Doc[] = [
   { label: "Sales report", sub: "All sales of the month", icon: "sales", q: (m) => ({ doc: "sales", ...monthRange(m) }) },
   { label: "Sales profit report", sub: "Cost, profit and margin (internal)", icon: "sales", q: (m) => ({ doc: "report", report: "profit", ...monthRange(m) }) },
   { label: "Daily sales & profit", sub: "Day by day for the month", icon: "sales", q: (m) => ({ doc: "report", report: "daily", ...monthRange(m) }) },
+  { label: "Wholesale: cash, bank, credit", sub: "How wholesale was sold, day by day", icon: "sales", q: (m) => ({ doc: "report", report: "wholesalepay", ...monthRange(m) }) },
   { label: "Purchases", sub: "All purchases of the month", icon: "purchase", q: (m) => ({ doc: "purchases", ...monthRange(m) }) },
   { label: "Receipts", sub: "Money received in the month", icon: "arrowIn", q: (m) => ({ doc: "money", dir: "in", ...monthRange(m) }) },
   { label: "Payments", sub: "Money paid in the month", icon: "arrowOut", q: (m) => ({ doc: "money", dir: "out", ...monthRange(m) }) },

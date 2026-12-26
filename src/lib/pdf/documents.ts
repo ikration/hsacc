@@ -572,7 +572,7 @@ function colWidth(c: Col) {
   return 75;
 }
 
-const REPORT_FILE: Record<string, string> = {
+const REPORT_FILE: Record<string, string> = { wholesalepay: "WholesaleByPayment",
   groups: "GroupWiseReport",
   register: "SalesRegister",
   customers: "PartyWiseWholesale",
@@ -614,7 +614,7 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const name = REPORTS[key as keyof typeof REPORTS];
   const balancesAt = key === "outstanding" || key === "receivable" || key === "payable";
   const asAt = key === "stock" || balancesAt;
-  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
+  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "wholesalepay" ? "Wholesale by Payment Report" : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
   const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? to : undefined });
   const usesGroup = key === "groups" || key === "products" || key === "stock" || key === "register";
   pdf.details([
