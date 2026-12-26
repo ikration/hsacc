@@ -3,6 +3,7 @@ import { db } from "./db";
 import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook, LEDGER_KINDS, type LedgerKind, type PartyBalance } from "./ledger";
 import { groupReport, type Period } from "./group-reports";
 import { salesRegister } from "./register";
+import { wholesalePayments, type WholesalePay } from "./wholesale-pay";
 import { ensureStock } from "./stock";
 import { invoiceDues, settledOn, unsettledReceipts } from "./settlements";
 import { Prisma } from "@prisma/client";
@@ -26,6 +27,7 @@ export const REPORTS = {
   groups: "Group-wise",
   register: "Sales register",
   daily: "Daily sales & profit",
+  wholesalepay: "Wholesale: cash, bank, credit",
   monthly: "Monthly summary",
   profit: "Sales profit",
   products: "Profit by item (stock cost)",
@@ -130,6 +132,36 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         rows: rows.map((r) => ({ ...r, ...shares(r.retailSales, r.wholesaleSales, r.sales), retailMargin: pct(marginPct(r.retailProfit, r.retailCosted)), wholesaleMargin: pct(marginPct(r.wholesaleProfit, r.wholesaleCosted)), pendingSales: r.pendingSales.isZero() ? null : r.pendingSales, margin: pct(marginPct(r.profit, r.costedSales)), status: r.holiday ? "Leave" : r.status === "CLOSED" ? "Closed" : r.status === "OPEN" ? "Open" : "" })),
         total: { date: "Total", retailSales: t("retailSales"), retailProfit: t("retailProfit"), retailMargin: pct(marginPct(t("retailProfit"), t("retailCosted"))), wholesaleSales: t("wholesaleSales"), wholesaleProfit: t("wholesaleProfit"), wholesaleMargin: pct(marginPct(t("wholesaleProfit"), t("wholesaleCosted"))), ...shares(t("retailSales"), t("wholesaleSales"), t("sales")), sales: t("sales"), profit: t("profit"), margin: pct(marginPct(t("profit"), t("costedSales"))), pendingSales: t("pendingSales"), purchases: t("purchases"), expenses: t("expenses") },
         note: t("pendingSales").isZero() ? undefined : incompleteNote(t("pendingSales")),
+      };
+    }
+    case "wholesalepay": {
+      const { rows, total } = await wholesalePayments(p.from, p.to);
+      const freight = rows.some((r) => !r.freight.isZero()), unknown = rows.some((r) => !r.unknown.isZero());
+      const line = (r: WholesalePay) => ({ ...r, creditShare: r.billed.isZero() ? null : pct(r.credit.div(r.billed).times(100)) });
+      const part = (label: string, v: Decimal) => ({ label: `${label}${total.billed.isZero() ? "" : ` · ${v.div(total.billed).times(100).toFixed(1)}%`}`, value: fmtMoney(v) });
+      return {
+        title: `Wholesale by payment ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
+        columns: [
+          { key: "date", label: "Date", kind: "date" },
+          { key: "sales", label: "Wholesale sales", kind: "money" },
+          ...(freight ? [{ key: "freight", label: "Freight", kind: "money" as const }] : []),
+          { key: "cash", label: "Cash", kind: "money" },
+          { key: "bank", label: "Bank / UPI", kind: "money" },
+          { key: "credit", label: "On credit", kind: "money" },
+          ...(unknown ? [{ key: "unknown", label: "Cash / bank not recorded", kind: "money" as const }] : []),
+          { key: "creditShare", label: "Credit %", kind: "pct" },
+        ],
+        rows: rows.map((r) => ({ date: r.date, ...line(r) })),
+        total: { date: "Total", ...line(total) },
+        summary: rows.length
+          ? [
+              { label: freight ? "Wholesale with freight" : "Wholesale sales", value: fmtMoney(total.billed) },
+              part("Sold in cash", total.cash),
+              part("Sold in bank / UPI", total.bank),
+              part("Sold on credit", total.credit),
+              ...(unknown ? [{ ...part("Cash / bank not recorded", total.unknown), tone: "warn" as const }] : []),
+            ]
+          : undefined,
       };
     }
     case "salesmonthly": {

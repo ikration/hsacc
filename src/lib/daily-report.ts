@@ -5,6 +5,7 @@ import { db } from "./db";
 import { accountBalances, type Tx } from "./ledger";
 import { ensureStock } from "./stock";
 import { salesRegister } from "./register";
+import { wholesalePayments } from "./wholesale-pay";
 import { addDays, toDate, fromDate } from "./dates";
 import { D, ZERO, Decimal, fmtQty } from "./num";
 
@@ -68,9 +69,10 @@ async function salesOf(date: string, channel: Ch, tx: Tx) {
 export async function dailyReport(date: string, tx: Tx = db) {
   await ensureStock();
   const day = toDate(date);
-  const [retail, wholesale, accounts, before, after, vouchers, salePay, dayRec, dayTot] = await Promise.all([
+  const [retail, wholesale, wholesalePay, accounts, before, after, vouchers, salePay, dayRec, dayTot] = await Promise.all([
     salesOf(date, "RETAIL", tx),
     salesOf(date, "WHOLESALE", tx),
+    wholesalePayments(date, date, tx),
     tx.account.findMany({ select: { id: true, name: true, type: true } }),
     accountBalances(addDays(date, -1), tx),
     accountBalances(date, tx),
@@ -127,6 +129,8 @@ export async function dailyReport(date: string, tx: Tx = db) {
     date,
     retail,
     wholesale,
+    /** the day's wholesale by how it was sold: cash, bank / UPI, on credit */
+    wholesalePay: wholesalePay.total,
     receipts,
     receiptTotals: { cash: rsum((r) => r.method === "Cash"), bank: rsum((r) => r.method === "Bank"), customer: rsum((r) => r.customer), other: rsum((r) => !r.customer), total: rsum(() => true) },
     flow,
