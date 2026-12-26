@@ -1292,10 +1292,29 @@ button.inv-row:active { background: var(--soft); }
 .dw-day .dw-pay { padding: 9px 0; border-top: 0; border-bottom: 1px solid var(--line); }
 .dw-pay-h { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
 .dw-pay-row { display: flex; flex-wrap: wrap; gap: 4px 10px; }
-.dw-pay-row > span { flex: 1 1 86px; display: grid; min-width: 0; }
-.dw-pay-row b { font-size: 14.5px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dw-pay-row > button { flex: 1 1 86px; display: grid; min-width: 0; border: 0; background: none; padding: 4px 0; font: inherit; color: inherit; text-align: left; }
+.dw-pay-row > button:active { opacity: .6; }
+.dw-pay-row b { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1.5px; font-size: 14.5px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dw-pay small { font-size: 12.5px; color: var(--muted); }
 .dw-pay-n { display: block; margin-top: 4px; }
+/* Wholesale parties: who bought in cash, bank or credit */
+.wp-total { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+.wp-total b { font-size: 20px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.wp-total b.t-out { color: var(--out); }
+.wp-list, .wp-bills { list-style: none; margin: 0; padding: 0; }
+.wp-list > li { border-bottom: 1px solid var(--line); }
+.wp-party, .wp-bills button, .wp-bills div { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.wp-party { padding: 11px 12px 11px 16px; min-height: 58px; }
+.wp-party:active, .wp-bills button:active { background: var(--soft); }
+.wp-party > span, .wp-bills span { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.wp-party b, .wp-bills b { font-weight: 600; overflow-wrap: anywhere; }
+.wp-list small { font-size: 12.5px; color: var(--muted); }
+.wp-amt { flex: none; font-variant-numeric: tabular-nums; }
+.wp-arrow { flex: none; display: grid; color: var(--muted); transition: transform .15s; }
+.wp-arrow.on { transform: rotate(90deg); }
+.wp-bills { background: var(--soft); padding: 2px 0; }
+.wp-bills button, .wp-bills div { padding: 9px 40px 9px 28px; font-size: 14.5px; }
+.wp-link { color: var(--navy); text-decoration: underline; text-underline-offset: 3px; }
 .dw-day-note { margin: 8px 0 0; font-size: 13px; }
 .dw-day .dw-day-cap { margin: 12px 0 0; }
 
