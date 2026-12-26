@@ -3,6 +3,7 @@ import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, typ
 import { parsePayShow, payRecordFrom, PAY_SHOW, RATING_TONE, type PayRating } from "@/lib/pay-record";
 import { COST_FILTERS, parseCostFilter } from "@/lib/sale-profit";
 import { LEDGER_KINDS, type LedgerKind } from "@/lib/ledger";
+import { PAY_WAYS, parsePayWay } from "@/lib/wholesale-pay";
 import { partyOpts } from "@/lib/options";
 import { PageHead, LinkButton, Table, Empty, Tag } from "@/components/ui";
 import { Filters } from "@/components/filters";
@@ -67,6 +68,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const itemQ = profitTab ? sp.itemq?.trim().slice(0, 60) || undefined : undefined;
   const cost = profitTab ? parseCostFilter(sp.cost) : undefined;
   const pays = tab === "payrecord" ? parsePayShow(sp.pays) : undefined;
+  const pay = tab === "wholesalepay" ? parsePayWay(sp.pay) : undefined;
   const usesSearch = PARTY_REPORTS.includes(tab);
   const q = usesSearch ? sp.q?.trim() || undefined : undefined;
   const party = tab === "ledger" || profitTab ? Number(sp.party) || undefined : undefined;
@@ -80,13 +82,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   let rep: Awaited<ReturnType<typeof buildReport>>;
   let error = "";
   try {
-    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind, by, itemQ, cost, pays });
+    rep = tab === "ledger" && !party ? { title: "Party ledger", columns: [], rows: [] } : await buildReport(tab, { from, to, group, item, period, channel: usesChannel ? channel : undefined, q, party, kind, by, itemQ, cost, pays, pay });
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not build the report";
     rep = { title: "", columns: [], rows: [] };
   }
   const qs = (extra: Record<string, string | number | undefined>) =>
-    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, by: by === "sale" ? undefined : by, itemq: itemQ, cost, pays, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    "/reports?" + new URLSearchParams(Object.entries({ tab, from, to, group, item, channel: usesChannel ? channel : undefined, period: period === "total" ? undefined : period, q, party, kind, by: by === "sale" ? undefined : by, itemq: itemQ, cost, pays, pay, ...extra }).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
   const today = todayStr();
   const exportQs = qs({}).replace("/reports?", "");
   const right = (c: Col) => c.kind === "money" || c.kind === "qty" || c.kind === "pct";
@@ -111,6 +113,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         extra={
           <>
             <input type="hidden" name="tab" value={tab} />
+            {pay && <input type="hidden" name="pay" value={pay} />}
             {usesGroup && (
               <label className="flex flex-col text-[13px] text-mute">Group
                 <SearchSelectField name="group" defaultValue={group ? Number(group) : null} options={groups.map((g) => ({ id: g.id, name: g.name }))} emptyLabel="All groups" placeholder="All groups" className="mt-1 w-44" ariaLabel="Group" />
@@ -209,12 +212,19 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           ))}
         </nav>
       )}
+      {tab === "wholesalepay" && (
+        <nav className="no-print mb-3 inline-flex rounded-[10px] bg-[#eef0f3] p-1 text-[13px]" aria-label="View">
+          {[[undefined, "Day by day"] as const, ...(Object.keys(PAY_WAYS) as (keyof typeof PAY_WAYS)[]).map((k) => [k, `${PAY_WAYS[k]} parties`] as const)].map(([k, l]) => (
+            <Link key={l} href={qs({ pay: k })} className={`rounded-lg px-3 py-1.5 font-medium ${pay === k ? "bg-white text-ink shadow-[0_1px_2px_rgba(16,24,40,.12)]" : "text-mute hover:text-ink"}`}>{l}</Link>
+          ))}
+        </nav>
+      )}
       {rep.summary && (
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {rep.summary.map((x) => (
             <div key={x.label} className={`rounded-xl border p-3 ${x.tone === "warn" ? "border-amber-200 bg-amber-50" : "border-line bg-white"}`}>
               <div className="text-[12px] text-mute">{x.label}</div>
-              <div className={`num text-[15px] font-semibold ${x.tone === "good" ? "text-good" : x.tone === "bad" ? "text-bad" : x.tone === "warn" ? "text-amber-800" : ""}`}>{x.value}</div>
+              <div className={`num text-[15px] font-semibold ${x.tone === "good" ? "text-good" : x.tone === "bad" ? "text-bad" : x.tone === "warn" ? "text-amber-800" : ""}`}>{x.pay ? <Link className="underline underline-offset-4" href={qs({ pay: x.pay })}>{x.value}</Link> : x.value}</div>
             </div>
           ))}
         </div>
@@ -227,7 +237,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{tab === "payrecord" && c.key === "name" ? <Link className="font-medium text-navy" href={`/parties/${r._pid}`}>{cell(c, r[c.key])}</Link> : tab === "payrecord" && c.key === "rating" ? <Tag tone={RATING_TONE[r._rating as PayRating]}>{cell(c, r[c.key])}</Tag> : (profitTab || tab === "invoices") && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups" || tab === "wholesalepay") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}${tab === "wholesalepay" ? "&channel=WHOLESALE" : ""}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{tab === "payrecord" && c.key === "name" ? <Link className="font-medium text-navy" href={`/parties/${r._pid}`}>{cell(c, r[c.key])}</Link> : tab === "payrecord" && c.key === "rating" ? <Tag tone={RATING_TONE[r._rating as PayRating]}>{cell(c, r[c.key])}</Tag> : (profitTab || tab === "invoices") && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups" || tab === "wholesalepay") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}${tab === "wholesalepay" ? "&channel=WHOLESALE" : ""}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : tab === "wholesalepay" && c.key === "name" && Number(r._pid) > 0 ? <Link className="font-medium text-navy" href={`/parties/${r._pid}`}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
       )}

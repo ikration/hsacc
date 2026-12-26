@@ -6,6 +6,7 @@ import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
 import { invoiceDues, settledFrom, settledOn, withAgainst } from "../settlements";
 import { parsePayShow, payRecordFrom } from "../pay-record";
+import { PAY_WAYS, parsePayWay } from "../wholesale-pay";
 import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col, type Report } from "../reports";
 import { COST_FILTERS, parseCostFilter } from "../sale-profit";
 import { partyBalances, partyTotalsOf, accountBalances, stockPosition, partyStatement, accountBook, balanceDrCr, netWords, LEDGER_KINDS, type LedgerKind } from "../ledger";
@@ -623,6 +624,7 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const item = Number(sp.item) || undefined;
   const usesChannel = key === "groups" || key === "register" || key === "profit";
   const profitTab = key === "profit";
+  const pay = key === "wholesalepay" ? parsePayWay(sp.pay) : undefined;
   const by = parseProfitView(sp.by);
   const cost = parseCostFilter(sp.cost);
   const itemQ = sp.itemq?.trim().slice(0, 60) || undefined;
@@ -630,14 +632,14 @@ export async function reportPdf(sp: SP): Promise<PdfResult> {
   const period = sp.period === "day" || sp.period === "month" || sp.period === "year" ? sp.period : "total";
   const [profile, rep, gName, iName] = await Promise.all([
     getShopProfile(),
-    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined, ...(profitTab ? { by, cost, itemQ } : {}), pays: parsePayShow(sp.pays) }),
+    buildReport(key, { from, to, group, item, period, channel, q: sp.q || undefined, party: Number(sp.party) || undefined, kind: sp.kind && sp.kind in LEDGER_KINDS ? (sp.kind as LedgerKind) : undefined, ...(profitTab ? { by, cost, itemQ } : {}), pays: parsePayShow(sp.pays), pay }),
     groupName(group),
     item ? db.product.findUnique({ where: { id: item }, select: { name: true } }).then((p) => p?.name ?? "") : "",
   ]);
   const name = REPORTS[key as keyof typeof REPORTS];
   const balancesAt = key === "outstanding" || key === "receivable" || key === "payable";
   const asAt = key === "stock" || balancesAt;
-  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : key === "wholesalepay" ? "Wholesale by Payment Report" : key === "payrecord" ? "Credit Payment Record" : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
+  const title = profitTab ? `Sales Profit Report (${PROFIT_VIEWS[by]})` : pay ? `Wholesale Parties: ${PAY_WAYS[pay]}` : key === "wholesalepay" ? "Wholesale by Payment Report" : key === "payrecord" ? "Credit Payment Record" : key === "groups" ? `${item ? "Item" : "Group-wise"} Stock & Sales Report` : key === "daily" ? "Daily Sales & Profit Report" : key === "monthly" ? "Monthly Summary Report" : key === "outstanding" ? "Party Outstanding Report" : key === "receivable" ? "Receivable Report" : key === "payable" ? "Payable Report" : key === "ledger" ? "Party Ledger" : key === "stock" ? "Stock & Valuation Report" : `${name} Report`;
   const pdf = await start(profile, { title, subtitle: rep.title, landscape: rep.columns.length > 8, date: asAt ? to : undefined });
   const usesGroup = key === "groups" || key === "products" || key === "stock" || key === "register";
   pdf.details([

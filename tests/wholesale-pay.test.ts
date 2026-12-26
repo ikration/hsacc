@@ -13,7 +13,9 @@ import { dailySummary } from "@/lib/ledger";
 import { dailyReport } from "@/lib/daily-report";
 import { dailyReportPdf } from "@/lib/daily-report-pdf";
 import { buildReport } from "@/lib/reports";
-import { wholesalePayments, type WholesalePay } from "@/lib/wholesale-pay";
+import { PAY_WAYS, wholesaleByParty, wholesalePayments, type WholesalePay } from "@/lib/wholesale-pay";
+import { reportPdf } from "@/lib/pdf/documents";
+import * as Parties from "@/app/api/mobile/wholesale-parties/route";
 import * as SalesByDate from "@/app/api/mobile/sales-by-date/route";
 import { addDays, todayStr } from "@/lib/dates";
 import { resetDb } from "./reset";
@@ -117,5 +119,29 @@ describe("wholesale by payment", () => {
     const body = await res.json();
     expect(body.total.wholesalePay).toEqual({ cash: 700, bank: 200, credit: 1100, unknown: 0, freight: 0 });
     expect(body.rows[1].wholesalePay).toMatchObject({ cash: 700, bank: 200, credit: 500 });
+  });
+
+  it("lists who bought in cash, bank and credit, adding up to the figures", async () => {
+    const all = await wholesaleByParty("2025-01-01", D2);
+    const { total } = await wholesalePayments("2025-01-01", D2);
+    for (const k of ["billed", "cash", "bank", "credit", "unknown"] as const) expect(all.reduce((a, p) => a + p[k].toNumber(), 0)).toBe(total[k].toNumber());
+    // day totals and the unsplit part of an old closing have no party; the closing's credit does
+    expect(all.find((p) => p.id === null)).toMatchObject({ name: "No party recorded" });
+    expect(all.find((p) => p.id === cust)!.credit.toNumber()).toBe(1350);
+
+    const other = (await db.party.create({ data: { name: "Khozema Kirana", type: "CUSTOMER" } })).id;
+    await sale(D2, "WHOLESALE", 250, [{ accountId: cash, amount: 250 }], { partyId: other });
+    const res = await Parties.GET(new Request(`https://hsacc.test/api/mobile/wholesale-parties?from=${D1}&to=${D2}`), { params: Promise.resolve({}) } as never);
+    const { parties } = await res.json();
+    expect(parties).toHaveLength(2);
+    expect(parties[0]).toMatchObject({ id: cust, name: "Royal Traders", cash: 700, bank: 200, credit: 1100 });
+    expect(parties[0].bills.map((b: { billed: number; credit: number }) => [b.billed, b.credit])).toEqual([[600, 600], [400, 0], [1000, 500]]);
+    expect(parties[1]).toMatchObject({ id: other, cash: 250, bank: 0, credit: 0 });
+
+    const credit = await buildReport("wholesalepay", { from: D1, to: D2, pay: "credit" });
+    expect(credit.rows.map((r) => [r.name, r.bills, String(r.amount)])).toEqual([["Royal Traders", 2, "1100"]]);
+    const inCash = await buildReport("wholesalepay", { from: D1, to: D2, pay: "cash" });
+    expect(inCash.rows.map((r) => [r.name, String(r.amount)])).toEqual([["Royal Traders", "700"], ["Khozema Kirana", "250"]]);
+    for (const pay of Object.keys(PAY_WAYS)) expect((await reportPdf({ report: "wholesalepay", pay, from: D1, to: D2 })).bytes.length).toBeGreaterThan(1000);
   });
 });
