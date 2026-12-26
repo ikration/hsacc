@@ -402,12 +402,12 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
     tx.party.findUniqueOrThrow({ where: { id: partyId } }),
     tx.voucher.findMany({
       where: { partyId, type: { in: ["RECEIPT", "PAYMENT", "PURCHASE", "SALE"] } },
-      include: { payments: { include: { account: { select: { name: true } } } }, account: { select: { name: true } } },
+      include: { payments: { include: { account: { select: { name: true } } } }, account: { select: { name: true } }, settles: { include: { sale: { select: { number: true } } }, orderBy: { saleId: "asc" } } },
       orderBy: [{ date: "asc" }, { id: "asc" }],
     }),
     tx.dayCredit.findMany({ where: { partyId }, include: { dayClosing: true } }),
   ]);
-  // against: the invoice / bill number a receipt or payment made with it belongs to
+  // against: the invoice / bill number(s) a receipt or payment belongs to
   type Row = { date: string; ref: string; href: string | null; kind: LedgerKind; text: string; out: Decimal; in: Decimal; cancelled: boolean; seq: number; against: string | null };
   const rows: Row[] = [];
   for (const v of vouchers) {
@@ -459,13 +459,16 @@ export async function partyStatement(partyId: number, tx: Tx = db, f: StatementF
         });
     } else {
       const e = partyEffect(v.type, amount, paid);
+      // invoices a receipt was settled against, with the amounts when they need telling apart
+      const all = v.settles.length === 1 && D(v.settles[0].amount).eq(amount);
+      const inv = v.settles.map((s) => s.sale.number + (all ? "" : ` (${D(s.amount).toFixed(2)})`)).join(", ");
       rows.push({
         ...base,
         kind: v.type as LedgerKind,
-        text: (v.type === "RECEIPT" ? "Money received" : "Money paid") + (accts ? ` · ${accts}` : "") + base.note,
+        text: (v.type === "RECEIPT" ? "Money received" : "Money paid") + (inv ? ` against ${inv}` : "") + (accts ? ` · ${accts}` : "") + base.note,
         out: e.gt(0) ? e : ZERO,
         in: e.lt(0) ? e.neg() : ZERO,
-        against: null,
+        against: v.settles.map((s) => s.sale.number).join(", ") || null,
       });
     }
   }

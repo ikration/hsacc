@@ -9,10 +9,12 @@ import { ExportPdfButton } from "@/components/export-pdf-button";
 import { History } from "@/components/history";
 import { fmtMoney, fmtQty, fmtPct, D, ZERO } from "@/lib/num";
 import { marginPct } from "@/lib/costing";
-import { fmtDateLong, fromDate } from "@/lib/dates";
+import { fmtDate, fmtDateLong, fromDate } from "@/lib/dates";
 import { pdfDate } from "@/lib/pdf/template";
 import { saleTotals } from "@/lib/margin";
 import { dayEndKind } from "@/lib/day-end";
+import { invoiceDues, settledOn } from "@/lib/settlements";
+import { canEdit } from "@/lib/roles";
 
 export default async function SaleDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
   const [v, user] = await Promise.all([
@@ -23,7 +25,10 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
     getUser(),
   ]);
   if (!v || v.type !== "SALE") notFound();
-  const credit = D(v.amount).minus(D(v.paidAmount));
+  // receipts settled against it later, and what is still due
+  const inv = (await invoiceDues(db, { ids: [v.id] }))[0];
+  const later = inv ? (await settledOn(db, [v.id])).get(v.id) ?? [] : [];
+  const credit = inv ? inv.due : D(v.amount).minus(D(v.paidAmount));
   const byValue = v.valueLines.length > 0;
   const lineNarr = v.valueLines.some((l) => l.narration.trim() !== "");
   // cost and profit only from the cost typed at the sale; lines without it are Cost pending
@@ -45,6 +50,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
             {v.status === "ACTIVE" && !v.isReturn && <LinkButton href={dayEnd === "WHOLESALE" ? "/sales/wholesale-day-end" : dayEnd === "RETAIL" ? "/sales/day-end" : `/sales/new?type=${wholesale ? "wholesale" : "retail"}`} kind="brand">+ Another</LinkButton>}
             <ExportPdfButton href={`/api/pdf?doc=voucher&id=${v.id}`} label="Export invoice PDF" />
             <a href={`/api/pdf?doc=voucher&id=${v.id}&inline=1`} target="_blank" rel="noopener" className="no-print inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-ink hover:bg-tint">Print invoice</a>
+            {inv && v.partyId && credit.gt(0) && canEdit(user?.role) && <LinkButton href={`/money/new?type=RECEIPT&party=${v.partyId}&invoice=${v.id}`}>Receive payment</LinkButton>}
             {v.status === "ACTIVE" && !v.isReturn && <LinkButton href={`/sales/${v.id}/edit`}>Edit</LinkButton>}
             {v.status === "ACTIVE" && user?.role === "OWNER" && <CancelForm id={v.id} />}
           </>
@@ -58,9 +64,18 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
         <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : dayEnd === "WHOLESALE" ? "All wholesale parties (day total)" : "Walk-in"}</div></Card>
         <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
-        <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : "–"}</div></Card>
-        <Card><div className="text-[13px] text-mute">{dayEnd === "WHOLESALE" ? "Not received with it" : "Credit"}</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
+        <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : inv?.settled.gt(0) ? "" : "–"}{inv?.settled.gt(0) && <div>{v.payments.length ? "+ " : ""}{fmtMoney(inv.settled)} later</div>}</div></Card>
+        <Card><div className="text-[13px] text-mute">{dayEnd === "WHOLESALE" ? "Not received with it" : v.isReturn ? "Credit" : "Due now"}</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
       </div>
+      {later.length > 0 && (
+        <div className="no-print mb-4">
+          <h2 className="mb-2 font-semibold">Payments against this invoice</h2>
+          <Table head={<tr><th className={th}>Receipt</th><th className={th}>Date</th><th className={th}>Received in</th><th className={thR}>Amount</th></tr>}>
+            {v.payments.map((p) => <tr key={`s${p.id}`}><td>With the sale</td><td className="num">{fmtDate(fromDate(v.date))}</td><td>{p.account.name}</td><td className="num text-right">{fmtMoney(p.amount)}</td></tr>)}
+            {later.map((x) => <tr key={x.receiptId}><td><Link className="font-medium text-navy" href={`/money/${x.receiptId}`}>{x.number}</Link></td><td className="num">{fmtDate(x.date)}</td><td>{x.account}</td><td className="num text-right">{fmtMoney(x.amount)}</td></tr>)}
+          </Table>
+        </div>
+      )}
       {(t.costedLines > 0 || t.pendingLines > 0) && (
         <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
           <Card><div className="text-[13px] text-mute">Cost entered</div><div className="num font-semibold">{t.costedLines ? fmtMoney(t.totalCost) : "–"}</div></Card>
@@ -118,7 +133,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       </Table>
       )}
       {!byValue && !gross.eq(D(v.amount).minus(freight).plus(D(v.discount))) && <p className="no-print mt-1 text-xs text-mute">Line amounts are before the discount; profit is after it.</p>}
-      <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : "nil"}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
+      <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : later.length ? "" : "nil"}{later.map((x, i) => `${i || v.payments.length ? ", " : ""}${x.number} ${x.account} ${fmtMoney(x.amount)}`).join("")}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
       {!byValue && v.note && <p className="mt-3 text-sm text-mute">{v.note}</p>}
       <PrintFooterNote />
       <div className="no-print"><History entity="voucher" entityId={v.id} /></div>

@@ -5,13 +5,16 @@ import { ROLE_LABEL } from "@/lib/parties";
 import { db } from "@/lib/db";
 import { getUser } from "@/lib/auth";
 import { PageHead, LinkButton, Table, th, thR, Notice, Tag, inputCls, btnPrimary, Stat, Stats, MList, MRow } from "@/components/ui";
-import { fmtMoney } from "@/lib/num";
+import { fmtMoney, sum } from "@/lib/num";
 import { fmtDate, isDateStr, todayStr } from "@/lib/dates";
 import { PERIODS, PERIOD_LABELS, periodRange, periodText, presetOf, type PeriodPreset } from "@/lib/period";
 import { PrintButton } from "@/components/print-button";
 import { ExportPdfButton } from "@/components/export-pdf-button";
 import { ReceivePay } from "@/components/party-bits";
 import { UndoMergeButton } from "@/components/party-merge-forms";
+import { MatchButton } from "@/components/invoice-picker";
+import { openInvoices, unsettledReceipts } from "@/lib/settlements";
+import { canEdit } from "@/lib/roles";
 
 const KIND_TONE: Record<LedgerKind, "sale" | "purchase" | "good" | "bad"> = { SALE: "sale", PURCHASE: "purchase", RECEIPT: "good", PAYMENT: "bad" };
 
@@ -30,6 +33,9 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
   const b = bal[0];
   const p = s.party;
   const owner = user?.role === "OWNER";
+  const [invoices, unsettled] = await Promise.all([openInvoices(db, id), unsettledReceipts(db, id)]);
+  const invDue = sum(invoices.map((i) => i.due)), onAccount = sum(unsettled.map((r) => r.left));
+  const editor = canEdit(user?.role);
   const [mergedInto, merges] = await Promise.all([
     p.mergedIntoId ? db.party.findUnique({ where: { id: p.mergedIntoId }, select: { id: true, name: true } }) : null,
     owner ? db.partyMerge.findMany({ where: { OR: [{ intoPartyId: id }, { fromPartyId: id }], undoneAt: null }, orderBy: { at: "desc" } }) : [],
@@ -85,6 +91,37 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
           {p.notes && <div className="mt-2 whitespace-pre-line text-mute">{p.notes}</div>}
         </div>
       </div>
+
+      {(invoices.length > 0 || onAccount.gt(0)) && (
+        <section className="no-print mb-6">
+          <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+            <h2 className="text-[17px] font-semibold">Unpaid invoices</h2>
+            <div className="text-[13px] text-mute">
+              Due on invoices <b className="num text-ink">{fmtMoney(invDue)}</b>
+              {onAccount.gt(0) && <> · Received on account, no invoice <b className="num text-ink">{fmtMoney(onAccount)}</b></>}
+            </div>
+          </div>
+          {invoices.length > 0 ? (
+            <div className="max-h-96 overflow-y-auto">
+            <Table head={<tr><th className={th}>Invoice</th><th className={th}>Date</th><th className={thR}>Total</th><th className={thR}>Received</th><th className={thR}>Due</th>{editor && <th className={th}><span className="sr-only">Receive</span></th>}</tr>}>
+              {invoices.map((i) => (
+                <tr key={i.id}>
+                  <td><Link className="font-medium text-navy" href={`/sales/${i.id}`}>{i.number}</Link></td>
+                  <td className="num whitespace-nowrap">{fmtDate(i.date)}</td>
+                  <td className="num text-right">{fmtMoney(i.amount)}</td>
+                  <td className="num text-right">{i.atSale.plus(i.settled).isZero() ? "" : fmtMoney(i.atSale.plus(i.settled))}</td>
+                  <td className="num text-right font-semibold">{fmtMoney(i.due)}</td>
+                  {editor && <td className="text-right"><Link className="text-navy" href={`/money/new?type=RECEIPT&party=${id}&invoice=${i.id}`}>Receive</Link></td>}
+                </tr>
+              ))}
+            </Table>
+            </div>
+          ) : (
+            <p className="text-sm text-mute">Every invoice is paid.</p>
+          )}
+          {editor && invoices.length > 0 && onAccount.gt(0) && <div className="mt-3"><MatchButton partyId={id} label="Match money on account, oldest invoice first" /></div>}
+        </section>
+      )}
 
       <div id="statement" className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <h2 className="text-[17px] font-semibold">Statement</h2>

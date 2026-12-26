@@ -5,6 +5,7 @@ import { groupReport, type Period } from "./group-reports";
 import { salesRegister } from "./register";
 import { wholesalePayments, type WholesalePay } from "./wholesale-pay";
 import { ensureStock } from "./stock";
+import { invoiceDues, settledOn, unsettledReceipts } from "./settlements";
 import { Prisma } from "@prisma/client";
 import { D, Decimal, ZERO, fmtMoney } from "./num";
 import { marginPct, markupPct } from "./costing";
@@ -40,10 +41,11 @@ export const REPORTS = {
   partypurchases: "Party-wise purchases",
   partyreceipts: "Receipts by party",
   partypayments: "Payments by party",
+  invoices: "Invoice-wise receipts",
   customers: "Party-wise wholesale profit",
 } as const;
 /** Reports about parties: they take a search box (name or mobile). */
-export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "customers"];
+export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "invoices", "customers"];
 export type ReportKey = keyof typeof REPORTS;
 
 export type ProfitView = "sale" | "item" | "party";
@@ -363,6 +365,47 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         ],
         rows,
         total: { name: "Total", cash: sumOf(rows, (r) => r.cash), bank: sumOf(rows, (r) => r.bank), amount: sumOf(rows, (r) => r.amount) },
+      };
+    }
+    // Each invoice of a party with the receipts settled against it and what is still due
+    case "invoices": {
+      const match = partyMatch(p.q);
+      const phones = p.q ? new Map((await db.party.findMany({ select: { id: true, phone: true } })).map((x) => [x.id, x.phone])) : null;
+      const list = (await invoiceDues(db, { from: p.from, to: p.to })).filter((r) => r.partyId !== null && match(r.party, phones?.get(r.partyId)));
+      const by = await settledOn(db, list.map((r) => r.id));
+      const show = !!p.q;
+      const parties = new Set(list.map((r) => r.partyId));
+      const onAccount = sumOf((await unsettledReceipts(db)).filter((r) => !show || parties.has(r.partyId)), (r) => r.left);
+      const rows = list.map((r) => {
+        const got = by.get(r.id) ?? [];
+        return {
+          _vid: r.id, date: r.date, number: r.number, party: r.party ?? "", amount: r.amount, atSale: r.atSale, later: r.settled,
+          receipts: got.map((g) => `${g.number} · ${fmtDate(g.date)} · ${fmtMoney(g.amount)} ${g.account}`).join("; "),
+          returned: r.returned.isZero() ? null : r.returned, due: r.due, status: r.due.isZero() ? "Paid" : r.atSale.plus(r.settled).gt(0) ? "Part paid" : "Unpaid",
+        };
+      });
+      const t = (k: "amount" | "atSale" | "later" | "returned" | "due") => sumOf(rows, (r) => r[k]);
+      return {
+        title: `Invoice-wise receipts, invoices of ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
+        columns: [
+          { key: "date", label: "Date", kind: "date" },
+          { key: "number", label: "Invoice" },
+          { key: "party", label: "Party" },
+          { key: "amount", label: "Invoice total", kind: "money" },
+          { key: "atSale", label: "Received at sale", kind: "money" },
+          { key: "later", label: "Received later", kind: "money" },
+          { key: "returned", label: "Returned", kind: "money" },
+          { key: "due", label: "Still due", kind: "money" },
+          { key: "status", label: "Status" },
+          { key: "receipts", label: "Receipts" },
+        ],
+        rows,
+        total: { number: "Total", amount: t("amount"), atSale: t("atSale"), later: t("later"), returned: t("returned"), due: t("due") },
+        summary: [
+          { label: "Invoices", value: String(rows.length) },
+          { label: "Still due on them", value: fmtMoney(t("due")), tone: t("due").gt(0) ? "bad" : "good" },
+          { label: "Receipts on account, all dates (not against an invoice)", value: fmtMoney(onAccount), tone: onAccount.gt(0) ? "warn" : undefined },
+        ],
       };
     }
     case "register": {

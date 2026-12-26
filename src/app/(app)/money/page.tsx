@@ -5,6 +5,7 @@ import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
 import { fmtDate, toDate, todayStr, monthStart, isDateStr } from "@/lib/dates";
 import { partyOpts } from "@/lib/options";
+import { againstText, settledFrom, withAgainst } from "@/lib/settlements";
 import { ExportPdfButton } from "@/components/export-pdf-button";
 
 export default async function MoneyList({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -29,6 +30,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
     partyOpts(sp.dir === "in" ? "CUSTOMER" : sp.dir === "out" ? "SUPPLIER" : "ANY"),
   ]);
   const act = rows.filter((r) => r.status === "ACTIVE");
+  const against = await settledFrom(db, rows.map((r) => r.id));
   const tin = act.filter((r) => r.type === "RECEIPT").reduce((a, r) => a.plus(D(r.amount)), D(0));
   const tout = act.filter((r) => r.type === "PAYMENT").reduce((a, r) => a.plus(D(r.amount)), D(0));
   return (
@@ -54,19 +56,20 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
                   href={`/money/${r.id}`}
                   off={r.status === "CANCELLED"}
                   title={r.party?.name}
-                  sub={[fmtDate(r.date), r.number, r.account?.name, r.note].filter(Boolean).join(" · ")}
+                  sub={[fmtDate(r.date), r.number, r.account?.name, withAgainst(against.get(r.id), r.note)].filter(Boolean).join(" · ")}
                   amount={`${r.type === "RECEIPT" ? "+" : "−"} ${fmtMoney(r.amount)}`}
                   tone={r.type === "RECEIPT" ? "good" : "bad"}
                 />
               ))}
             </MList>
           }
-          head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
+          head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Party</th><th className={th}>Against invoice</th><th className={th}>Note</th><th className={th}>Account</th><th className={thR}>In</th><th className={thR}>Out</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
           {rows.map((r) => (
             <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
               <td className="num">{fmtDate(r.date)}</td>
               <td><Link className="font-medium text-navy" href={`/money/${r.id}`}>{r.number}</Link></td>
               <td>{r.party?.name}</td>
+              <td className="max-w-[200px] truncate" title={againstText(against.get(r.id))}>{(against.get(r.id) ?? []).map((a, i) => <span key={a.saleId}>{i ? ", " : ""}<Link className="text-navy" href={`/sales/${a.saleId}`}>{a.number}</Link></span>)}</td>
               <td className="max-w-[220px] truncate">{r.note}{/advance/i.test(r.note ?? "") && <> <Tag tone="brand">Advance</Tag></>}</td>
               <td>{r.account?.name}</td>
               <td className="num text-right text-good">{r.type === "RECEIPT" ? fmtMoney(r.amount) : ""}</td>

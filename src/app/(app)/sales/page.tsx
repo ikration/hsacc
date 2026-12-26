@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
+import { invoiceDues } from "@/lib/settlements";
 import { db } from "@/lib/db";
 import { salesSummary } from "@/lib/ledger";
 import { PageHead, LinkButton, Table, th, thR, Tag, Empty, Stat, inputCls, statsRow, MList, MRow } from "@/components/ui";
@@ -54,6 +55,9 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
     showDays ? db.dayClosing.findMany({ where: { date: { gte: toDate(from), lte: toDate(to) }, saleLines: { some: channel ? { channel } : {} } }, select: { date: true, status: true }, orderBy: { date: "desc" }, take: 200 }) : [],
   ]);
   const pages = Math.max(1, Math.ceil(count / PAGE));
+  // what is still due now, after receipts settled against the invoice later
+  const dues = new Map((await invoiceDues(db, { ids: rows.map((r) => r.id) })).map((x) => [x.id, x]));
+  const dueOf = (r: { id: number; amount: Prisma.Decimal; paidAmount: Prisma.Decimal }) => dues.get(r.id)?.due ?? D(r.amount).minus(D(r.paidAmount));
   const costs = await saleCostStatus(rows.map((r) => r.id));
   const profitCell = (id: number) => {
     const c = costs.get(id);
@@ -123,7 +127,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
               mobile={
                 <MList>
                   {rows.map((r) => {
-                    const due = D(r.amount).minus(D(r.paidAmount));
+                    const due = dueOf(r);
                     return (
                       <MRow
                         key={r.id}
@@ -133,7 +137,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                         sub={`${fmtDate(r.date)} · ${r.number}${r.isReturn ? " · Return" : ""} · ${[...r.valueLines.map((l) => l.group.name), ...r.lines.map((l) => l.product.name)].join(", ")}`}
                         amount={fmtMoney(r.amount)}
                         tone="sale"
-                        tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : undefined}
+                        tag={r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">{r.party ? "Due" : "Credit"} {fmtMoney(due)}</Tag> : undefined}
                       />
                     );
                   })}
@@ -141,7 +145,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
               }
               head={<tr><th className={th}>Date</th><th className={th}>No.</th><th className={th}>Type</th><th className={th}>Customer</th><th className={th}>Items</th><th className={thR}>Total</th><th className={`${thR} no-print`}>Profit</th><th className={th}>Payment</th><th className={`${th} no-print`}><span className="sr-only">PDF</span></th></tr>}>
               {rows.map((r) => {
-                const due = D(r.amount).minus(D(r.paidAmount));
+                const due = dueOf(r);
                 return (
                   <tr key={r.id} className={r.status === "CANCELLED" ? "text-mute line-through" : ""}>
                     <td className="num whitespace-nowrap">{fmtDate(r.date)}</td>
@@ -151,7 +155,7 @@ export default async function SalesHistory({ searchParams }: { searchParams: Pro
                     <td className="max-w-[260px] truncate">{[...r.valueLines.map((l) => `${l.group.name}${l.narration ? `: ${l.narration}` : ""}`), ...r.lines.map((l) => `${l.product.name} ${D(l.qty).toString()}`)].join(", ")}</td>
                     <td className="num text-right">{fmtMoney(r.amount)}</td>
                     <td className="num no-print text-right">{r.status === "ACTIVE" ? profitCell(r.id) : ""}</td>
-                    <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">Credit {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
+                    <td>{r.status === "CANCELLED" ? <Tag tone="mute">Cancelled</Tag> : due.gt(0) ? <Tag tone="brand">{r.party ? "Due" : "Credit"} {fmtMoney(due)}</Tag> : <Tag>Paid</Tag>}</td>
                     <td className="no-print"><ExportPdfButton compact href={`/api/pdf?doc=voucher&id=${r.id}`} label={`Export ${r.number} as PDF`} /></td>
                   </tr>
                 );

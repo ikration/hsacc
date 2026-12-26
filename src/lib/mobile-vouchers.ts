@@ -8,7 +8,8 @@ import { db } from "./db";
 import { D, money } from "./num";
 import { fromDate, toDate, todayStr } from "./dates";
 import { ensureStock, positionsAt } from "./stock";
-import { saveSale, savePurchase, saveMoney, saveValueSale, saveReturn, setSaleChannel } from "./actions";
+import { invoiceDues, openInvoices, settledFrom, settledOn } from "./settlements";
+import { settleReceipt, saveSale, savePurchase, saveMoney, saveValueSale, saveReturn, setSaleChannel } from "./actions";
 import { returnableOf } from "./returns";
 import { audit } from "./audit";
 import { formatPhone } from "./phone";
@@ -39,10 +40,12 @@ export async function listVouchers(type: VoucherType, url: string) {
           }
         : {}),
     },
-    select: { id: true, number: true, date: true, createdAt: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, isReturn: true, returnOf: { select: { number: true } }, party: { select: { name: true } }, account: { select: { name: true } } },
+    select: { id: true, number: true, date: true, createdAt: true, amount: true, paidAmount: true, status: true, channel: true, billNo: true, note: true, isReturn: true, partyId: true, returnOf: { select: { number: true } }, party: { select: { name: true } }, account: { select: { name: true } } },
     orderBy: { id: "desc" },
     take: PAGE,
   });
+  const against = type === "RECEIPT" ? await settledFrom(db, rows.map((v) => v.id)) : null;
+  const dues = type === "SALE" ? new Map((await invoiceDues(db, { ids: rows.map((v) => v.id) })).map((x) => [x.id, x])) : null;
   return {
     // first page only: today's figures for the app's compact summary (read-only; nothing is changed)
     ...(!before && !q ? { today: await todayFigures(type) } : {}),
@@ -55,7 +58,7 @@ export async function listVouchers(type: VoucherType, url: string) {
       party: v.party?.name ?? null,
       amount: num(v.amount),
       paid: type === "SALE" || type === "PURCHASE" ? num(v.paidAmount) : num(v.amount),
-      status: type === "SALE" || type === "PURCHASE" ? payStatus(v.status, D(v.amount), D(v.paidAmount)) : v.status === "ACTIVE" ? "Saved" : "Cancelled",
+      status: type === "SALE" || type === "PURCHASE" ? saleStatus(v, dues?.get(v.id)) : v.status === "ACTIVE" ? "Saved" : "Cancelled",
       channel: v.channel,
       billNo: v.billNo,
       note: v.note,
@@ -63,6 +66,8 @@ export async function listVouchers(type: VoucherType, url: string) {
       // sales / purchase returns: amount and paid are negative; returnOf is the entry they came from
       isReturn: v.isReturn,
       returnOf: v.returnOf?.number ?? null,
+      // receipts: the invoices they were settled against
+      ...(against ? { partyId: v.partyId, against: againstRows(against.get(v.id)) } : {}),
     })),
     more: rows.length === PAGE,
   };
@@ -75,7 +80,8 @@ export async function listVouchers(type: VoucherType, url: string) {
  */
 async function todayFigures(type: VoucherType) {
   const today = toDate(todayStr());
-  const rows = await db.voucher.findMany({ where: { type, date: today, status: "ACTIVE" }, select: { amount: true, paidAmount: true, isReturn: true } });
+  const rows = await db.voucher.findMany({ where: { type, date: today, status: "ACTIVE" }, select: { id: true, amount: true, paidAmount: true, isReturn: true } });
+  const settled = type === "SALE" ? new Map((await invoiceDues(db, { from: todayStr(), to: todayStr() })).map((x) => [x.id, x.settled])) : null;
   const bill = type === "SALE" || type === "PURCHASE";
   let total = D(0);
   let pending = D(0);
@@ -84,9 +90,19 @@ async function todayFigures(type: VoucherType) {
     total = total.plus(D(r.amount));
     if (r.isReturn) continue;
     count++;
-    if (bill && D(r.amount).gt(D(r.paidAmount))) pending = pending.plus(D(r.amount).minus(D(r.paidAmount)));
+    const left = D(r.amount).minus(D(r.paidAmount)).minus(settled?.get(r.id) ?? 0);
+    if (bill && left.gt(0)) pending = pending.plus(left);
   }
   return { date: todayStr(), total: num(total), count, pending: num(pending) };
+}
+
+const againstRows = (a: Awaited<ReturnType<typeof settledFrom>> extends Map<number, infer V> ? V | undefined : never) => (a ?? []).map((x) => ({ saleId: x.saleId, number: x.number, date: x.date, amount: num(x.amount) }));
+
+/** Paid / Part paid / Unpaid, counting receipts settled against the invoice later. */
+function saleStatus(v: { status: string; amount: Parameters<typeof D>[0]; paidAmount: Parameters<typeof D>[0] }, inv?: { due: ReturnType<typeof D>; settled: ReturnType<typeof D> }) {
+  const amount = D(v.amount), paid = D(v.paidAmount);
+  if (!inv || inv.settled.isZero()) return payStatus(v.status, amount, paid);
+  return payStatus(v.status, amount, inv.due.isZero() ? amount : paid.plus(inv.settled));
 }
 
 /** One sale or purchase with its lines, for the invoice view. */
@@ -118,6 +134,9 @@ export async function voucherDetail(type: VoucherType, id: number) {
   }
   const amount = D(v.amount);
   const paid = D(v.paidAmount);
+  // receipts settled against this invoice later
+  const inv = type === "SALE" ? (await invoiceDues(db, { ids: [v.id] }))[0] : undefined;
+  const later = inv ? (await settledOn(db, [v.id])).get(v.id) ?? [] : [];
   // Sales: cost and profit only from what was typed at the sale (cost price or margin). Lines without
   // it are Cost pending: never counted as zero cost, and left out of profit and margin %.
   const lineCost = (l: { enteredCost: Parameters<typeof num>[0] }) => (l.enteredCost != null ? num(l.enteredCost) : null);
@@ -133,14 +152,17 @@ export async function voucherDetail(type: VoucherType, id: number) {
     party: v.party,
     billNo: v.billNo,
     note: v.note,
-    status: payStatus(v.status, amount, paid),
+    status: saleStatus(v, inv),
     discount: num(v.discount),
     // freight / transportation on the bill: part of amount, not of the goods (subtotal)
     freight: num(v.freight),
     subtotal: num(amount.plus(D(v.discount)).minus(D(v.freight))),
     amount: num(amount),
     paid: num(paid),
-    outstanding: num(amount.minus(paid)),
+    // less what was received later against it; due also takes off goods returned on account
+    outstanding: num(amount.minus(paid).minus(inv?.settled ?? 0)),
+    due: inv ? num(inv.due) : null,
+    settled: later.map((x) => ({ id: x.receiptId, number: x.number, date: x.date, amount: num(x.amount), account: x.account })),
     // cost / profit / margin of the lines with a cost entered; null when none has one
     cost: t && t.costedLines ? t.totalCost : null,
     profit: t && t.costedLines ? t.profit : null,
@@ -337,6 +359,8 @@ export async function createPurchase(body: unknown) {
   }));
 }
 
+const settleS = z.array(z.object({ saleId: z.number().int().positive(), amount: amountS })).max(500);
+
 const moneyS = z.object({
   clientKey: clientKeyS,
   type: z.enum(["RECEIPT", "PAYMENT"]),
@@ -346,12 +370,30 @@ const moneyS = z.object({
   accountId: z.number({ message: "Choose cash or bank." }).int().positive(),
   reference: optText(60),
   note: optText(),
+  // receipts: the invoices this money is for
+  settle: settleS.optional(),
 });
 
 export async function createMoney(body: unknown) {
   const d = moneyS.parse(body);
   const note = [d.reference ? `Ref: ${d.reference}` : null, d.note].filter(Boolean).join(" · ") || null;
-  return saveOnce(d.clientKey, () => callAction(saveMoney, { clientKey: d.clientKey, type: d.type, date: d.date, partyId: d.partyId, accountId: d.accountId, amount: d.amount, note }));
+  return saveOnce(d.clientKey, () => callAction(saveMoney, { clientKey: d.clientKey, type: d.type, date: d.date, partyId: d.partyId, accountId: d.accountId, amount: d.amount, note, ...(d.type === "RECEIPT" && d.settle ? { settle: d.settle } : {}) }));
+}
+
+/** A party's unpaid invoices, oldest first, for the Receipt screen (?party=; receipt= when changing a saved one). */
+export async function unpaidInvoices(url: string) {
+  const u = new URL(url).searchParams;
+  const partyId = parseInt(u.get("party") ?? "", 10) || 0;
+  if (!partyId) throw new ApiError(400, "Choose the party.");
+  const rows = await openInvoices(db, partyId, parseInt(u.get("receipt") ?? "", 10) || undefined);
+  return { rows: rows.map((r) => ({ id: r.id, number: r.number, date: r.date, channel: r.channel, amount: num(r.amount), due: num(r.due) })) };
+}
+
+/** Changes which invoices a saved receipt was for; returns them. */
+export async function changeSettlement(id: number, body: unknown) {
+  const d = z.object({ settle: settleS }).parse(body);
+  await callAction(settleReceipt, { id, settle: d.settle });
+  return { against: againstRows((await settledFrom(db, [id])).get(id)) };
 }
 
 // ---------- Sales returns and purchase returns ----------
