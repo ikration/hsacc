@@ -3,6 +3,7 @@ import { api } from "./api";
 import { dateText, money, todayLocal } from "./format";
 import { Icon } from "./icons";
 import { PdfActions } from "./pdf";
+import { WAYS, WholesaleParties, type PayWay } from "./WholesaleParties";
 import { Empty, PullScroll, Sheet, Spinner, useBack } from "./ui";
 
 /** One channel's figures for a day or the period, as /sales-by-date sends them. */
@@ -59,24 +60,18 @@ const pct = (v: number | null) => (v === null ? "–" : `${v}%`);
 const profitText = (c: Ch) => (c.sales === 0 ? "No sales" : c.costed === 0 ? "Cost pending" : `Profit ${short(c.profit)} · ${pct(c.marginPct)}`);
 
 /** Wholesale sold in cash, in bank / UPI and on credit. */
-function WholesaleSplit({ p }: { p?: WPay }) {
+function WholesaleSplit({ p, onOpen }: { p?: WPay; onOpen: (way: PayWay) => void }) {
   if (!p || !(p.cash || p.bank || p.credit || p.unknown)) return null;
   return (
     <div className="dw-pay">
-      <div className="dw-pay-h">Wholesale sold in{p.freight ? ` (with ${money(p.freight)} freight)` : ""}</div>
+      <div className="dw-pay-h">Wholesale sold in{p.freight ? ` (with ${money(p.freight)} freight)` : ""} · tap for parties</div>
       <div className="dw-pay-row">
-        <span>
-          <small>Cash</small>
-          <b>{money(p.cash)}</b>
-        </span>
-        <span>
-          <small>Bank / UPI</small>
-          <b>{money(p.bank)}</b>
-        </span>
-        <span>
-          <small>Credit</small>
-          <b className={p.credit > 0 ? "t-out" : ""}>{money(p.credit)}</b>
-        </span>
+        {WAYS.map(([k, label]) => (
+          <button key={k} type="button" onClick={() => onOpen(k)} aria-label={`${label} ${money(p[k])}: show parties`}>
+            <small>{label}</small>
+            <b className={k === "credit" && p.credit > 0 ? "t-out" : ""}>{money(p[k])}</b>
+          </button>
+        ))}
       </div>
       {!!p.unknown && <small className="dw-pay-n">{money(p.unknown)} has no cash or bank recorded.</small>}
     </div>
@@ -103,6 +98,8 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
   const [data, setData] = useState<Answer | null>(null);
   const [err, setErr] = useState("");
   const [day, setDay] = useState<Day | null>(null);
+  // the parties behind a "Wholesale sold in" figure, for the period or one day
+  const [who, setWho] = useState<{ way: PayWay | null; from: string; to: string }>({ way: null, from: today, to: today });
   const seq = useRef(0);
   useBack(active && !day, onClose);
 
@@ -244,7 +241,7 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
                     </>
                   )}
                 </div>
-                <WholesaleSplit p={t.wholesalePay} />
+                <WholesaleSplit p={t.wholesalePay} onOpen={(way) => setWho({ way, from: data!.from, to: data!.to })} />
                 {t.total.pending > 0 && <div className="dw-warn">Profit is incomplete: {money(t.total.pending)} of sales has no cost entered yet. Margin % is worked out on the sales with a cost.</div>}
               </div>
 
@@ -323,7 +320,8 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
         </PullScroll>
       </div>
 
-      <Sheet open={!!day} title={day ? `${weekday(day.date)}, ${dateText(day.date)}` : ""} onClose={() => setDay(null)}>
+      {/* pages open under sheets, so the day steps aside while its parties are shown and comes back after */}
+      <Sheet open={!!day && !who.way} title={day ? `${weekday(day.date)}, ${dateText(day.date)}` : ""} onClose={() => setDay(null)}>
         {day && (
           <div className="dw-day">
             <div className="dw-day-top">
@@ -360,13 +358,14 @@ export function DailySales({ active, onClose }: { active: boolean; onClose: () =
                 </span>
               </div>
             ))}
-            <WholesaleSplit p={day.wholesalePay} />
+            <WholesaleSplit p={day.wholesalePay} onOpen={(way) => setWho({ way, from: day.date, to: day.date })} />
             {day.total.pending > 0 && <p className="hint dw-day-note">{money(day.total.pending)} of this day&apos;s sales has no cost entered, so it is not in the profit.</p>}
             <div className="cap dw-day-cap">Daily Report PDF (4 pages)</div>
             <PdfActions q={{ doc: "dailyreport", date: day.date }} title={`Daily report ${dmy(day.date)}`} />
           </div>
         )}
       </Sheet>
+      <WholesaleParties way={who.way} from={who.from} to={who.to} onClose={() => setWho((w) => ({ ...w, way: null }))} />
     </div>
   );
 }

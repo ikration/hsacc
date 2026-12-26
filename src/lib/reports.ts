@@ -3,7 +3,7 @@ import { db } from "./db";
 import { dailySummary, stockPosition, partyBalances, partyStatement, accountBook, LEDGER_KINDS, type LedgerKind, type PartyBalance } from "./ledger";
 import { groupReport, type Period } from "./group-reports";
 import { salesRegister } from "./register";
-import { wholesalePayments, type WholesalePay } from "./wholesale-pay";
+import { PAY_WAYS, wholesaleByParty, wholesalePayments, type PayWay, type WholesalePay } from "./wholesale-pay";
 import { ensureStock } from "./stock";
 import { invoiceDues, settledOn, unsettledReceipts } from "./settlements";
 import { Prisma } from "@prisma/client";
@@ -15,7 +15,7 @@ import { profitLines, profitTotals, profitBySale, profitByItem, profitByParty, C
 
 export type Col = { key: string; label: string; kind?: "money" | "qty" | "pct" | "text" | "date" };
 /** summary: headline figures shown above the table (and in the PDF / Excel); note: a warning line. */
-export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null>; summary?: { label: string; value: string; tone?: "good" | "bad" | "warn" }[]; note?: string };
+export type Report = { title: string; columns: Col[]; rows: Record<string, string | number | boolean | Decimal | null>[]; total?: Record<string, string | number | Decimal | null>; summary?: { label: string; value: string; tone?: "good" | "bad" | "warn"; /** opens the parties behind the figure */ pay?: PayWay }[]; note?: string };
 
 const pct = (v: Decimal | null) => (v === null ? null : v.toDecimalPlaces(1));
 /** Each channel's share of the day's (or period's) sales, in %. */
@@ -55,6 +55,8 @@ export const parseProfitView = (v: unknown): ProfitView => (v === "item" || v ==
 export type ReportParams = { from: string; to: string; party?: number; account?: number; group?: number; item?: number; period?: Period; channel?: "RETAIL" | "WHOLESALE"; q?: string; kind?: LedgerKind | "";
   /** Sales profit only: view, item name search and cost-entry status */
   by?: ProfitView; itemQ?: string; cost?: CostFilter;
+  /** Wholesale by payment only: the parties who bought this way, instead of day by day */
+  pay?: PayWay;
   /** Monthly sales & margin only: the latest month shown (YYYY-MM) and how many months */
   month?: string; months?: number;
   /** party statement only: the dates actually chosen (none = the whole history) */
@@ -138,7 +140,37 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
       const { rows, total } = await wholesalePayments(p.from, p.to);
       const freight = rows.some((r) => !r.freight.isZero()), unknown = rows.some((r) => !r.unknown.isZero());
       const line = (r: WholesalePay) => ({ ...r, creditShare: r.billed.isZero() ? null : pct(r.credit.div(r.billed).times(100)) });
-      const part = (label: string, v: Decimal) => ({ label: `${label}${total.billed.isZero() ? "" : ` · ${v.div(total.billed).times(100).toFixed(1)}%`}`, value: fmtMoney(v) });
+      const part = (label: string, v: Decimal, pay?: PayWay) => ({ pay, label: `${label}${total.billed.isZero() ? "" : ` · ${v.div(total.billed).times(100).toFixed(1)}%`}`, value: fmtMoney(v) });
+      const summary = rows.length
+        ? [
+            { label: freight ? "Wholesale with freight" : "Wholesale sales", value: fmtMoney(total.billed) },
+            part("Sold in cash", total.cash, "cash"),
+            part("Sold in bank / UPI", total.bank, "bank"),
+            part("Sold on credit", total.credit, "credit"),
+            ...(unknown ? [{ ...part("Cash / bank not recorded", total.unknown), tone: "warn" as const }] : []),
+          ]
+        : undefined;
+      if (p.pay) {
+        const way = p.pay;
+        const list = (await wholesaleByParty(p.from, p.to)).filter((x) => !x[way].isZero()).sort((a, b) => b[way].cmp(a[way]));
+        const sum = list.reduce((a, x) => a.plus(x[way]), ZERO);
+        const share = (v: Decimal) => (sum.isZero() ? null : pct(v.div(sum).times(100)));
+        const bills = (x: (typeof list)[number]) => x.bills.filter((b) => !b[way].isZero()).length;
+        return {
+          title: `Wholesale ${way === "credit" ? "on credit" : way === "cash" ? "in cash" : "in bank / UPI"}, by party, ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
+          columns: [
+            { key: "name", label: "Party" },
+            { key: "phone", label: "Phone" },
+            { key: "bills", label: "Bills", kind: "qty" },
+            { key: "amount", label: PAY_WAYS[way], kind: "money" },
+            { key: "share", label: "Share", kind: "pct" },
+            { key: "billed", label: "All wholesale", kind: "money" },
+          ],
+          rows: list.map((x) => ({ name: x.name, phone: x.phone ?? "", bills: bills(x), amount: x[way], share: share(x[way]), billed: x.billed, _pid: x.id })),
+          total: { name: `Total (${list.length})`, bills: list.reduce((a, x) => a + bills(x), 0), amount: sum, share: share(sum), billed: sumOf(list, (x) => x.billed) },
+          summary,
+        };
+      }
       return {
         title: `Wholesale by payment ${p.from === p.to ? fmtDate(p.from) : `${fmtDate(p.from)} to ${fmtDate(p.to)}`}`,
         columns: [
@@ -153,15 +185,7 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         ],
         rows: rows.map((r) => ({ date: r.date, ...line(r) })),
         total: { date: "Total", ...line(total) },
-        summary: rows.length
-          ? [
-              { label: freight ? "Wholesale with freight" : "Wholesale sales", value: fmtMoney(total.billed) },
-              part("Sold in cash", total.cash),
-              part("Sold in bank / UPI", total.bank),
-              part("Sold on credit", total.credit),
-              ...(unknown ? [{ ...part("Cash / bank not recorded", total.unknown), tone: "warn" as const }] : []),
-            ]
-          : undefined,
+        summary,
       };
     }
     case "salesmonthly": {
