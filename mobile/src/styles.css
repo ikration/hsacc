@@ -1303,3 +1303,25 @@ button.inv-row:active { background: var(--soft); }
 @keyframes pdf-spin { to { transform: rotate(360deg); } }
 .fold-body > .pad-in .pdf-actions, .sec-pad .pdf-actions { margin-top: 0; }
 .dw-day .pdf-actions { margin-top: 8px; }
+
+/* ---------- receipt: which invoices the money is for ---------- */
+.inv-pick { margin-bottom: 14px; }
+.inv-h { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.inv-h > span { flex: 1; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.inv-pick ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.inv-pick li { display: flex; align-items: center; gap: 8px; padding-right: 10px; min-height: 54px; }
+.inv-pick li + li { border-top: 1px solid var(--line); }
+.inv-pick li.on { background: var(--tint); }
+.inv-pick li.full { opacity: .5; }
+.inv-pick li > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 7px 0 7px 12px; border: 0; background: none; text-align: left; min-height: 54px; }
+.inv-pick li > .input { width: 118px; flex-shrink: 0; min-height: 40px; background: #fff; }
+.inv-tick { width: 22px; height: 22px; flex-shrink: 0; border: 1.5px solid #b6becb; border-radius: 6px; display: grid; place-items: center; background: #fff; color: #fff; }
+.inv-pick li.on .inv-tick { background: var(--navy); border-color: var(--navy); }
+.inv-t { flex: 1; min-width: 0; display: grid; }
+.inv-t b { font-size: 15px; font-weight: 600; }
+.inv-t small { font-size: 12.5px; color: var(--muted); }
+.inv-due { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.inv-f { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; padding: 7px 2px 0; font-size: 13.5px; color: var(--muted); }
+.inv-f .warn { color: var(--warn); }
+.inv-f .good { color: var(--good); }
+.inv-f.bad { color: var(--bad); }

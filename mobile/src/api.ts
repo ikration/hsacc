@@ -95,7 +95,9 @@ export type Item = { id: number; name: string; code: string | null; unit: string
 /** balance: net (+ they owe us, - we owe them). receive / pay: To receive and To pay, kept apart (a party can be both). */
 export type Party = { id: number; name: string; phone: string | null; town: string | null; balance: number; receive?: number; pay?: number; type?: "CUSTOMER" | "SUPPLIER" | "BOTH" };
 /** isReturn: a sales / purchase return (portals from 1.0.15): amount and paid are negative. */
-export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null; isReturn?: boolean; returnOf?: string | null; at?: string };
+export type Row = { id: number; number: string; date: string; party: string | null; amount: number; paid: number; status: string; channel: string | null; billNo: string | null; note: string | null; account: string | null; isReturn?: boolean; returnOf?: string | null; at?: string; partyId?: number | null; against?: Against[] };
+/** An invoice a receipt was settled against, and how much of it (portals from app 1.0.39). */
+export type Against = { saleId: number; number: string; date: string; amount: number };
 /** Today's figures on the first page of a list (portals from app 1.0.19): total net of returns, entries, unpaid on them. */
 export type TodayFigures = { date: string; total: number; count: number; pending: number };
 export type Detail = {
@@ -116,6 +118,9 @@ export type Detail = {
   amount: number;
   paid: number;
   outstanding: number;
+  /** sales, portals from app 1.0.39: what is still due, and the receipts settled against it later */
+  due?: number | null;
+  settled?: { id: number; number: string; date: string; amount: number; account: string }[];
   // sales only, from portals with this update: cost of goods, profit and margin % (null while not worked out)
   cost?: number | null;
   profit?: number | null;

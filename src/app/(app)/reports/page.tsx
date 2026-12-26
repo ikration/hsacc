@@ -10,6 +10,8 @@ import { ExportPdfButton } from "@/components/export-pdf-button";
 import { fmtMoney, fmtQty, Decimal } from "@/lib/num";
 import { todayStr, monthStart, isDateStr, fmtDate, addDays } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { getUser } from "@/lib/auth";
+import { MatchButton } from "@/components/invoice-picker";
 import { inputCls } from "@/components/ui";
 import type { Period } from "@/lib/group-reports";
 import { SearchSelectField } from "@/components/search-select";
@@ -215,9 +217,15 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           foot={rep.total && <tr>{rep.columns.map((c) => <td key={c.key} className={`num ${right(c) ? "text-right" : ""}`}>{cell(c, rep.total![c.key])}</td>)}</tr>}
         >
           {rep.rows.map((r, i) => (
-            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{profitTab && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
+            <tr key={i}>{rep.columns.map((c) => <td key={c.key} className={right(c) || c.kind === "date" ? `num ${right(c) ? "text-right" : ""}` : "whitespace-nowrap"}>{(profitTab || tab === "invoices") && c.key === "number" && Number(r._vid) > 0 ? <Link className="font-medium text-navy" href={`/sales/${r._vid}`}>{cell(c, r[c.key])}</Link> : profitTab && c.key === "status" ? <span className={r[c.key] === "Entered" ? "text-good" : "font-medium text-amber-700"}>{cell(c, r[c.key])}</span> : c.kind === "date" && (tab === "daily" || tab === "groups") ? <Link className="text-navy" href={`/sales?from=${r[c.key]}&to=${r[c.key]}`}>{cell(c, r[c.key])}</Link> : tab === "groups" && c.key === "name" && r._key !== null && Number(r._key) > 0 && !item ? <Link className="font-medium text-navy" href={group ? qs({ item: Number(r._key), period: period === "total" ? (addDays(from, 31) >= to ? "day" : "month") : period }) : qs({ group: Number(r._key) })}>{cell(c, r[c.key])}</Link> : cell(c, r[c.key])}</td>)}</tr>
           ))}
         </Table>
+      )}
+      {tab === "invoices" && (
+        <div className="mt-3 space-y-3 text-sm text-mute">
+          <p>Invoices of parties dated in this period, with every receipt settled against them (whenever it came) and what is still due.</p>
+          {(await getUser())?.role === "OWNER" && <MatchButton label="Match old receipts of all parties, oldest invoice first" />}
+        </div>
       )}
       {profitTab && <p className="mt-2 text-sm text-mute">Cost and profit come from the cost price or margin typed when the sale was recorded. Sales without one are Cost pending: they count in sales but not in cost, profit or margin %. Edit a sale to add its cost.</p>}
       {tab === "products" && <p className="mt-2 text-sm text-mute">This report uses the weighted average purchase cost from stock. For profit from the cost typed at each sale, see <Link className="text-navy underline" href="/reports?tab=profit">Sales profit</Link>.</p>}

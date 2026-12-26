@@ -17,6 +17,7 @@ import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
 import { refreshStock, ensureStock } from "./stock";
 import { returnableOf } from "./returns";
+import { refitInvoice, settleOldestFirst, setSettlements } from "./settlements";
 
 // goto: where the browser should go after a successful save (done on the client; a server-side
 // redirect from an action sometimes left the form stuck on "Saving…").
@@ -552,6 +553,7 @@ export async function saveSale(_: FormState, fd: FormData): Promise<FormState> {
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, lines: { create: lines }, payments: { create: payments } } });
         await refreshStock(tx, [...before.lines.map((l) => l.productId), ...lines.map((l) => l.productId)], minDate(fromDate(before.date), d.date));
         if ((before.channel ?? "RETAIL") !== d.channel) await followChannel(tx, d.id, d.channel, false);
+        await refitInvoice(tx, user, d.id);
         await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})${typeNote(before.channel, d.channel)}`, before, { ...data, lines, payments });
         return d.id;
       }
@@ -699,6 +701,7 @@ export async function saveValueSale(_: FormState, fd: FormData): Promise<FormSta
         await tx.voucherPayment.deleteMany({ where: { voucherId: d.id } });
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id, valueLines: { create: lines }, payments: { create: payments } } });
         if ((before.channel ?? "RETAIL") !== d.channel) await followChannel(tx, d.id, d.channel, false);
+        await refitInvoice(tx, user, d.id);
         await audit(tx, user, "voucher", d.id, "edit", `${before.number} sale edited (${total.toFixed(2)})${typeNote(before.channel, d.channel)}`, before, { ...data, valueLines: lines, payments });
         return d.id;
       }
@@ -909,6 +912,7 @@ export async function saveReturn(_: FormState, fd: FormData): Promise<FormState>
       const number = await nextNumber(tx, d.kind, true);
       const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id, lines: { create: lines }, valueLines: { create: valueLines }, payments: { create: payments } } });
       if (lines.length) await refreshStock(tx, lines.map((l) => l.productId), d.date);
+      if (of && sale) await refitInvoice(tx, user, of.id);
       await audit(tx, user, "voucher", v.id, "create", `${number} ${what} ${total.toFixed(2)}${of ? ` against ${of.number}` : ""}`, undefined, { ...data, lines, valueLines, payments });
       return v.id;
     });
@@ -1012,6 +1016,8 @@ export async function deleteGroupCount(_: FormState, fd: FormData): Promise<Form
   return { ok: "Removed." };
 }
 
+const settleS = z.array(z.object({ saleId: idS, amount: amountS })).max(500);
+
 const moneyS = z.object({
   id: optId,
   clientKey: z.string().min(8).max(64).optional(),
@@ -1023,6 +1029,8 @@ const moneyS = z.object({
   expenseCategoryId: optId,
   amount: posAmountS,
   note: optStr,
+  // receipts: the invoices this money is for. Left out: nothing on a new receipt, unchanged on an edit.
+  settle: settleS.optional(),
 });
 
 export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> {
@@ -1051,6 +1059,7 @@ export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> 
         await assertEditable(user, fromDate(before.date));
         await tx.voucher.update({ where: { id: d.id }, data: { ...data, updatedById: user.id } });
         await audit(tx, user, "voucher", d.id, "edit", `${before.number} edited`, before, data);
+        if (d.type === "RECEIPT") await setSettlements(tx, user, d.id, d.settle ?? (before.partyId === d.partyId ? undefined : []));
         return d.id;
       }
       if (d.clientKey) {
@@ -1060,6 +1069,7 @@ export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> 
       const number = await nextNumber(tx, d.type);
       const v = await tx.voucher.create({ data: { ...data, number, clientKey: d.clientKey, createdById: user.id } });
       await audit(tx, user, "voucher", v.id, "create", `${number} ${d.type.toLowerCase()} ${data.amount}`, undefined, data);
+      if (d.type === "RECEIPT" && d.settle?.length) await setSettlements(tx, user, v.id, d.settle);
       return v.id;
     });
     path = d.type === "EXPENSE" ? `/expenses/${id}` : d.type === "TRANSFER" ? `/accounts/transfer/${id}` : `/money/${id}`;
@@ -1067,6 +1077,35 @@ export async function saveMoney(_: FormState, fd: FormData): Promise<FormState> 
     return { error: msg(e) };
   }
   return { goto: path + "?saved=1" };
+}
+
+/**
+ * Changes only which invoices a receipt was for (the receipt's page, portal and app). No money moves,
+ * so it is allowed on older receipts too; every change is in the History.
+ */
+export async function settleReceipt(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireEditor();
+    const d = z.object({ id: idS, settle: settleS }).parse(parseJson(fd));
+    await db.$transaction((tx) => setSettlements(tx, user, d.id, d.settle));
+  } catch (e) {
+    return { error: msg(e) };
+  }
+  return { ok: "Invoices saved." };
+}
+
+/** Matches money already received to unpaid invoices, oldest first: one party, or (owner) every party. */
+export async function matchReceipts(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireEditor();
+    const partyId = optId.parse(fd.get("partyId"));
+    if (!partyId && user.role !== "OWNER") throw new Error("Only the owner can do this for every party.");
+    const r = await db.$transaction((tx) => settleOldestFirst(tx, user, partyId), { timeout: 60000 });
+    if (!r.receipts) return { ok: "Nothing to match: no receipt has money left for an unpaid invoice." };
+    return { ok: `${r.amount.toFixed(2)} from ${r.receipts} receipt${r.receipts === 1 ? "" : "s"} matched to ${r.invoices} invoice${r.invoices === 1 ? "" : "s"}.` };
+  } catch (e) {
+    return { error: msg(e) };
+  }
 }
 
 const adjS = z.object({
@@ -1144,6 +1183,7 @@ export async function cancelVoucher(_: FormState, fd: FormData): Promise<FormSta
       await tx.voucher.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason, updatedById: user.id } });
       if (v.lines.length) await refreshStock(tx, v.lines.map((l) => l.productId), fromDate(v.date));
       await audit(tx, user, "voucher", id, "cancel", `${v.number} cancelled: ${reason}`, v);
+      if (v.type === "SALE" && !v.isReturn) await refitInvoice(tx, user, id);
     });
   } catch (e) {
     return { error: msg(e) };

@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { D, ZERO, fmtMoney, fmtQty, type Decimal } from "../num";
 import { fromDate, toDate, todayStr, monthStart, monthEnd, isDateStr, fmtDateLong } from "../dates";
+import { invoiceDues, settledFrom, settledOn, withAgainst } from "../settlements";
 import { buildReport, REPORTS, PARTY_REPORTS, PROFIT_VIEWS, parseProfitView, type Col, type Report } from "../reports";
 import { COST_FILTERS, parseCostFilter } from "../sale-profit";
 import { partyBalances, partyTotalsOf, accountBalances, stockPosition, partyStatement, accountBook, balanceDrCr, netWords, LEDGER_KINDS, type LedgerKind } from "../ledger";
@@ -98,17 +99,23 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
       { empty: "No lines on this invoice." },
     );
     const discount = D(v.discount);
-    const balance = amount.minus(paid);
+    // money received later against this invoice, and goods returned from it on account
+    const inv = v.isReturn || cancelled ? undefined : (await invoiceDues(db, { ids: [v.id] }))[0];
+    const later = inv ? (await settledOn(db, [v.id])).get(v.id) ?? [] : [];
+    const balance = inv ? inv.due : amount.minus(paid);
     const sum: SummaryRow[] = [{ label: "Subtotal", value: m(subtotal) }];
     if (!discount.isZero()) sum.push({ label: "Discount", value: "−" + m(discount) });
     const freight = D(v.freight);
     if (!freight.isZero()) sum.push({ label: "Freight / transport", value: m(freight) });
     const roundOff = amount.minus(subtotal.minus(discount).plus(freight));
     if (!roundOff.isZero()) sum.push({ label: "Adjustment", value: m(roundOff) });
-    sum.push({ label: "Grand total", value: m(amount), strong: true }, { label: "Paid", value: m(paid), tone: "good" }, { label: "Balance due", value: m(balance.gt(0) ? balance : ZERO), strong: true, tone: balance.gt(0) ? "bad" : undefined });
+    sum.push({ label: "Grand total", value: m(amount), strong: true }, { label: later.length ? "Paid at sale" : "Paid", value: m(paid), tone: "good" });
+    if (inv?.settled.gt(0)) sum.push({ label: "Received later", value: m(inv.settled), tone: "good" });
+    if (inv?.returned.gt(0)) sum.push({ label: "Goods returned", value: "−" + m(inv.returned) });
+    sum.push({ label: "Balance due", value: m(balance.gt(0) ? balance : ZERO), strong: true, tone: balance.gt(0) ? "bad" : undefined });
     pdf.summary(sum);
     pdf.paragraph("Amount in words", rupeesInWords(amount));
-    pdf.paragraph("Payment received", received.join("\n"));
+    pdf.paragraph("Payment received", [...received, ...later.map((x) => `${pdfDate(x.date)} · ${x.number} · ${x.account}: ${m(x.amount)}`)].join("\n"));
     // bank details and payment QR from Settings (customer-facing sales invoices, not credit notes)
     if (!v.isReturn) await pdf.paymentDetails();
     if (v.note) pdf.paragraph("Notes", v.note);
@@ -161,6 +168,18 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
       [[v.type === "RECEIPT" ? `Received from ${v.party?.name ?? "-"}${/advance/i.test(v.note ?? "") ? " (advance)" : ""}` : v.type === "PAYMENT" ? `Paid to ${v.party?.name ?? "-"}${/advance/i.test(v.note ?? "") ? " (advance)" : ""}` : v.type === "EXPENSE" ? `Expense: ${v.expenseCategory?.name ?? "-"}` : "Transfer between accounts", v.type === "TRANSFER" ? `${v.account?.name ?? "-"} → ${v.toAccount?.name ?? "-"}` : `${methodLabel}: ${method}`, v.number, m(amount)]],
       { total: ["Total", "", "", m(amount)] },
     );
+    if (v.type === "RECEIPT") {
+      const against = (await settledFrom(db, [v.id])).get(v.id) ?? [];
+      if (against.length) {
+        const dues = new Map((await invoiceDues(db, { ids: against.map((a) => a.saleId) })).map((x) => [x.id, x]));
+        const rest = amount.minus(against.reduce((a, x) => a.plus(x.amount), ZERO));
+        pdf.table(
+          [{ label: "Against invoice", w: 150 }, { label: "Invoice date", w: 110 }, { label: "Invoice total", w: 100, align: "right" }, { label: "This receipt", w: 100, align: "right" }, { label: "Still due", w: 100, align: "right" }],
+          [...against.map((a) => [a.number, pdfDate(a.date), dues.has(a.saleId) ? m(dues.get(a.saleId)!.amount) : "", m(a.amount), dues.has(a.saleId) ? m(dues.get(a.saleId)!.due) : ""]), ...(rest.gt(0) ? [["On account (no invoice)", "", "", m(rest), ""]] : [])],
+          { total: ["Total", "", "", m(amount), ""] },
+        );
+      }
+    }
     pdf.paragraph("Amount in words", rupeesInWords(amount));
     if (v.note) pdf.paragraph("Narration / reference", v.note);
     if (v.partyId && (v.type === "RECEIPT" || v.type === "PAYMENT")) {
@@ -327,11 +346,12 @@ export async function moneyListPdf(sp: SP): Promise<PdfResult> {
   const tin = act.filter((r) => r.type === "RECEIPT").reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const tout = act.filter((r) => r.type === "PAYMENT").reduce((a, r) => a.plus(D(r.amount)), ZERO);
   const both = !dir;
+  const against = await settledFrom(db, rows.map((r) => r.id));
   const cols: PdfCol[] = [{ label: "Date", w: 58 }, { label: "Voucher no.", w: 60 }, { label: "Party", w: 110 }, { label: "Payment method", w: 95 }, { label: "Reference / note", w: 140 }, ...(both ? [{ label: "Received", w: 70, align: "right" as const }, { label: "Paid", w: 70, align: "right" as const }] : [{ label: "Amount", w: 80, align: "right" as const }])];
   pdf.table(
     cols,
     rows.map((r) => {
-      const base = [pdfDate(r.date), r.number, r.party?.name ?? "", r.account ? accLabel(r.account) : "", (r.status === "CANCELLED" ? "CANCELLED · " : "") + (r.note ?? "")];
+      const base = [pdfDate(r.date), r.number, r.party?.name ?? "", r.account ? accLabel(r.account) : "", (r.status === "CANCELLED" ? "CANCELLED · " : "") + withAgainst(against.get(r.id), r.note)];
       return both ? [...base, r.type === "RECEIPT" ? m(r.amount) : "", r.type === "PAYMENT" ? m(r.amount) : ""] : [...base, m(r.amount)];
     }),
     { total: both ? ["", "", "", "", "Total (active)", m(tin), m(tout)] : ["", "", "", "", "Total (active)", m(dir === "in" ? tin : tout)], empty: "No records for these filters." },
@@ -583,6 +603,7 @@ const REPORT_FILE: Record<string, string> = {
   partypurchases: "PartyWisePurchases",
   partyreceipts: "ReceiptsByParty",
   partypayments: "PaymentsByParty",
+  invoices: "InvoiceWiseReceipts",
   daily: "DailySalesReport",
   monthly: "MonthlySummary",
   products: "ProfitByItem",

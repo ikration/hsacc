@@ -143,6 +143,8 @@ export async function undoMerge(_: FormState, fd: FormData): Promise<FormState> 
       // entries that were moved and still sit on the merged party go back
       await tx.voucher.updateMany({ where: { id: { in: m.voucherIds }, partyId: b.id }, data: { partyId: a.id } });
       await tx.dayCredit.updateMany({ where: { id: { in: m.dayCreditIds }, partyId: b.id }, data: { partyId: a.id } });
+      // money of one party can't stay settled against an invoice that is now the other party's
+      await tx.$executeRaw`DELETE FROM "Settlement" s USING "Voucher" r, "Voucher" v WHERE r."id" = s."receiptId" AND v."id" = s."saleId" AND r."partyId" IS DISTINCT FROM v."partyId"`;
       const phoneAudit = await tx.auditLog.findFirst({ where: { entity: "party", entityId: b.id, summary: { contains: "merged into" }, after: { path: ["mergeId"], equals: m.id } }, select: { after: true } });
       const phoneBefore = (phoneAudit?.after as { phoneBefore?: string | null } | null)?.phoneBefore;
       await tx.party.update({

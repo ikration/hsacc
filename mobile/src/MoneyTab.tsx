@@ -9,6 +9,8 @@ import { Empty, Fold, Kv, Page, Pager, PullScroll, Section, Spinner, StatusChip,
 import { PdfActions } from "./pdf";
 import { WhatsAppButton } from "./share";
 import { Icon } from "./icons";
+import { InvoicePick, SettleSheet, useInvoices } from "./InvoicePick";
+import { pickedTotal, pickProblem, picksToList, type Picks } from "./settle-pick";
 
 type Kind = "RECEIPT" | "PAYMENT";
 
@@ -77,6 +79,19 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
   const [rows, setRows] = useState<Row[] | null>(null);
   const [listErr, setListErr] = useState("");
   const [openRow, setOpenRow] = useState<Row | null>(null);
+  const [settling, setSettling] = useState(false);
+  // receipts: which invoices the money is for. Until an amount is typed, it follows the ticked invoices.
+  const [picks, setPicks] = useState<Picks>({});
+  const [amountTyped, setAmountTyped] = useState(false);
+  const invoices = useInvoices(rec && party ? party.id : null) ?? [];
+  const typeAmount = (v: string) => {
+    setAmount(v);
+    setAmountTyped(v !== "");
+  };
+  const choose = (p: Picks) => {
+    setPicks(p);
+    if (!amountTyped) setAmount(pickedTotal(p) ? String(pickedTotal(p)) : "");
+  };
   const loaded = useRef(false);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -101,6 +116,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
   const pickParty = (p: Party | null) => {
     setParty(p);
     setError("");
+    if (p?.id !== party?.id) choose({});
     // straight to the amount if it isn't typed yet
     if (p && !amount) setTimeout(() => amountRef.current?.focus(), 250);
   };
@@ -132,7 +148,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
   const save = async () => {
     if (busy.current) return;
     const amt = parseNum(amount);
-    const problem = !party ? "Choose the party." : !(amt > 0) ? "Enter the amount." : !accountId ? "Choose cash or bank." : !date ? "Choose the date." : "";
+    const problem = !party ? "Choose the party." : !(amt > 0) ? "Enter the amount." : !accountId ? "Choose cash or bank." : !date ? "Choose the date." : rec ? pickProblem(invoices, picks, amt, money) : "";
     if (problem) {
       setError(problem);
       return;
@@ -141,12 +157,14 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
     setSaving(true);
     setError("");
     try {
-      const s = await api<Saved>("/money", { method: "POST", body: { clientKey: key, type: kind, date, partyId: party!.id, amount: amt, accountId, reference: reference.trim() || null, note: note.trim() || null }, timeoutMs: 45000 });
+      const s = await api<Saved>("/money", { method: "POST", body: { clientKey: key, type: kind, date, partyId: party!.id, amount: amt, accountId, reference: reference.trim() || null, note: note.trim() || null, ...(rec ? { settle: picksToList(picks) } : {}) }, timeoutMs: 45000 });
       ui.toast(`${rec ? "Receipt" : "Payment"} ${s.number} saved · ${money(s.amount)}`);
       rememberAccount(kind, accountId);
       setKey(newKey());
       setParty(null);
       setAmount("");
+      setAmountTyped(false);
+      setPicks({});
       setReference("");
       setNote("");
       load();
@@ -167,7 +185,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
           <span>{rec ? "Amount received" : "Amount paid"}</span>
           <span className="amount-in">
             <b>₹</b>
-            <input ref={amountRef} type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setAmount(cleanNum(e.target.value))} />
+            <input ref={amountRef} type="text" inputMode="decimal" enterKeyHint="done" autoComplete="off" aria-label="Amount" placeholder="0" style={{ width: `${Math.min(12, Math.max(1, amount.length)) + 0.7}ch` }} value={amount} onFocus={(e) => e.currentTarget.select()} onChange={(e) => typeAmount(cleanNum(e.target.value))} />
           </span>
         </label>
         <div className="form-card">
@@ -177,7 +195,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
           </div>
           {due >= 0.005 && Math.abs((parseNum(amount) || 0) - due) >= 0.005 && (
             <div className="quick">
-              <button type="button" className="btn small choice" onClick={() => setAmount(cleanNum(due.toFixed(2)))}>
+              <button type="button" className="btn small choice" onClick={() => typeAmount(cleanNum(due.toFixed(2)))}>
                 Full due · {money(due)}
               </button>
             </div>
@@ -187,6 +205,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
               After this: {netWords(rec ? party.balance - parseNum(amount) : party.balance + parseNum(amount))}
             </div>
           )}
+          {rec && party && invoices.length > 0 && <InvoicePick key={party.id} invoices={invoices} picks={picks} setPicks={choose} amount={parseNum(amount) || 0} amountTyped={amountTyped} />}
           <div className="field">
             <span>{rec ? "Received in" : "Paid from"}</span>
             <AccountChips accounts={me.accounts} value={accountId} onChange={setAccountId} />
@@ -252,6 +271,7 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
                 <>
                   {r.number} · {whenText(r.date, r.at)}
                   {r.account ? ` · ${r.account}` : ""}
+                  {r.against?.length ? ` · for ${r.against.map((a) => a.number).join(", ")}` : ""}
                 </>
               }
               amount={<span className={rec ? "t-in" : "t-out"}>{money(r.amount)}</span>}
@@ -282,6 +302,21 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
               <Kv k="Amount" strong>{money(openRow.amount)}</Kv>
               {openRow.account && <Kv k={rec ? "Received in" : "Paid from"}>{openRow.account}</Kv>}
             </Section>
+            {openRow.against && openRow.status !== "Cancelled" && (
+              <Section title="Received against">
+                {openRow.against.map((a) => (
+                  <Kv key={a.saleId} k={`${a.number} · ${dateText(a.date)}`}>{money(a.amount)}</Kv>
+                ))}
+                {openRow.amount - pickedOf(openRow) > 0.001 && <Kv k={openRow.against.length ? "On account, no invoice" : "On account, not against an invoice"}>{money(openRow.amount - pickedOf(openRow))}</Kv>}
+                {editor && openRow.partyId && (
+                  <div className="sec-pad">
+                    <button type="button" className="btn ghost block" onClick={() => setSettling(true)}>
+                      {openRow.against.length ? "Change invoices" : "Settle against invoices"}
+                    </button>
+                  </div>
+                )}
+              </Section>
+            )}
             {openRow.note && (
               <Section title="Notes">
                 <p className="note-text">{openRow.note}</p>
@@ -295,6 +330,20 @@ function MoneyForm({ kind, me, active, register, fill }: { kind: Kind; me: Me; a
           </div>
         )}
       </Page>
+      {openRow?.partyId && openRow.against && (
+        <SettleSheet
+          receipt={{ id: openRow.id, number: openRow.number, amount: openRow.amount, partyId: openRow.partyId, against: openRow.against }}
+          open={settling}
+          onClose={() => setSettling(false)}
+          onSaved={(against) => {
+            setSettling(false);
+            setOpenRow({ ...openRow, against });
+            setRows((rs) => rs?.map((r) => (r.id === openRow.id ? { ...r, against } : r)) ?? rs);
+          }}
+        />
+      )}
     </>
   );
 }
+
+const pickedOf = (r: Row) => (r.against ?? []).reduce((a, x) => a + x.amount, 0);

@@ -5,6 +5,8 @@ import { FormMessage, Submit, useKeepForm } from "./forms";
 import { Field, inputCls, chipBtn, SaveBar, btnBig } from "./ui";
 import { Icon } from "./icons";
 import { SearchSelect } from "./search-select";
+import { InvoicePicker } from "./invoice-picker";
+import { pickedTotal, picksToList, type PickInvoice, type Picks } from "@/lib/settle-pick";
 
 type Opt = { id: number; name: string };
 type T = "RECEIPT" | "PAYMENT" | "EXPENSE" | "TRANSFER";
@@ -28,6 +30,8 @@ export type MoneyInitial = {
   expenseCategoryId: number | null;
   amount: string;
   note: string;
+  /** receipts: invoices already chosen (editing, or "Receive" on an invoice) */
+  picks?: Picks;
 };
 
 export function MoneyForm({
@@ -37,6 +41,7 @@ export function MoneyForm({
   accounts,
   categories,
   balances,
+  invoices = {},
   allowTypeSwitch,
 }: {
   initial: MoneyInitial;
@@ -45,6 +50,8 @@ export function MoneyForm({
   accounts: Opt[];
   categories: Opt[];
   balances: Record<number, PartyBal>;
+  /** unpaid invoices of each party, oldest first */
+  invoices?: Record<number, PickInvoice[]>;
   allowTypeSwitch: boolean;
 }) {
   const [state, action, busy] = useActionState(saveMoney, undefined);
@@ -58,6 +65,18 @@ export function MoneyForm({
   const [cat, setCat] = useState<number | "">(initial.expenseCategoryId ?? "");
   const [amount, setAmount] = useState(initial.amount);
   const [note, setNote] = useState(initial.note);
+  const [picks, setPicks] = useState<Picks>(initial.picks ?? {});
+  // until an amount is typed, it follows the invoices ticked
+  const [amountTyped, setAmountTyped] = useState(!!initial.id);
+  const open = type === "RECEIPT" && partyId !== "" ? invoices[partyId] ?? [] : [];
+  const choose = (p: Picks) => {
+    setPicks(p);
+    if (!amountTyped) setAmount(pickedTotal(p) ? String(pickedTotal(p)) : "");
+  };
+  const chooseParty = (id: number | "") => {
+    setPartyId(id);
+    if (id !== partyId) choose({});
+  };
 
   // Every party can be chosen on a receipt or a payment; the usual ones for this type come first.
   const parties = type === "RECEIPT" ? customers : suppliers;
@@ -80,6 +99,7 @@ export function MoneyForm({
     expenseCategoryId: cat || null,
     amount: amount || "0",
     note,
+    ...(type === "RECEIPT" ? { settle: picksToList(picks) } : {}),
   });
 
   const inflow = type === "RECEIPT";
@@ -107,7 +127,7 @@ export function MoneyForm({
               type="button"
               onClick={() => {
                 setType(t);
-                setPartyId("");
+                chooseParty("");
               }}
               className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors ${type === t ? `bg-white shadow-[0_1px_2px_rgba(16,24,40,.12)] ${t === "RECEIPT" ? "text-good" : "text-bad"}` : "text-mute"}`}
             >
@@ -126,7 +146,10 @@ export function MoneyForm({
             <input
               inputMode="decimal"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setAmountTyped(e.target.value !== "");
+              }}
               placeholder="0"
               required
               autoFocus={!initial.id}
@@ -145,7 +168,7 @@ export function MoneyForm({
               key={type}
               options={parties}
               value={partyId}
-              onChange={setPartyId}
+              onChange={chooseParty}
               required
               placeholder="Search party (name or mobile)…"
               ariaLabel="Party"
@@ -167,6 +190,8 @@ export function MoneyForm({
             )}
           </Field>
         )}
+
+        {open.length > 0 && <InvoicePicker invoices={open} picks={picks} setPicks={choose} amount={amt} amountTyped={amountTyped} />}
 
         {type === "EXPENSE" && (
           <Field label="Category">

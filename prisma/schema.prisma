@@ -272,6 +272,9 @@ model Voucher {
   lines             VoucherLine[]
   // Value-based sale lines (group, narration, sales value and cost; no item or quantity)
   valueLines        SaleValueLine[]
+  // Receipts: the invoices this money was received against. Sales: the receipts settled against it.
+  settles           Settlement[]     @relation("receiptSettlements")
+  settledBy         Settlement[]     @relation("saleSettlements")
 
   @@index([type, date])
   @@index([date])
@@ -281,6 +284,22 @@ model Voucher {
   @@index([accountId])
   @@index([toAccountId])
   @@index([returnOfId])
+}
+
+// Part of a receipt settled against one invoice (a sale of the same party). It only says which invoice
+// the money was for: balances, cash / bank and sales never read it. What a receipt has left over stays
+// on the party's account. Rows of a cancelled receipt are kept but not counted.
+model Settlement {
+  id        Int      @id @default(autoincrement())
+  receiptId Int
+  receipt   Voucher  @relation("receiptSettlements", fields: [receiptId], references: [id], onDelete: Cascade)
+  saleId    Int
+  sale      Voucher  @relation("saleSettlements", fields: [saleId], references: [id], onDelete: Cascade)
+  amount    Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now())
+
+  @@unique([receiptId, saleId])
+  @@index([saleId])
 }
 
 model VoucherLine {

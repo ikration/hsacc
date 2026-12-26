@@ -1,4 +1,5 @@
 // Figures for the 4-page daily report. Every total is added up by the database for the one day.
+import { withAgainst } from "./settlements";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { accountBalances, type Tx } from "./ledger";
@@ -75,7 +76,7 @@ export async function dailyReport(date: string, tx: Tx = db) {
     accountBalances(date, tx),
     tx.voucher.findMany({
       where: { date: day, status: "ACTIVE", type: { in: ["RECEIPT", "PAYMENT", "EXPENSE", "PURCHASE", "TRANSFER"] } },
-      select: { id: true, number: true, type: true, accountId: true, toAccountId: true, amount: true, paidAmount: true, billNo: true, note: true, party: { select: { name: true, type: true } }, expenseCategory: { select: { name: true } } },
+      select: { id: true, number: true, type: true, accountId: true, toAccountId: true, amount: true, paidAmount: true, billNo: true, note: true, party: { select: { name: true, type: true } }, expenseCategory: { select: { name: true } }, settles: { select: { sale: { select: { number: true } } }, orderBy: { saleId: "asc" } } },
       orderBy: { id: "asc" },
     }),
     tx.$queryRaw<{ accountId: number; channel: Ch; amount: Prisma.Decimal }[]>`
@@ -104,7 +105,7 @@ export async function dailyReport(date: string, tx: Tx = db) {
     const customer = !!v.party && v.party.type !== "SUPPLIER";
     if (v.type === "RECEIPT") {
       add(v.accountId, customer ? "inCustomer" : "inOther", amt);
-      receipts.push({ date, party: v.party?.name ?? "-", ref: v.number + (v.billNo ? ` / ${v.billNo}` : ""), method: v.accountId !== null && isCash.get(v.accountId) ? "Cash" : "Bank", account: v.accountId ? accName.get(v.accountId) ?? "" : "", amount: amt, remarks: v.note ?? "", customer });
+      receipts.push({ date, party: v.party?.name ?? "-", ref: v.number + (v.billNo ? ` / ${v.billNo}` : ""), method: v.accountId !== null && isCash.get(v.accountId) ? "Cash" : "Bank", account: v.accountId ? accName.get(v.accountId) ?? "" : "", amount: amt, remarks: withAgainst(v.settles.map((s) => s.sale), v.note), customer });
     } else if (v.type === "PAYMENT") add(v.accountId, v.party && v.party.type !== "CUSTOMER" ? "outSupplier" : "outOther", amt);
     else if (v.type === "PURCHASE") add(v.accountId, "outSupplier", D(v.paidAmount));
     else if (v.type === "EXPENSE") add(v.accountId, "outExpense", amt);

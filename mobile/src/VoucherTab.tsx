@@ -475,7 +475,8 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
             <Kv k={d.isReturn ? "Return total" : "Total"} strong>
               {money(Math.abs(d.amount))}
             </Kv>
-            <Kv k={d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? "Received" : "Paid"}>{money(Math.abs(d.paid))}</Kv>
+            <Kv k={d.isReturn ? (sale ? "Refund paid" : "Refund received") : sale ? (d.settled?.length ? "Received at sale" : "Received") : "Paid"}>{money(Math.abs(d.paid))}</Kv>
+            {!!d.settled?.length && <Kv k="Received later">{money(d.settled.reduce((a, x) => a + x.amount, 0))}</Kv>}
             {d.isReturn ? (
               <Kv k={sale ? "Taken off Receivable (In)" : "Taken off Payable (Out)"} strong>
                 {money(Math.abs(d.outstanding))}
@@ -488,11 +489,16 @@ export function DetailSheet({ path, id, sale, editor, onClose, onRepeat, onRetur
           </Section>
 
           {/* 6. payment history: how it was paid, and returns made from it */}
-          {(d.payments.length > 0 || !!d.returns?.length) && (
+          {(d.payments.length > 0 || !!d.settled?.length || !!d.returns?.length) && (
             <Section title="Payment history">
               {d.payments.map((p, i) => (
                 <Kv key={i} k={<><Icon name={d.isReturn ? "arrowOut" : "arrowIn"} size={15} stroke={2} /> {p.account}</>}>
                   {money(Math.abs(p.amount))}
+                </Kv>
+              ))}
+              {d.settled?.map((x) => (
+                <Kv key={"r" + x.id} k={<><Icon name="arrowIn" size={15} stroke={2} /> {x.number} · {dateText(x.date)}{x.account ? ` · ${x.account}` : ""}</>}>
+                  {money(x.amount)}
                 </Kv>
               ))}
               {d.returns?.map((r) => (

@@ -28,8 +28,13 @@ export function FormMessage({ state }: { state: FormState }) {
   const router = useRouter();
   const goto = state?.goto;
   useEffect(() => {
-    if (goto) router.push(goto);
-    else if (state?.ok) router.refresh();
+    if (goto) {
+      router.push(goto);
+      // now and then the router drops this and the form sat on "Saved. Opening…"; then load the page itself
+      const t = setTimeout(() => window.location.assign(goto), 2500);
+      return () => clearTimeout(t);
+    }
+    if (state?.ok) router.refresh();
   }, [goto, state, router]);
   if (!state) return null;
   if (goto && !state.error) return <div role="status" className="rounded-[10px] bg-green-50 px-3.5 py-2.5 text-sm text-good">Saved. Opening…</div>;
