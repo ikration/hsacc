@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { Empty, Fold, Pager, PullScroll, Spinner, useBack, usePages, useUi } from "./ui";
 import { PdfActions } from "./pdf";
 import { WhatsAppButton } from "./share";
+import { PAY_TONE, PayRecordView } from "./PayRecord";
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const tone = (b: number) => (Math.abs(b) < 0.005 ? "" : b > 0 ? "t-in" : "t-out");
@@ -33,7 +34,8 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
   const [show, setShow] = useState<Show>(initialShow);
   const [open, setOpen] = useState<Party | null>(null);
   const seq = useRef(0);
-  useBack(active && !open, onClose);
+  const [record, setRecord] = useState(false);
+  useBack(active && !open && !record, onClose);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -95,6 +97,16 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
               </div>
             </div>
           )}
+          <ul className="menu" style={{ marginTop: 10 }}>
+            <li>
+              <button type="button" onClick={() => setRecord(true)}>
+                <Icon name="history" />
+                <span className="grow">Who pays on time</span>
+                <small className="menu-sub">Payment record of credit parties</small>
+                <Icon name="chevron" size={16} />
+              </button>
+            </li>
+          </ul>
           <div className="pad top">
             <input className="input search" type="search" placeholder="Search party name, mobile or town" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
             <div className="chips scroll-x">
@@ -139,6 +151,7 @@ export function PartyList({ active, onClose, show: initialShow = "", onMoney }: 
         </PullScroll>
       </div>
       {open && <StatementView party={open} active={active} onClose={() => setOpen(null)} onMoney={onMoney} />}
+      {record && <PayRecordView active={active} onClose={() => setRecord(false)} onMoney={onMoney} />}
     </div>
   );
 }
@@ -263,6 +276,20 @@ export function StatementView({ party, active, onClose, onMoney }: { party: Part
                   <div className={"fig-v " + tone(s.closing)}>{netWords(s.closing)}</div>
                   <div className="fig-s">{[s.party.type && ROLE[s.party.type], s.party.contactPerson, s.party.phone, s.party.town].filter(Boolean).join(" · ")}</div>
                 </div>
+                {s.record && (
+                  <div className="wide">
+                    <div className="fig-l">Credit payment history</div>
+                    <div>
+                      <span className={"chip " + PAY_TONE[s.record.rating]}>{s.record.label}</span>
+                    </div>
+                    <div className="fig-s">{s.record.text}</div>
+                    {s.record.overdue > 0 && (
+                      <div className="fig-s t-out">
+                        Overdue {money(s.record.overdue)}, oldest {s.record.overdueDays} days
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {onMoney && (
                 <div className="pad dayend-pair" style={{ marginTop: 10 }}>

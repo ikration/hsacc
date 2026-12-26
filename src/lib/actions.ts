@@ -382,7 +382,10 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
         currency: z.enum(["INR", "AED"]),
         defaultInputMode: z.enum(["SALES", "PROFIT", "MARGIN_PCT", "MARKUP_PCT"]),
         staffEditDays: z.coerce.number().int().min(0).max(365),
+        payFastDays: z.coerce.number().int().min(0).max(365).default(7),
+        payOnTimeDays: z.coerce.number().int().min(1).max(365).default(30),
       })
+      .refine((x) => x.payFastDays <= x.payOnTimeDays, { message: "The days for paying fast can't be more than the days for paying on time." })
       .parse(Object.fromEntries(fd));
     await db.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(d))

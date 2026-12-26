@@ -79,6 +79,14 @@ Purchases aren't complete enough to work out profit, so the cost is typed when t
 - **Receipts saved before this**: **Match money on account, oldest invoice first** on the party page, or for all parties (owner) under Reports → Invoice-wise receipts. The opening balance and old day-closing credit take their share first.
 - Data: table `Settlement` (receipt, sale, amount; migration `20261226120000_settlements`, additive). It never changes balances, cash / bank or a sale's own `paidAmount`. Code: `src/lib/settlements.ts`; the ticking rules are `src/lib/settle-pick.ts` (copied to `mobile/src/settle-pick.ts`). Shop Agent receipts are saved on account.
 
+## Payment record of credit parties (who pays on time)
+
+- **Where**: Reports → **Credit parties: who pays on time** (PDF, Excel, WhatsApp; also a button on Parties), a line on each party's page, and in the app (1.0.41) Parties or More → **Who pays on time** and each party's statement. Best payers first; filter Good payers / Late payers / Too early to say.
+- For each party with a credit bill in the last 12 months (or the dates chosen; older bills count while unpaid): bills paid on time, average days to pay (by amount), sold on credit, overdue now, owes now, last paid.
+- **Fast** = paid within 7 days on average, **on time** = within 30 days of the bill date; the owner changes both under Settings → Shop (`payFastDays`, `payOnTimeDays`). Good payer (fast or on time): at least 80% of finished bills on time and nothing overdue. Below 50% on time is Pays late, the rest Sometimes late. A finished bill is one paid in full (up to 1% left over is ignored) or unpaid past the limit; with fewer than 2 finished bills and nothing overdue it is Too early to say.
+- A receipt settled against an invoice counts for that invoice; money on account goes to the opening balance first, then the oldest bill, so it doesn't matter whether old receipts were matched. Goods returned without a bill also clear the oldest bill. The opening balance has no bill date and is never timed. Purchases from the same party are not set off.
+- Nothing is stored and no figure changes. Code: `src/lib/pay-record.ts`, app API: `GET /api/mobile/pay-record`.
+
 ## Freight / transportation
 
 - Sales (item-wise, retail / wholesale by value, and the app's invoice) and purchases (portal and app) have **+ Add freight / transport** under the items, next to the discount. The freight is added to the bill total: the party's balance, money received / paid, the invoice PDF ("Freight / transport" line above the grand total) and the statement ("Wholesale sale (incl. freight 250.00)") all include it.

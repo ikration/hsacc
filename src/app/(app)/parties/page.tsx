@@ -24,6 +24,7 @@ export default async function Parties({ searchParams }: { searchParams: Promise<
         sub="Customers and suppliers in one list. The same business can be both."
         actions={
           <>
+            <Link href="/reports?tab=payrecord" className={btnGhost}>Who pays on time</Link>
             {user?.role === "OWNER" && <Link href="/parties/duplicates" className={`${btnGhost} hidden! md:inline-flex!`}>Possible duplicates</Link>}
             {user?.role === "OWNER" && <Link href="/parties/reconcile" className={`${btnGhost} hidden! md:inline-flex!`}>Check figures</Link>}
             <ExportPdfButton href={pdfHref} />

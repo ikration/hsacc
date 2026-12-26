@@ -6,6 +6,7 @@ import { salesRegister } from "./register";
 import { PAY_WAYS, wholesaleByParty, wholesalePayments, type PayWay, type WholesalePay } from "./wholesale-pay";
 import { ensureStock } from "./stock";
 import { invoiceDues, settledOn, unsettledReceipts } from "./settlements";
+import { inPayShow, payLimits, payRecords, PAY_RATINGS, PAY_SHOW, type PayShow } from "./pay-record";
 import { Prisma } from "@prisma/client";
 import { D, Decimal, ZERO, fmtMoney } from "./num";
 import { marginPct, markupPct } from "./costing";
@@ -42,10 +43,11 @@ export const REPORTS = {
   partyreceipts: "Receipts by party",
   partypayments: "Payments by party",
   invoices: "Invoice-wise receipts",
+  payrecord: "Credit parties: who pays on time",
   customers: "Party-wise wholesale profit",
 } as const;
 /** Reports about parties: they take a search box (name or mobile). */
-export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "invoices", "customers"];
+export const PARTY_REPORTS = ["outstanding", "receivable", "payable", "partysales", "partypurchases", "partyreceipts", "partypayments", "invoices", "payrecord", "customers"];
 export type ReportKey = keyof typeof REPORTS;
 
 export type ProfitView = "sale" | "item" | "party";
@@ -60,7 +62,9 @@ export type ReportParams = { from: string; to: string; party?: number; account?:
   /** Monthly sales & margin only: the latest month shown (YYYY-MM) and how many months */
   month?: string; months?: number;
   /** party statement only: the dates actually chosen (none = the whole history) */
-  stFrom?: string; stTo?: string };
+  stFrom?: string; stTo?: string;
+  /** payment record only: good payers, late payers or too early to say */
+  pays?: PayShow };
 
 /** Name or mobile search used by the party reports. */
 function partyMatch(q: string | undefined) {
@@ -430,6 +434,41 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { label: "Still due on them", value: fmtMoney(t("due")), tone: t("due").gt(0) ? "bad" : "good" },
           { label: "Receipts on account, all dates (not against an invoice)", value: fmtMoney(onAccount), tone: onAccount.gt(0) ? "warn" : undefined },
         ],
+      };
+    }
+    // Parties who buy on credit: how fast they pay, best first (see pay-record.ts)
+    case "payrecord": {
+      const match = partyMatch(p.q);
+      const [found, lim] = await Promise.all([payRecords({ from: p.from, to: p.to }), payLimits()]);
+      const all = found.filter((r) => match(r.name, r.phone));
+      const list = all.filter((r) => inPayShow(r.rating, p.pays));
+      const n = (...k: string[]) => String(all.filter((r) => k.includes(r.rating)).length);
+      return {
+        title: `${p.pays ? `${PAY_SHOW[p.pays]}: credit` : "Credit"} bills of ${fmtDate(p.from)} to ${fmtDate(p.to)}, fast = within ${lim.fast} days, on time = within ${lim.onTime} days`,
+        columns: [
+          { key: "name", label: "Party" },
+          { key: "phone", label: "Phone" },
+          { key: "rating", label: "Payment history" },
+          { key: "bills", label: "Credit bills", kind: "qty" },
+          { key: "onTime", label: "Paid on time" },
+          { key: "avgDays", label: "Avg days to pay", kind: "qty" },
+          { key: "credit", label: "Sold on credit", kind: "money" },
+          { key: "overdue", label: "Overdue now", kind: "money" },
+          { key: "owes", label: "Owes now", kind: "money" },
+          { key: "lastPaid", label: "Last paid", kind: "date" },
+        ],
+        rows: list.map((r) => ({ _pid: r.partyId, _rating: r.rating, name: r.name, phone: r.phone ?? "", rating: PAY_RATINGS[r.rating], bills: r.bills, onTime: r.counted ? `${r.onTime} of ${r.counted}` : "", avgDays: r.avgDays, credit: r.credit, overdue: r.overdue.isZero() ? null : r.overdue, owes: r.owes.isZero() ? null : r.owes, lastPaid: r.lastPaid })),
+        total: { name: `Total (${list.length})`, credit: sumOf(list, (r) => r.credit), overdue: sumOf(list, (r) => r.overdue), owes: sumOf(list, (r) => r.owes) },
+        summary: all.length
+          ? [
+              { label: "Pay fast", value: n("FAST"), tone: "good" },
+              { label: "Pay on time", value: n("GOOD"), tone: "good" },
+              { label: "Sometimes late", value: n("MIXED") },
+              { label: "Pay late", value: n("LATE"), tone: "bad" },
+              { label: "Too early to say", value: n("NEW") },
+              { label: "Overdue now", value: fmtMoney(sumOf(all, (r) => r.overdue)), tone: "bad" },
+            ]
+          : undefined,
       };
     }
     case "register": {
