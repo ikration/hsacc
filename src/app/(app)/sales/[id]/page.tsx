@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { getUser } from "@/lib/auth";
 import { PageHead, Card, Table, th, thR, Tag, LinkButton, Notice } from "@/components/ui";
 import { CancelForm } from "@/components/cancel-form";
+import { MarkReceived } from "@/components/close-invoices";
 import { PrintLetterhead, PrintFooterNote } from "@/components/print-letterhead";
 import { ExportPdfButton } from "@/components/export-pdf-button";
 import { History } from "@/components/history";
@@ -64,9 +65,13 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       <div className="no-print mb-4 grid gap-3 sm:grid-cols-4">
         <Card><div className="text-[13px] text-mute">Customer</div><div className="font-semibold">{v.party ? <Link className="text-navy" href={`/parties/${v.party.id}`}>{v.party.name}</Link> : dayEnd === "WHOLESALE" ? "All wholesale parties (day total)" : "Walk-in"}</div></Card>
         <Card><div className="text-[13px] text-mute">Total</div><div className="num font-semibold">{fmtMoney(v.amount)}</div></Card>
-        <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : inv?.settled.gt(0) ? "" : "–"}{inv?.settled.gt(0) && <div>{v.payments.length ? "+ " : ""}{fmtMoney(inv.settled)} later</div>}</div></Card>
+        <Card><div className="text-[13px] text-mute">Received</div><div className="num font-semibold">{v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(" · ") : inv?.settled.plus(inv.closed).gt(0) ? "" : "–"}{inv?.settled.gt(0) && <div>{v.payments.length ? "+ " : ""}{fmtMoney(inv.settled)} later</div>}{inv?.closed.gt(0) && <div>{v.payments.length || inv.settled.gt(0) ? "+ " : ""}{fmtMoney(inv.closed)} <span className="font-normal text-mute">marked</span></div>}</div></Card>
         <Card><div className="text-[13px] text-mute">{dayEnd === "WHOLESALE" ? "Not received with it" : v.isReturn ? "Credit" : "Due now"}</div><div className="num font-semibold">{credit.gt(0) ? <Tag tone="brand">{fmtMoney(credit)}</Tag> : <Tag>Paid</Tag>}</div></Card>
       </div>
+      {inv?.closedOn && user?.role !== "OWNER" && <p className="no-print mb-4 text-sm text-mute">Marked as received on {fmtDate(inv.closedOn)}, without a receipt.</p>}
+      {inv && user?.role === "OWNER" && (inv.closedOn || credit.gt(0)) && (
+        <MarkReceived key={`${inv.closed}/${credit}`} id={v.id} closed={!credit.gt(0)} text={inv.closedOn ? `Marked as received on ${fmtDate(inv.closedOn)}, without a receipt.` : "Money for it already came, before invoice-wise receipts?"} />
+      )}
       {later.length > 0 && (
         <div className="no-print mb-4">
           <h2 className="mb-2 font-semibold">Payments against this invoice</h2>
@@ -133,7 +138,7 @@ export default async function SaleDetail({ params, searchParams }: { params: Pro
       </Table>
       )}
       {!byValue && !gross.eq(D(v.amount).minus(freight).plus(D(v.discount))) && <p className="no-print mt-1 text-xs text-mute">Line amounts are before the discount; profit is after it.</p>}
-      <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : later.length ? "" : "nil"}{later.map((x, i) => `${i || v.payments.length ? ", " : ""}${x.number} ${x.account} ${fmtMoney(x.amount)}`).join("")}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
+      <div className="print-only mt-3">Received: {v.payments.length ? v.payments.map((p) => `${p.account.name} ${fmtMoney(p.amount)}`).join(", ") : later.length || inv?.closed.gt(0) ? "" : "nil"}{later.map((x, i) => `${i || v.payments.length ? ", " : ""}${x.number} ${x.account} ${fmtMoney(x.amount)}`).join("")}{inv?.closed.gt(0) ? `${v.payments.length || later.length ? ", " : ""}earlier ${fmtMoney(inv.closed)}` : ""}{credit.gt(0) ? ` · Balance due ${fmtMoney(credit)}` : ""}</div>
       {!byValue && v.note && <p className="mt-3 text-sm text-mute">{v.note}</p>}
       <PrintFooterNote />
       <div className="no-print"><History entity="voucher" entityId={v.id} /></div>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
+import { getUser } from "@/lib/auth";
 import { PageHead, LinkButton, Table, th, thR, Tag, Empty, inputCls, MList, MRow } from "@/components/ui";
 import { Filters } from "@/components/filters";
 import { fmtMoney, D } from "@/lib/num";
@@ -15,7 +16,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
   const partyId = sp.party ? Number(sp.party) : undefined;
   const dir = sp.dir === "in" ? ["RECEIPT"] : sp.dir === "out" ? ["PAYMENT"] : ["RECEIPT", "PAYMENT"];
   const q = sp.q?.trim();
-  const [rows, parties] = await Promise.all([
+  const [rows, parties, user] = await Promise.all([
     db.voucher.findMany({
       where: {
         type: { in: dir as never },
@@ -28,6 +29,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
       take: 500,
     }),
     partyOpts(sp.dir === "in" ? "CUSTOMER" : sp.dir === "out" ? "SUPPLIER" : "ANY"),
+    getUser(),
   ]);
   const act = rows.filter((r) => r.status === "ACTIVE");
   const against = await settledFrom(db, rows.map((r) => r.id));
@@ -42,7 +44,7 @@ export default async function MoneyList({ searchParams }: { searchParams: Promis
           : sp.dir === "out" ? <>Total paid <span className="text-bad">{fmtMoney(tout)}</span></>
           : <>Received <span className="text-good">{fmtMoney(tin)}</span> · Paid <span className="text-bad">{fmtMoney(tout)}</span></>
         }
-        actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "money", from, to, ...(sp.dir === "in" || sp.dir === "out" ? { dir: sp.dir } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(q ? { q } : {}) }).toString()} />{sp.dir !== "out" && <LinkButton href="/money/new?type=RECEIPT" kind={sp.dir === "in" ? "brand" : "ghost"}>+ Receipt</LinkButton>}{sp.dir !== "in" && <LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Payment</LinkButton>}</>}
+        actions={<><ExportPdfButton href={"/api/pdf?" + new URLSearchParams({ doc: "money", from, to, ...(sp.dir === "in" || sp.dir === "out" ? { dir: sp.dir } : {}), ...(partyId ? { party: String(partyId) } : {}), ...(q ? { q } : {}) }).toString()} />{sp.dir === "in" && user?.role === "OWNER" && <LinkButton href="/receipts/close">Close old invoices</LinkButton>}{sp.dir !== "out" && <LinkButton href="/money/new?type=RECEIPT" kind={sp.dir === "in" ? "brand" : "ghost"}>+ Receipt</LinkButton>}{sp.dir !== "in" && <LinkButton href="/money/new?type=PAYMENT" kind="brand">+ Payment</LinkButton>}</>}
       />
       <Filters from={from} to={to} q={q} parties={parties} partyId={partyId} partyLabel={sp.dir === "in" ? "Customer" : sp.dir === "out" ? "Supplier" : "Party"}
         extra={sp.fixed ? <input type="hidden" name="dir" value={sp.dir} /> : <label className="flex flex-col text-[13px] text-mute">Direction<select name="dir" defaultValue={sp.dir ?? ""} className={`${inputCls} mt-1 w-36!`}><option value="">Both</option><option value="in">Received</option><option value="out">Paid</option></select></label>} />

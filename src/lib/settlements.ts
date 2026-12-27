@@ -4,12 +4,13 @@ import "server-only";
 // A settlement never changes a balance, cash / bank or a sale's own figures. It only links part of a
 // receipt to a sale of the same party. What is not linked is "on account" (old balance or advance).
 //   due on an invoice = total − received at the sale − credit from its returns − receipts settled on it
+//     − what the owner marked as received without a receipt (closeInvoices, for bills from before this)
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { audit } from "./audit";
+import { audit, auditMany } from "./audit";
 import type { CurrentUser } from "./auth";
 import { D, money, sum, ZERO, type Decimal } from "./num";
-import { fromDate } from "./dates";
+import { fromDate, todayStr } from "./dates";
 
 type TxC = Prisma.TransactionClient;
 type Tx = TxC | typeof db;
@@ -28,6 +29,10 @@ export type InvoiceDue = {
   returned: Decimal;
   /** from receipts entered later */
   settled: Decimal;
+  /** marked as received by the owner, without a receipt */
+  closed: Decimal;
+  /** the day it was marked */
+  closedOn: string | null;
   due: Decimal;
 };
 
@@ -39,16 +44,18 @@ export async function invoiceDues(tx: Tx, f: { ids?: number[]; partyId?: number;
   if (f.partyId) w.push(Prisma.sql`v."partyId" = ${f.partyId}`);
   if (f.from) w.push(Prisma.sql`v."date" >= ${f.from}::date`);
   if (f.to) w.push(Prisma.sql`v."date" <= ${f.to}::date`);
-  const rows = await tx.$queryRaw<{ id: number; number: string; date: Date; partyId: number | null; party: string | null; channel: "RETAIL" | "WHOLESALE" | null; amount: Prisma.Decimal; paid: Prisma.Decimal; returned: Prisma.Decimal; settled: Prisma.Decimal }[]>`
-    SELECT v."id", v."number", v."date", v."partyId", p."name" AS party, v."channel", v."amount", v."paidAmount" AS paid,
+  const rows = await tx.$queryRaw<{ id: number; number: string; date: Date; partyId: number | null; party: string | null; channel: "RETAIL" | "WHOLESALE" | null; amount: Prisma.Decimal; paid: Prisma.Decimal; returned: Prisma.Decimal; settled: Prisma.Decimal; closed: Prisma.Decimal; closedAt: Date | null }[]>`
+    SELECT v."id", v."number", v."date", v."partyId", p."name" AS party, v."channel", v."amount", v."paidAmount" AS paid, v."closedAmount" AS closed, v."closedAt",
       COALESCE((SELECT SUM(r."paidAmount" - r."amount") FROM "Voucher" r WHERE r."returnOfId" = v."id" AND r."status" = 'ACTIVE'), 0) AS returned,
       COALESCE((SELECT SUM(s."amount") FROM "Settlement" s JOIN "Voucher" c ON c."id" = s."receiptId" WHERE s."saleId" = v."id" AND c."status" = 'ACTIVE' AND c."id" <> ${f.exceptReceipt ?? 0}), 0) AS settled
     FROM "Voucher" v LEFT JOIN "Party" p ON p."id" = v."partyId"
     WHERE ${Prisma.join(w, " AND ")} ORDER BY v."date", v."id"`;
   const out = rows.map((r) => {
     const amount = D(r.amount), atSale = D(r.paid), returned = D(r.returned), settled = D(r.settled);
-    const left = amount.minus(atSale).minus(returned).minus(settled);
-    return { id: r.id, number: r.number, date: fromDate(r.date), partyId: r.partyId, party: r.party, channel: r.channel ?? ("RETAIL" as const), amount, atSale, returned, settled, due: left.gt(0) ? left : ZERO };
+    const rest = amount.minus(atSale).minus(returned).minus(settled);
+    const left = rest.gt(0) ? rest : ZERO;
+    const closed = D(r.closed).lt(left) ? D(r.closed) : left;
+    return { id: r.id, number: r.number, date: fromDate(r.date), partyId: r.partyId, party: r.party, channel: r.channel ?? ("RETAIL" as const), amount, atSale, returned, settled, closed, closedOn: closed.gt(0) && r.closedAt ? todayStr(r.closedAt) : null, due: left.minus(closed) };
   });
   return f.openOnly ? out.filter((r) => r.due.gt(0)) : out;
 }
@@ -162,7 +169,8 @@ export function allocateOldest<O extends { date: string; left: Decimal }, M exte
 /**
  * Matches what receipts have left to unpaid invoices, oldest first, for one party or all. An opening
  * balance they owed us and old day-closing credit have no invoice, so they take their share of the money
- * in date order first; that part stays on account. Settlements already made are not touched.
+ * in date order first; that part stays on account. So do invoices marked as received: old money on
+ * account was for them, not for newer invoices. Settlements already made are not touched.
  */
 export async function settleOldestFirst(tx: TxC, user: CurrentUser, partyId: number | null) {
   await lock(tx);
@@ -171,14 +179,14 @@ export async function settleOldestFirst(tx: TxC, user: CurrentUser, partyId: num
   const [parties, credits, invoices] = await Promise.all([
     tx.party.findMany({ where: { id: { in: ids } }, select: { id: true, openingBalance: true } }),
     tx.dayCredit.findMany({ where: { partyId: { in: ids } }, include: { dayClosing: { select: { date: true } } } }),
-    invoiceDues(tx, { ...(partyId ? { partyId } : {}), openOnly: true }),
+    invoiceDues(tx, partyId ? { partyId } : {}),
   ]);
   const names = new Map(invoices.map((i) => [i.id, i.number]));
   const add = parties.flatMap((p) => {
     const owed = [
       ...(D(p.openingBalance).gt(0) ? [{ date: "", saleId: null, left: D(p.openingBalance) }] : []),
       ...credits.filter((c) => c.partyId === p.id).map((c) => ({ date: fromDate(c.dayClosing.date), saleId: null, left: D(c.amount) })),
-      ...invoices.filter((i) => i.partyId === p.id).map((i) => ({ date: i.date, saleId: i.id, left: i.due })),
+      ...invoices.filter((i) => i.partyId === p.id).flatMap((i) => [{ date: i.date, saleId: null, left: i.closed }, { date: i.date, saleId: i.id, left: i.due }].filter((x) => x.left.gt(0))),
     ];
     return allocateOldest(owed, receipts.filter((r) => r.partyId === p.id)).flatMap((x) => (x.owed.saleId ? [{ receiptId: x.money.id, saleId: x.owed.saleId, amount: x.amount }] : []));
   });
@@ -191,4 +199,31 @@ export async function settleOldestFirst(tx: TxC, user: CurrentUser, partyId: num
     await audit(tx, user, "voucher", rid, "edit", `${r.number} matched oldest first: ${xs.map((x) => `${names.get(x.saleId)} (${x.amount.toFixed(2)})`).join(", ")}`, undefined, { settles: xs.map((x) => ({ saleId: x.saleId, amount: x.amount.toFixed(2) })) });
   }
   return { receipts: by.size, invoices: new Set(add.map((a) => a.saleId)).size, amount: sum(add.map((a) => a.amount)) };
+}
+
+/**
+ * Marks invoices as received: what is still due on them now was received before, so they stop showing as
+ * unpaid. No receipt is made and no balance, cash / bank or sale figure changes. Paid and cancelled ones
+ * are skipped.
+ */
+export async function closeInvoices(tx: TxC, user: CurrentUser, ids: number[]) {
+  await lock(tx);
+  const list = await invoiceDues(tx, { ids, openOnly: true });
+  if (list.length) {
+    const saleIds = list.map((i) => i.id), totals = list.map((i) => i.closed.plus(i.due).toFixed(2));
+    await tx.$executeRaw`UPDATE "Voucher" v SET "closedAmount" = x.amount::numeric, "closedAt" = now() AT TIME ZONE 'UTC' FROM unnest(${saleIds}::int[], ${totals}::text[]) AS x(id, amount) WHERE v."id" = x.id`;
+    await auditMany(tx, user, "voucher", list.map((i) => ({ entityId: i.id, action: "edit", summary: `${i.number} marked as received (${i.due.toFixed(2)}), no receipt made` })));
+  }
+  return { invoices: list.length, amount: sum(list.map((i) => i.due)) };
+}
+
+/** Undoes closeInvoices: they are due again. */
+export async function reopenInvoices(tx: TxC, user: CurrentUser, ids: number[]) {
+  await lock(tx);
+  const list = await tx.voucher.findMany({ where: { id: { in: ids }, type: "SALE", closedAt: { not: null } }, select: { id: true, number: true, closedAmount: true } });
+  if (list.length) {
+    await tx.voucher.updateMany({ where: { id: { in: list.map((v) => v.id) } }, data: { closedAmount: 0, closedAt: null } });
+    await auditMany(tx, user, "voucher", list.map((v) => ({ entityId: v.id, action: "edit", summary: `${v.number} no longer marked as received (${D(v.closedAmount).toFixed(2)})` })));
+  }
+  return { invoices: list.length };
 }

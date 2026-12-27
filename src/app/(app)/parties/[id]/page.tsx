@@ -120,7 +120,7 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
                   <td><Link className="font-medium text-navy" href={`/sales/${i.id}`}>{i.number}</Link></td>
                   <td className="num whitespace-nowrap">{fmtDate(i.date)}</td>
                   <td className="num text-right">{fmtMoney(i.amount)}</td>
-                  <td className="num text-right">{i.atSale.plus(i.settled).isZero() ? "" : fmtMoney(i.atSale.plus(i.settled))}</td>
+                  <td className="num text-right">{i.atSale.plus(i.settled).plus(i.closed).isZero() ? "" : fmtMoney(i.atSale.plus(i.settled).plus(i.closed))}</td>
                   <td className="num text-right font-semibold">{fmtMoney(i.due)}</td>
                   {editor && <td className="text-right"><Link className="text-navy" href={`/money/new?type=RECEIPT&party=${id}&invoice=${i.id}`}>Receive</Link></td>}
                 </tr>
@@ -130,7 +130,12 @@ export default async function PartyPage({ params, searchParams }: { params: Prom
           ) : (
             <p className="text-sm text-mute">Every invoice is paid.</p>
           )}
-          {editor && invoices.length > 0 && onAccount.gt(0) && <div className="mt-3"><MatchButton partyId={id} label="Match money on account, oldest invoice first" /></div>}
+          {editor && invoices.length > 0 && (onAccount.gt(0) || owner) && (
+            <div className="mt-3 flex flex-wrap items-start gap-2">
+              {onAccount.gt(0) && <MatchButton partyId={id} label="Match money on account, oldest invoice first" />}
+              {owner && <LinkButton href={`/receipts/close?party=${id}`}>Close old invoices as received</LinkButton>}
+            </div>
+          )}
         </section>
       )}
 

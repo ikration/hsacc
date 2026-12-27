@@ -113,11 +113,12 @@ export async function voucherPdf(id: number): Promise<PdfResult> {
     if (!roundOff.isZero()) sum.push({ label: "Adjustment", value: m(roundOff) });
     sum.push({ label: "Grand total", value: m(amount), strong: true }, { label: later.length ? "Paid at sale" : "Paid", value: m(paid), tone: "good" });
     if (inv?.settled.gt(0)) sum.push({ label: "Received later", value: m(inv.settled), tone: "good" });
+    if (inv?.closed.gt(0)) sum.push({ label: "Received earlier", value: m(inv.closed), tone: "good" });
     if (inv?.returned.gt(0)) sum.push({ label: "Goods returned", value: "−" + m(inv.returned) });
     sum.push({ label: "Balance due", value: m(balance.gt(0) ? balance : ZERO), strong: true, tone: balance.gt(0) ? "bad" : undefined });
     pdf.summary(sum);
     pdf.paragraph("Amount in words", rupeesInWords(amount));
-    pdf.paragraph("Payment received", [...received, ...later.map((x) => `${pdfDate(x.date)} · ${x.number} · ${x.account}: ${m(x.amount)}`)].join("\n"));
+    pdf.paragraph("Payment received", [...received, ...later.map((x) => `${pdfDate(x.date)} · ${x.number} · ${x.account}: ${m(x.amount)}`), ...(inv?.closed.gt(0) ? [`Received earlier: ${m(inv.closed)}`] : [])].join("\n"));
     // bank details and payment QR from Settings (customer-facing sales invoices, not credit notes)
     if (!v.isReturn) await pdf.paymentDetails();
     if (v.note) pdf.paragraph("Notes", v.note);

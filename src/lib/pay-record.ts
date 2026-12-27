@@ -6,6 +6,8 @@ import "server-only";
 // Money settled against an invoice counts for that invoice. Money still on account is taken oldest bill
 // first, after the opening balance, the way "Match old receipts" does it, so the record is right whether
 // or not old receipts were matched. The opening balance has no bill date, so it is never timed.
+// The part of a bill the owner marked as received has no payment date either: money on account is taken
+// for it as for any bill, and what no receipt covers is left out, neither late nor on time.
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { D, sum, ZERO, type Decimal } from "./num";
@@ -107,13 +109,13 @@ export async function payRecords(f: { from?: string; to?: string; partyId?: numb
       WHERE v."type" = 'SALE' AND v."status" = 'ACTIVE' AND v."isReturn" AND v."returnOfId" IS NULL AND v."partyId" IS NOT NULL AND v."paidAmount" > v."amount" ${pf}`,
     payLimits(),
   ]);
-  type Bill = CreditBill & { saleId: number | null; left: Decimal };
+  type Bill = CreditBill & { saleId: number | null; left: Decimal; closed: Decimal };
   const byParty = new Map<number, Bill[]>();
   const add = (id: number, b: Bill) => byParty.set(id, [...(byParty.get(id) ?? []), b]);
   const owing = invoices.filter((i) => i.partyId !== null && i.amount.minus(i.atSale).minus(i.returned).gt(0));
   const settled = await settledOn(tx, owing.map((i) => i.id));
-  for (const i of owing) add(i.partyId!, { saleId: i.id, date: i.date, credit: i.amount.minus(i.atSale).minus(i.returned), left: i.due, paid: (settled.get(i.id) ?? []).map((s) => ({ date: s.date, amount: s.amount })) });
-  for (const c of dayCredits) if (D(c.amount).gt(0)) add(c.partyId, { saleId: null, date: fromDate(c.dayClosing.date), credit: D(c.amount), left: D(c.amount), paid: [] });
+  for (const i of owing) add(i.partyId!, { saleId: i.id, date: i.date, credit: i.amount.minus(i.atSale).minus(i.returned), left: i.due.plus(i.closed), closed: i.closed, paid: (settled.get(i.id) ?? []).map((s) => ({ date: s.date, amount: s.amount })) });
+  for (const c of dayCredits) if (D(c.amount).gt(0)) add(c.partyId, { saleId: null, date: fromDate(c.dayClosing.date), credit: D(c.amount), left: D(c.amount), closed: ZERO, paid: [] });
 
   const balances = await partyBalances(tx, { ids: [...byParty.keys()] });
   const out: PayRecord[] = [];
@@ -123,7 +125,11 @@ export async function payRecords(f: { from?: string; to?: string; partyId?: numb
     const moneyIn = [...onAccount.filter((r) => r.partyId === id).map((r) => ({ date: r.date, left: r.left })), ...returns.filter((r) => r.partyId === id).map((r) => ({ date: fromDate(r.date), left: D(r.left) }))].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
     const owed: { date: string; left: Decimal; bill: Bill | null }[] = [...(opening.gt(0) ? [{ date: "", left: opening, bill: null }] : []), ...bills.map((x) => ({ date: x.date, left: x.left, bill: x }))];
     for (const a of allocateOldest(owed, moneyIn)) a.owed.bill?.paid.push({ date: a.money.date, amount: a.amount });
-    const shown = bills.filter((x) => x.date <= to && (x.date >= from || !isPaid(x.credit, x.credit.minus(sum(x.paid.map((p) => p.amount))))));
+    for (const x of bills) {
+      const undated = x.credit.minus(sum(x.paid.map((p) => p.amount)));
+      if (x.closed.gt(0) && undated.gt(0)) x.credit = x.credit.minus(undated.lt(x.closed) ? undated : x.closed);
+    }
+    const shown = bills.filter((x) => x.credit.gt(0) && x.date <= to && (x.date >= from || !isPaid(x.credit, x.credit.minus(sum(x.paid.map((p) => p.amount))))));
     if (!shown.length) continue;
     const lastPaid = shown.flatMap((x) => x.paid.map((p) => p.date)).sort().pop() ?? null;
     out.push({ partyId: id, name: b.party.name, phone: b.party.phone, owes: b.receive, lastPaid, ...payStats(shown, limits, today) });

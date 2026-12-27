@@ -81,7 +81,7 @@ export async function listVouchers(type: VoucherType, url: string) {
 async function todayFigures(type: VoucherType) {
   const today = toDate(todayStr());
   const rows = await db.voucher.findMany({ where: { type, date: today, status: "ACTIVE" }, select: { id: true, amount: true, paidAmount: true, isReturn: true } });
-  const settled = type === "SALE" ? new Map((await invoiceDues(db, { from: todayStr(), to: todayStr() })).map((x) => [x.id, x.settled])) : null;
+  const settled = type === "SALE" ? new Map((await invoiceDues(db, { from: todayStr(), to: todayStr() })).map((x) => [x.id, x.settled.plus(x.closed)])) : null;
   const bill = type === "SALE" || type === "PURCHASE";
   let total = D(0);
   let pending = D(0);
@@ -98,11 +98,12 @@ async function todayFigures(type: VoucherType) {
 
 const againstRows = (a: Awaited<ReturnType<typeof settledFrom>> extends Map<number, infer V> ? V | undefined : never) => (a ?? []).map((x) => ({ saleId: x.saleId, number: x.number, date: x.date, amount: num(x.amount) }));
 
-/** Paid / Part paid / Unpaid, counting receipts settled against the invoice later. */
-function saleStatus(v: { status: string; amount: Parameters<typeof D>[0]; paidAmount: Parameters<typeof D>[0] }, inv?: { due: ReturnType<typeof D>; settled: ReturnType<typeof D> }) {
+/** Paid / Part paid / Unpaid, counting receipts settled against the invoice later and what was marked as received. */
+function saleStatus(v: { status: string; amount: Parameters<typeof D>[0]; paidAmount: Parameters<typeof D>[0] }, inv?: { due: ReturnType<typeof D>; settled: ReturnType<typeof D>; closed: ReturnType<typeof D> }) {
   const amount = D(v.amount), paid = D(v.paidAmount);
-  if (!inv || inv.settled.isZero()) return payStatus(v.status, amount, paid);
-  return payStatus(v.status, amount, inv.due.isZero() ? amount : paid.plus(inv.settled));
+  const later = inv ? inv.settled.plus(inv.closed) : D(0);
+  if (!inv || later.isZero()) return payStatus(v.status, amount, paid);
+  return payStatus(v.status, amount, inv.due.isZero() ? amount : paid.plus(later));
 }
 
 /** One sale or purchase with its lines, for the invoice view. */
@@ -160,9 +161,13 @@ export async function voucherDetail(type: VoucherType, id: number) {
     amount: num(amount),
     paid: num(paid),
     // less what was received later against it; due also takes off goods returned on account
-    outstanding: num(amount.minus(paid).minus(inv?.settled ?? 0)),
+    outstanding: num(amount.minus(paid).minus(inv ? inv.settled.plus(inv.closed) : 0)),
     due: inv ? num(inv.due) : null,
-    settled: later.map((x) => ({ id: x.receiptId, number: x.number, date: x.date, amount: num(x.amount), account: x.account })),
+    // the last line, with id 0, is what the owner marked as received without a receipt
+    settled: [
+      ...later.map((x) => ({ id: x.receiptId, number: x.number, date: x.date, amount: num(x.amount), account: x.account })),
+      ...(inv?.closedOn ? [{ id: 0, number: "Marked as received", date: inv.closedOn, amount: num(inv.closed), account: "" }] : []),
+    ],
     // cost / profit / margin of the lines with a cost entered; null when none has one
     cost: t && t.costedLines ? t.totalCost : null,
     profit: t && t.costedLines ? t.profit : null,
