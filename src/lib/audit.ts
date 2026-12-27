@@ -20,3 +20,8 @@ export async function audit(
     data: { entity, entityId, action, summary, before: plain(before), after: plain(after), userId: user.id, userName: user.name },
   });
 }
+
+/** Many short History lines at once (no before / after). */
+export async function auditMany(tx: Tx, user: CurrentUser, entity: string, rows: { entityId: number; action: "edit"; summary: string }[]) {
+  await tx.auditLog.createMany({ data: rows.map((r) => ({ entity, ...r, userId: user.id, userName: user.name })) });
+}

@@ -275,6 +275,10 @@ model Voucher {
   // Receipts: the invoices this money was received against. Sales: the receipts settled against it.
   settles           Settlement[]     @relation("receiptSettlements")
   settledBy         Settlement[]     @relation("saleSettlements")
+  // Sales: what was still due when the owner marked it as received (money taken before invoice-wise
+  // settlement). Only the invoice stops showing it as due; no receipt, balance or cash / bank changes.
+  closedAmount      Decimal          @default(0) @db.Decimal(14, 2)
+  closedAt          DateTime?
 
   @@index([type, date])
   @@index([date])

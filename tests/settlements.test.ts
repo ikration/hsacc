@@ -9,7 +9,10 @@ vi.mock("@/lib/auth", () => ({
     if (me.role === "VIEWER") throw new Error("View-only access");
     return me;
   },
-  requireOwner: async () => me,
+  requireOwner: async () => {
+    if (me.role !== "OWNER") throw new Error("Only the owner can do this.");
+    return me;
+  },
   getUser: async () => me,
   createSession: async () => {},
   destroySession: async () => {},
@@ -20,12 +23,13 @@ vi.mock("next/navigation", () => ({ redirect: (u: string) => { throw new Error("
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 import { db } from "@/lib/db";
-import { cancelVoucher, matchReceipts, saveMoney, saveValueSale, settleReceipt } from "@/lib/actions";
+import { cancelVoucher, markInvoicesReceived, matchReceipts, saveMoney, saveValueSale, settleReceipt } from "@/lib/actions";
 import { mergeParties, undoMerge } from "@/lib/party-actions";
 import { accountBalances, partyBalances, partyStatement } from "@/lib/ledger";
 import { dailyReport } from "@/lib/daily-report";
 import { buildReport } from "@/lib/reports";
 import { voucherPdf, moneyListPdf } from "@/lib/pdf/documents";
+import { payRecords } from "@/lib/pay-record";
 import { invoiceDues, openInvoices, settledFrom } from "@/lib/settlements";
 import { oldestFirst, pickProblem, togglePick } from "@/lib/settle-pick";
 import { todayStr, addDays } from "@/lib/dates";
@@ -218,6 +222,71 @@ describe("settling receipts against invoices", () => {
     expect((await form(undoMerge, { id: String(merge.id) }))?.error).toBeUndefined();
     expect(await against(m)).toEqual([]);
     expect(await due(s)).toBe(400);
+  });
+});
+
+describe("closing old invoices as received", () => {
+  let p = 0, a = 0, b = 0, part = 0, c = 0;
+  const close = (ids: number[], reopen = false) => act(markInvoicesReceived, { ids, reopen });
+  const one = async (id: number) => (await call(SaleOne.GET, get(`/sales/${id}`), idc(id))).body;
+
+  it("stops them showing as unpaid, with no receipt and no change to money or balances", async () => {
+    p = (await db.party.create({ data: { name: "Old Bills", type: "CUSTOMER" } })).id;
+    a = await sale(p, 5000, { cash: 1000, date: addDays(today, -60) });
+    b = await sale(p, 3000, { date: addDays(today, -50) });
+    part = (await receipt(p, 500, [{ saleId: b, amount: 500 }], addDays(today, -45))).body.id;
+    const before = { bal: await bal(p), acc: (await accountBalances()).map((x) => x.balance.toString()), vouchers: await db.voucher.count(), links: await db.settlement.count() };
+    me = { ...owner, role: "STAFF" };
+    expect((await close([a, b]))?.error).toMatch(/Only the owner/);
+    me = owner;
+    expect((await close([a, b]))?.ok).toBe("2 invoices closed as received (6500.00).");
+    expect([await due(a), await due(b)]).toEqual([0, 0]);
+    expect({ bal: await bal(p), acc: (await accountBalances()).map((x) => x.balance.toString()), vouchers: await db.voucher.count(), links: await db.settlement.count() }).toEqual(before);
+    expect(await openInvoices(db, p)).toEqual([]);
+    expect(await one(a)).toMatchObject({ status: "Paid", paid: 1000, outstanding: 0, due: 0, settled: [{ id: 0, number: "Marked as received", date: today, amount: 4000 }] });
+    const rows = (await call(Sales.GET, get("/sales"))).body.rows;
+    expect(rows.find((x: { id: number }) => x.id === b).status).toBe("Paid");
+    const rep = await buildReport("invoices", { from: addDays(today, -70), to: addDays(today, -40), q: "Old Bills" });
+    expect(rep.rows.map((x) => [x.status, String(x.closed), String(x.due)])).toEqual([["Closed", "4000", "0"], ["Closed", "2500", "0"]]);
+    expect(rep.columns.map((x) => x.key)).toContain("closed");
+    expect((await voucherPdf(a)).bytes.length).toBeGreaterThan(1000);
+    expect((await close([a]))?.ok).toMatch(/Nothing to close/);
+    expect(await db.auditLog.count({ where: { entityId: a, summary: { contains: "marked as received (4000.00)" } } })).toBe(1);
+  });
+
+  it("neither praises nor blames the party for a bill with no payment date", async () => {
+    // only the 500 with a receipt is timed: 5 days
+    expect((await payRecords({ partyId: p }))[0]).toMatchObject({ bills: 1, onTime: 1, avgDays: 5 });
+  });
+
+  it("a receipt already on it can still be edited, and the closed part stays closed", async () => {
+    const edit = (amount: number) => act(saveMoney, { id: part, type: "RECEIPT", date: addDays(today, -45), partyId: p, accountId: bank, amount, settle: [{ saleId: b, amount }] });
+    expect((await openInvoices(db, p, part)).map((i) => [i.id, i.due.toNumber()])).toEqual([[b, 500]]);
+    expect((await edit(600))?.error).toMatch(/Only 500.00 is due/);
+    expect((await edit(300))?.error).toBeUndefined();
+    expect(await due(b)).toBe(200);
+    expect((await edit(500))?.error).toBeUndefined();
+    expect(await due(b)).toBe(0);
+  });
+
+  it("old money on account is not matched to a newer invoice", async () => {
+    c = await sale(p, 2000);
+    const m = (await receipt(p, 7000, undefined, addDays(today, -30))).body.id;
+    await form(matchReceipts, { partyId: String(p) });
+    // 6500 of it was for the closed ones
+    expect(await against(m)).toEqual([[c, 500]]);
+    expect(await due(c)).toBe(1500);
+    // with the receipt found, those bills are timed by it again
+    expect((await payRecords({ partyId: p }))[0]).toMatchObject({ bills: 3, onTime: 2 });
+  });
+
+  it("raising the bill makes only the extra due; reopening makes it all due", async () => {
+    await sale(p, 5400, { id: a, cash: 1000, date: addDays(today, -60) });
+    expect(await due(a)).toBe(400);
+    expect(await one(a)).toMatchObject({ status: "Part paid", outstanding: 400 });
+    expect((await close([a, b], true))?.ok).toBe("2 invoices reopened.");
+    expect([await due(a), await due(b)]).toEqual([4400, 2500]);
+    expect((await close([]))?.error).toMatch(/Tick at least one/);
   });
 });
 

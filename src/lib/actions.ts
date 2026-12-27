@@ -17,7 +17,7 @@ import { isDateStr, toDate, fromDate, todayStr, addDays } from "./dates";
 import { getSettings } from "./settings";
 import { refreshStock, ensureStock } from "./stock";
 import { returnableOf } from "./returns";
-import { refitInvoice, settleOldestFirst, setSettlements } from "./settlements";
+import { closeInvoices, refitInvoice, reopenInvoices, settleOldestFirst, setSettlements } from "./settlements";
 
 // goto: where the browser should go after a successful save (done on the client; a server-side
 // redirect from an action sometimes left the form stuck on "Saving…").
@@ -1106,6 +1106,26 @@ export async function matchReceipts(_: FormState, fd: FormData): Promise<FormSta
     const r = await db.$transaction((tx) => settleOldestFirst(tx, user, partyId), { timeout: 60000 });
     if (!r.receipts) return { ok: "Nothing to match: no receipt has money left for an unpaid invoice." };
     return { ok: `${r.amount.toFixed(2)} from ${r.receipts} receipt${r.receipts === 1 ? "" : "s"} matched to ${r.invoices} invoice${r.invoices === 1 ? "" : "s"}.` };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+/**
+ * Old invoices whose money came before invoice-wise settlement: the owner marks them as received, or due
+ * again (data: { ids, reopen }). Nothing is written in receipts, cash, bank or the party's account.
+ */
+export async function markInvoicesReceived(_: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const user = await requireOwner();
+    const d = z.object({ ids: z.array(idS).min(1, "Tick at least one invoice.").max(20000), reopen: z.boolean().default(false) }).parse(parseJson(fd));
+    const many = (n: number) => `${n} invoice${n === 1 ? "" : "s"}`;
+    if (d.reopen) {
+      const r = await db.$transaction((tx) => reopenInvoices(tx, user, d.ids), { timeout: 60000 });
+      return { ok: `${many(r.invoices)} reopened.` };
+    }
+    const r = await db.$transaction((tx) => closeInvoices(tx, user, d.ids), { timeout: 60000 });
+    return { ok: r.invoices ? `${many(r.invoices)} closed as received (${r.amount.toFixed(2)}).` : "Nothing to close: they are already paid." };
   } catch (e) {
     return { error: msg(e) };
   }

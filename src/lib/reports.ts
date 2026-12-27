@@ -408,11 +408,12 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
         const got = by.get(r.id) ?? [];
         return {
           _vid: r.id, date: r.date, number: r.number, party: r.party ?? "", amount: r.amount, atSale: r.atSale, later: r.settled,
-          receipts: got.map((g) => `${g.number} · ${fmtDate(g.date)} · ${fmtMoney(g.amount)} ${g.account}`).join("; "),
-          returned: r.returned.isZero() ? null : r.returned, due: r.due, status: r.due.isZero() ? "Paid" : r.atSale.plus(r.settled).gt(0) ? "Part paid" : "Unpaid",
+          receipts: [...got.map((g) => `${g.number} · ${fmtDate(g.date)} · ${fmtMoney(g.amount)} ${g.account}`), ...(r.closedOn ? [`Marked as received ${fmtDate(r.closedOn)}`] : [])].join("; "),
+          closed: r.closed.isZero() ? null : r.closed,
+          returned: r.returned.isZero() ? null : r.returned, due: r.due, status: r.due.isZero() ? (r.closed.gt(0) ? "Closed" : "Paid") : r.atSale.plus(r.settled).plus(r.closed).gt(0) ? "Part paid" : "Unpaid",
         };
       });
-      const t = (k: "amount" | "atSale" | "later" | "returned" | "due") => sumOf(rows, (r) => r[k]);
+      const t = (k: "amount" | "atSale" | "later" | "closed" | "returned" | "due") => sumOf(rows, (r) => r[k]);
       return {
         title: `Invoice-wise receipts, invoices of ${fmtDate(p.from)} to ${fmtDate(p.to)}`,
         columns: [
@@ -422,13 +423,15 @@ export async function buildReport(key: string, p: ReportParams): Promise<Report>
           { key: "amount", label: "Invoice total", kind: "money" },
           { key: "atSale", label: "Received at sale", kind: "money" },
           { key: "later", label: "Received later", kind: "money" },
+          // only when some were marked as received without a receipt
+          ...(t("closed").gt(0) ? [{ key: "closed", label: "Marked as received", kind: "money" as const }] : []),
           { key: "returned", label: "Returned", kind: "money" },
           { key: "due", label: "Still due", kind: "money" },
           { key: "status", label: "Status" },
           { key: "receipts", label: "Receipts" },
         ],
         rows,
-        total: { number: "Total", amount: t("amount"), atSale: t("atSale"), later: t("later"), returned: t("returned"), due: t("due") },
+        total: { number: "Total", amount: t("amount"), atSale: t("atSale"), later: t("later"), closed: t("closed"), returned: t("returned"), due: t("due") },
         summary: [
           { label: "Invoices", value: String(rows.length) },
           { label: "Still due on them", value: fmtMoney(t("due")), tone: t("due").gt(0) ? "bad" : "good" },

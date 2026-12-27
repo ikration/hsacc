@@ -244,7 +244,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
       {tab === "invoices" && (
         <div className="mt-3 space-y-3 text-sm text-mute">
           <p>Invoices of parties dated in this period, with every receipt settled against them (whenever it came) and what is still due.</p>
-          {(await getUser())?.role === "OWNER" && <MatchButton label="Match old receipts of all parties, oldest invoice first" />}
+          {(await getUser())?.role === "OWNER" && (
+            <div className="flex flex-wrap items-start gap-2">
+              <LinkButton href="/receipts/close">Close old invoices as received</LinkButton>
+              <MatchButton label="Match old receipts of all parties, oldest invoice first" />
+            </div>
+          )}
         </div>
       )}
       {tab === "payrecord" && (

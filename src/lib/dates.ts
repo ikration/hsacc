@@ -1,8 +1,8 @@
 // Dates are handled as "YYYY-MM-DD" strings in India time and stored as SQL DATE.
 export const TZ = "Asia/Kolkata";
 
-export function todayStr(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+export function todayStr(at = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 export const toDate = (s: string) => new Date(s + "T00:00:00.000Z");
 export const fromDate = (d: Date) => d.toISOString().slice(0, 10);
